@@ -10,7 +10,7 @@ export const cortocircuitoYControl: LessonDef = {
   summary:
     "Por qué {items.length && <List />} pinta un 0 y config.timeout || 3000 ignora un 0 legítimo: &&, ||, ??, ?. y las estructuras de control sin sorpresas.",
   concepts: ["js.cortocircuito", "js.control-flujo"],
-  minutes: 35,
+  minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
   videos: [],
@@ -27,5 +27,5 @@ export const cortocircuitoYControl: LessonDef = {
     { title: "MDN: label", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Statements/label" },
     { title: "react.dev: Renderizado condicional", url: "https://es.react.dev/learn/conditional-rendering" },
   ],
-  reviewed: { date: "2026-10-14", versions: { node: "22", react: "19.3" } },
+  reviewed: { date: "2026-12-14", versions: { node: "22", react: "19.3" } },
 };

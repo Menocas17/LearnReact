@@ -209,4 +209,320 @@ export function getButtonProps({ variant = "primary", size = "md", className, ..
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [mergeConfig, splitProps];
+
+export const parsearOpciones: ExerciseDef = {
+  id: "destructuring-parsear-opciones",
+  title: "Destructuring en parámetros, arrays y rest",
+  concepts: ["js.destructuring", "js.spread-rest"],
+  instructions:
+    "Implementa tres funciones apoyándote en destructuring. normalizeListOptions(options) devuelve { page, pageSize, sort, filters, offset }: page vale 1 por defecto, pageSize 20, sort \"name\"; todas las demás propiedades de options van a filters (un objeto nuevo). Debe funcionar sin argumentos, y un valor null (por ejemplo { page: null }) se trata como ausente. Además, page nunca baja de 1, pageSize se limita al rango [1, 100] y offset es (page - 1) * pageSize. parseCoords(text) recibe \"40.4, -3.7\" (latitud y longitud separadas por coma) y devuelve { lat, lng } con números, o null si el texto no tiene exactamente dos números finitos. headAndTail(list) devuelve { head, tail }: el primer elemento y el resto (head es undefined y tail [] si la lista está vacía); no muta list.",
+  starter: {
+    "/opciones.js": `export function normalizeListOptions(options) {
+  const page = options.page || 1;
+  const pageSize = options.pageSize || 20;
+  return { page, pageSize, sort: options.sort || "name", filters: options, offset: page * pageSize };
+}
+
+export function parseCoords(text) {
+  const parts = text.split(",");
+  return { lat: parts[0], lng: parts[1] };
+}
+
+export function headAndTail(list) {
+  return { head: list[0], tail: list.splice(1) };
+}
+`,
+  },
+  tests: {
+    "/opciones.test.js": `import { headAndTail, normalizeListOptions, parseCoords } from "./opciones";
+
+describe("normalizeListOptions", () => {
+  test("sin argumentos", () => {
+    expect(normalizeListOptions()).toEqual({
+      page: 1,
+      pageSize: 20,
+      sort: "name",
+      filters: {},
+      offset: 0,
+    });
+  });
+
+  test("el resto de propiedades van a filters", () => {
+    const result = normalizeListOptions({ page: 3, pageSize: 10, status: "open", q: "ana" });
+    expect(result.filters).toEqual({ status: "open", q: "ana" });
+    expect(result.page).toBe(3);
+    expect(result.offset).toBe(20);
+    expect(result).not.toHaveProperty("status");
+  });
+
+  test("null cuenta como ausente", () => {
+    const result = normalizeListOptions({ page: null, pageSize: null, sort: null });
+    expect(result).toMatchObject({ page: 1, pageSize: 20, sort: "name" });
+  });
+
+  test("límites", () => {
+    expect(normalizeListOptions({ page: 0 }).page).toBe(1);
+    expect(normalizeListOptions({ page: -4 }).page).toBe(1);
+    expect(normalizeListOptions({ pageSize: 1000 }).pageSize).toBe(100);
+    expect(normalizeListOptions({ pageSize: 0 }).pageSize).toBe(1);
+  });
+
+  test("no comparte ni muta el objeto de entrada", () => {
+    const input = { page: 2, tag: "x" };
+    const result = normalizeListOptions(input);
+    expect(result.filters).not.toBe(input);
+    expect(input).toEqual({ page: 2, tag: "x" });
+  });
+});
+
+describe("parseCoords", () => {
+  test("coordenadas válidas", () => {
+    expect(parseCoords("40.4, -3.7")).toEqual({ lat: 40.4, lng: -3.7 });
+    expect(parseCoords("0,0")).toEqual({ lat: 0, lng: 0 });
+  });
+
+  test("inválidas", () => {
+    expect(parseCoords("40.4")).toBeNull();
+    expect(parseCoords("1,2,3")).toBeNull();
+    expect(parseCoords("a,b")).toBeNull();
+    expect(parseCoords("")).toBeNull();
+    expect(parseCoords("1,")).toBeNull();
+  });
+});
+
+describe("headAndTail", () => {
+  test("separa el primero", () => {
+    expect(headAndTail([1, 2, 3])).toEqual({ head: 1, tail: [2, 3] });
+    expect(headAndTail([1])).toEqual({ head: 1, tail: [] });
+  });
+
+  test("lista vacía", () => {
+    const { head, tail } = headAndTail([]);
+    expect(head).toBeUndefined();
+    expect(tail).toEqual([]);
+  });
+
+  test("no muta", () => {
+    const list = [1, 2, 3];
+    headAndTail(list);
+    expect(list).toEqual([1, 2, 3]);
+  });
+});
+`,
+  },
+  solution: {
+    "/opciones.js": `export function normalizeListOptions({
+  page = 1,
+  pageSize = 20,
+  sort = "name",
+  ...filters
+} = {}) {
+  const safePage = Math.max(1, page ?? 1);
+  const safeSize = Math.min(100, Math.max(1, pageSize ?? 20));
+  return {
+    page: safePage,
+    pageSize: safeSize,
+    sort: sort ?? "name",
+    filters,
+    offset: (safePage - 1) * safeSize,
+  };
+}
+
+export function parseCoords(text) {
+  const parts = text.split(",");
+  if (parts.length !== 2) return null;
+  const [lat, lng] = parts.map((part) => (part.trim() === "" ? NaN : Number(part)));
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+}
+
+export function headAndTail(list) {
+  const [head, ...tail] = list;
+  return { head, tail };
+}
+`,
+  },
+  hints: [
+    "El destructuring en la firma, con `= {}` al final, cubre las llamadas sin argumentos; el `...filters` del final recoge todo lo que no nombraste (y es un objeto nuevo).",
+    "Un valor por defecto en el destructuring solo salta con undefined. Para que null también cuente como ausente añade `?? valorPorDefecto` al usarlo.",
+    "parseCoords: Number(\"\") es 0, no NaN. Trata los strings vacíos aparte y valida con Number.isFinite sobre los dos valores.",
+    "list.splice(1) muta la lista; `const [head, ...tail] = list` no.",
+  ],
+};
+
+export const actualizarInmutable: ExerciseDef = {
+  id: "spread-actualizar-inmutable",
+  title: "Actualizar estado anidado sin mutar (como en React)",
+  concepts: ["js.spread-rest", "js.objetos", "js.arrays"],
+  instructions:
+    "Escribe las funciones de actualización de un estado como el de una app de React: { user: { name, address: { city, zip } }, todos: [{ id, text, done }], filters: { status } }. Todas devuelven un estado nuevo sin modificar el recibido (en los tests el estado original está congelado: mutarlo lanza un error) y reutilizan, con la misma referencia, todo lo que no cambia. toggleTodo(state, id): invierte done de esa tarea; si no existe, devuelve el mismo state. addTodo(state, todo): añade al final. removeTodo(state, id): la quita. setCity(state, city): cambia user.address.city. renameUser(state, name): cambia user.name. setStatus(state, status): cambia filters.status.",
+  starter: {
+    "/reducers.js": `export function toggleTodo(state, id) {
+  const todo = state.todos.find((t) => t.id === id);
+  if (todo) todo.done = !todo.done;
+  return state;
+}
+
+export function addTodo(state, todo) {
+  state.todos.push(todo);
+  return state;
+}
+
+export function removeTodo(state, id) {
+  state.todos = state.todos.filter((t) => t.id !== id);
+  return state;
+}
+
+export function setCity(state, city) {
+  state.user.address.city = city;
+  return state;
+}
+
+export function renameUser(state, name) {
+  state.user.name = name;
+  return state;
+}
+
+export function setStatus(state, status) {
+  state.filters.status = status;
+  return state;
+}
+`,
+  },
+  tests: {
+    "/reducers.test.js": `import { addTodo, removeTodo, renameUser, setCity, setStatus, toggleTodo } from "./reducers";
+
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(deepFreeze);
+  }
+  return value;
+}
+
+const makeState = () =>
+  deepFreeze({
+    user: { name: "Ana", address: { city: "Lima", zip: "15001" } },
+    todos: [
+      { id: 1, text: "uno", done: false },
+      { id: 2, text: "dos", done: true },
+      { id: 3, text: "tres", done: false },
+    ],
+    filters: { status: "all" },
+  });
+
+describe("toggleTodo", () => {
+  test("invierte solo esa tarea", () => {
+    const state = makeState();
+    const next = toggleTodo(state, 1);
+    expect(next.todos.map((t) => t.done)).toEqual([true, true, false]);
+    expect(next).not.toBe(state);
+    expect(next.todos).not.toBe(state.todos);
+  });
+
+  test("reutiliza lo que no cambia", () => {
+    const state = makeState();
+    const next = toggleTodo(state, 1);
+    expect(next.todos[1]).toBe(state.todos[1]);
+    expect(next.todos[2]).toBe(state.todos[2]);
+    expect(next.user).toBe(state.user);
+    expect(next.filters).toBe(state.filters);
+  });
+
+  test("id inexistente devuelve el mismo estado", () => {
+    const state = makeState();
+    expect(toggleTodo(state, 99)).toBe(state);
+  });
+});
+
+describe("addTodo y removeTodo", () => {
+  test("addTodo añade al final", () => {
+    const state = makeState();
+    const next = addTodo(state, { id: 4, text: "cuatro", done: false });
+    expect(next.todos.map((t) => t.id)).toEqual([1, 2, 3, 4]);
+    expect(next.todos[0]).toBe(state.todos[0]);
+    expect(next.user).toBe(state.user);
+  });
+
+  test("removeTodo quita y conserva las demás", () => {
+    const state = makeState();
+    const next = removeTodo(state, 2);
+    expect(next.todos.map((t) => t.id)).toEqual([1, 3]);
+    expect(next.todos[0]).toBe(state.todos[0]);
+    expect(next.filters).toBe(state.filters);
+  });
+});
+
+describe("actualizaciones anidadas", () => {
+  test("setCity cambia un nivel profundo y copia solo la ruta", () => {
+    const state = makeState();
+    const next = setCity(state, "Cusco");
+    expect(next.user.address.city).toBe("Cusco");
+    expect(next.user.address.zip).toBe("15001");
+    expect(next.user.name).toBe("Ana");
+    expect(next.user).not.toBe(state.user);
+    expect(next.user.address).not.toBe(state.user.address);
+    expect(next.todos).toBe(state.todos);
+    expect(state.user.address.city).toBe("Lima");
+  });
+
+  test("renameUser conserva la dirección", () => {
+    const state = makeState();
+    const next = renameUser(state, "Luis");
+    expect(next.user.name).toBe("Luis");
+    expect(next.user.address).toBe(state.user.address);
+  });
+
+  test("setStatus", () => {
+    const state = makeState();
+    const next = setStatus(state, "done");
+    expect(next.filters).toEqual({ status: "done" });
+    expect(next.filters).not.toBe(state.filters);
+    expect(next.user).toBe(state.user);
+    expect(next.todos).toBe(state.todos);
+  });
+});
+`,
+  },
+  solution: {
+    "/reducers.js": `export function toggleTodo(state, id) {
+  if (!state.todos.some((t) => t.id === id)) return state;
+  return {
+    ...state,
+    todos: state.todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+  };
+}
+
+export function addTodo(state, todo) {
+  return { ...state, todos: [...state.todos, todo] };
+}
+
+export function removeTodo(state, id) {
+  return { ...state, todos: state.todos.filter((t) => t.id !== id) };
+}
+
+export function setCity(state, city) {
+  return {
+    ...state,
+    user: { ...state.user, address: { ...state.user.address, city } },
+  };
+}
+
+export function renameUser(state, name) {
+  return { ...state, user: { ...state.user, name } };
+}
+
+export function setStatus(state, status) {
+  return { ...state, filters: { ...state.filters, status } };
+}
+`,
+  },
+  hints: [
+    "La regla: por cada nivel que cambia, un spread. Para setCity son tres: el estado, user y address. Todo lo que no cambia se queda con su referencia original.",
+    "Para cambiar un elemento de un array sin mutar: array.map((x) => (x.id === id ? { ...x, campo: nuevo } : x)). Los demás elementos se devuelven tal cual, sin copiar.",
+    "toggleTodo con un id que no existe debe devolver el mismo state: compruébalo antes con some para no crear un objeto nuevo sin necesidad (en React, un estado nuevo = re-render).",
+    "Si el test falla con \"Cannot assign to read only property\", estás mutando el estado original (está congelado).",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [mergeConfig, splitProps, parsearOpciones, actualizarInmutable];
+

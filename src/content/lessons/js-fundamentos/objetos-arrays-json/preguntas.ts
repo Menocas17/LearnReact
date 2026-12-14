@@ -134,4 +134,111 @@ console.log(copy.createdAt.getTime());
     explanation:
       "JSON solo conoce strings, números finitos, booleanos, null, arrays y objetos planos. La fecha se convierte en un string ISO (vía toJSON) y vuelve como string; el Map no tiene propiedades propias enumerables y queda como {}; Infinity se convierte en null. Los strings no tienen getTime, así que la última línea lanza TypeError.",
   },
+  {
+    id: "json-stringify-que-se-pierde",
+    kind: "predecir",
+    concepts: ["js.json"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const datos = {
+  a: undefined,
+  b: () => 1,
+  c: NaN,
+  d: [undefined, () => 1],
+  e: new Date(0),
+  f: new Map([[1, 2]]),
+  g: Symbol("s"),
+};
+console.log(JSON.stringify(datos));
+`),
+    options: opts(
+      "{\"c\":null,\"d\":[null,null],\"e\":\"1970-01-01T00:00:00.000Z\",\"f\":{}}",
+      "{\"a\":null,\"b\":null,\"c\":null,\"d\":[null,null],\"e\":\"1970-01-01T00:00:00.000Z\",\"f\":{}}",
+      "{\"c\":null,\"d\":[],\"e\":0,\"f\":{\"1\":2}}",
+      "Uncaught TypeError",
+    ),
+    correct: "a",
+    explanation:
+      "En propiedades de un objeto, undefined, las funciones y los Symbol se omiten por completo (a, b y g desaparecen). NaN se serializa como null. En un array no se pueden omitir sin cambiar las posiciones, así que undefined y las funciones se convierten en null. El Date usa su método toJSON, que devuelve el string ISO. Un Map no tiene propiedades propias enumerables, así que sale como {}. Nada de esto lanza error: JSON.stringify pierde información en silencio (solo lanza con BigInt o referencias circulares).",
+  },
+  {
+    id: "arrays-huecos-iteracion",
+    kind: "predecir",
+    concepts: ["js.arrays"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (en un array, join muestra los huecos y los undefined como cadena vacía).",
+    code: code("js", `
+const huecos = new Array(3).map((_, i) => i);
+const real = Array.from({ length: 3 }, (_, i) => i);
+
+let visitados = 0;
+[1, , 3].forEach(() => visitados++);
+
+console.log(huecos.join("-"), real.join("-"), [1, , 3].join("-"), visitados);
+`),
+    options: opts(
+      "-- 0-1-2 1--3 2",
+      "0-1-2 0-1-2 1--3 3",
+      "-- 0-1-2 1-undefined-3 3",
+      "-- 0-1-2 1--3 3",
+    ),
+    correct: "a",
+    explanation:
+      "new Array(3) crea un array con 3 huecos (posiciones que no existen), no con 3 undefined, y map se salta los huecos: devuelve otro array de 3 huecos, que join muestra como \"--\". Array.from({ length: 3 }, fn) sí crea las 3 posiciones. [1, , 3] tiene un hueco en el índice 1: join lo trata como cadena vacía (\"1--3\") y forEach no lo visita, por eso visitados es 2 y no 3.",
+  },
+  {
+    id: "arrays-fill-compartido",
+    kind: "predecir",
+    concepts: ["js.arrays", "js.objetos"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const grid = new Array(2).fill([]);
+grid[0].push("x");
+
+const grid2 = Array.from({ length: 2 }, () => []);
+grid2[0].push("x");
+
+console.log(
+  grid.map((fila) => fila.length).join(),
+  grid2.map((fila) => fila.length).join(),
+  grid[0] === grid[1],
+);
+`),
+    options: opts(
+      "1,1 1,0 true",
+      "1,0 1,0 false",
+      "1,1 1,1 true",
+      "1,0 1,1 false",
+    ),
+    correct: "a",
+    explanation:
+      "fill([]) evalúa el [] una sola vez y pone ESA misma referencia en las dos posiciones: grid[0] y grid[1] son el mismo array, así que el push se ve en ambas filas. Array.from con una función ejecuta el callback una vez por posición, creando un array nuevo cada vez. Regla general: fill con un objeto o array comparte la referencia; úsalo solo con primitivos o genera cada valor con Array.from.",
+  },
+  {
+    id: "objetos-in-heredado",
+    kind: "predecir",
+    concepts: ["js.objetos", "js.arrays"],
+    difficulty: "base",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+console.log(
+  "toString" in {},
+  Object.hasOwn({}, "toString"),
+  "length" in [],
+  0 in ["a"],
+  1 in ["a"],
+);
+`),
+    options: opts(
+      "true false true true false",
+      "false false true true false",
+      "true true true true false",
+      "true false true false false",
+    ),
+    correct: "a",
+    explanation:
+      "in busca la propiedad en el objeto y en toda su cadena de prototipos: toString existe en Object.prototype, así que \"toString\" in {} es true aunque el objeto esté vacío; Object.hasOwn solo mira propiedades propias y da false. \"length\" in [] es true (es una propiedad propia de los arrays). En los arrays, el operador in trabaja con índices como claves: 0 in [\"a\"] es true porque existe el índice 0 y 1 in [\"a\"] es false (no confundir con \"a\" in array, que busca una clave, no un valor).",
+  },
 ];

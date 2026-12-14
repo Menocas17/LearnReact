@@ -52,6 +52,21 @@ Ese patrón (`cond && hacerAlgo()`) aparece en código minificado y en algunos c
 
 <Pregunta id="cortocircuito-perezoso" />
 
+Para ver la evaluación perezosa en acción, sigue esta traza: en `0 && f()` el motor evalúa `0`, ve que es falsy, **ya conoce el resultado** (`0`) y salta `f()` entera; en `1 || f()` pasa lo mismo, pero porque `1` ya basta. Es decir: `&&` se detiene en el primer falsy y `||` en el primer truthy. Con varios operandos devuelven **el valor donde se detuvieron** (o el último, si no se detuvieron):
+
+```js
+"a" && "b" && "c";   // "c": nadie se detuvo, devuelve el último
+"a" && 0 && "c";     // 0: se detuvo en el primer falsy
+null || "" || "x";   // "x": primer truthy
+null || "" || 0;     // 0: ninguno era truthy, devuelve el último
+```
+
+Compruébalo con una tabla completa y con una función que cuenta sus llamadas:
+
+<Pregunta id="cortocircuito-tabla-operadores" />
+
+<Pregunta id="cortocircuito-efectos-evaluados" />
+
 ## `??`: solo `null` y `undefined`
 
 El operador de coalescencia nula `a ?? b` devuelve `b` **solo** si `a` es `null` o `undefined`. Al resto de falsy (`0`, `""`, `false`, `NaN`) los deja pasar:
@@ -93,6 +108,8 @@ user?.profile.name     // acceso a propiedad
 user?.["display-name"] // acceso con corchetes (claves dinámicas, índices)
 props.onClose?.()      // llamada: solo llama si onClose no es null/undefined
 ```
+
+Piensa en `?.` como una pregunta que se hace **justo antes de dar el paso**: "¿lo que tengo a la izquierda es `null` o `undefined`? Entonces me detengo con `undefined`; si no, sigo". Por eso no basta con ponerlo una vez al principio si varios niveles pueden faltar: `data?.user.address.city` solo protege de que `data` falte; si `user` es `undefined`, lanza. Para una ruta con tres niveles opcionales necesitas tres `?.`: `data?.user?.address?.city`.
 
 Dos detalles que importan:
 
@@ -212,17 +229,47 @@ outer: for (const row of grid) {
 }
 ```
 
-Funcionan, pero se ven poco: normalmente es más claro extraer el bucle a una función y hacer `return`.
+Funcionan, pero se ven poco: normalmente es más claro extraer el bucle a una función y hacer `return`. `continue etiqueta` salta a la siguiente iteración del bucle **etiquetado**, no del interior. Si lo lees con calma, el comportamiento sale solo:
+
+<Pregunta id="control-etiquetas-continue" />
 
 <Callout type="clave">
 `&&` y `||` eligen un **operando**, no producen un booleano; `??` solo reemplaza `null`/`undefined`; `?.` corta toda la cadena. Y para el flujo: guard clauses en vez de pirámides, `switch` compara con `===` y cae al siguiente `case` sin `break`, `for...of` para valores y nunca `for...in` en arrays.
 </Callout>
 
+## Errores comunes (y cómo detectarlos)
+
+| Código | Qué pasa | Arreglo |
+|---|---|---|
+| `{items.length && <List />}` | Pinta un `0` | `items.length > 0 && …` |
+| `opts.timeout \|\| 3000` con `timeout: 0` | Ignora el `0` | `opts.timeout ?? 3000` |
+| `a ?? b \|\| c` | `SyntaxError` al cargar el módulo | Paréntesis: `(a ?? b) \|\| c` |
+| `user?.address.city` con `user.address` ausente | `TypeError` en `.city` | `user?.address?.city` |
+| `onClick?.()` con un string | `TypeError: … is not a function` | `typeof onClick === "function" && onClick()` si de verdad puede ser otro tipo |
+| `switch (value)` con `value = "2"` y `case 2:` | Nunca entra: compara con `===` | Convierte antes del `switch` |
+| `for (i in array)` | `i` es un string (y entran props extra) | `for (const x of array)` |
+
+Regla para decidir entre `||` y `??`: pregúntate **qué valores quieres reemplazar**. Si la respuesta es "los que no existen" → `??`. Si es "los que no sirven (vacío, 0, false)" → `||`, y que quede escrito en un comentario o en el nombre de la variable.
+
 ## Práctica
+
+Cuatro ejercicios que suben de dificultad: del operador suelto al bucle completo.
+
+1. **Valores por defecto** que respetan `0`, `""` y `false`, y llamadas opcionales sin `if`.
 
 <Ejercicio id="cortocircuito-with-defaults" />
 
+2. **Leer una respuesta de API** con campos opcionales a varios niveles: `?.` y `??` juntos, y la diferencia entre "no existe" y "es 0".
+
+<Ejercicio id="cortocircuito-leer-respuesta" />
+
+3. **Guard clauses y `switch`** para reescribir una función con un `if` anidado.
+
 <Ejercicio id="control-guard-clauses" />
+
+4. **Bucles**: salir en cuanto se encuentra algo, recorrer solo propiedades propias y paginar con `do...while`.
+
+<Ejercicio id="control-buscar-y-recorrer" />
 
 ## Resumen
 

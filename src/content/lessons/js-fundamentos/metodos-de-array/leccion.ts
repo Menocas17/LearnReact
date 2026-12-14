@@ -10,7 +10,7 @@ export const metodosDeArray: LessonDef = {
   summary:
     "De bucles con push y sort que muta a map, filter, reduce y toSorted: qué devuelve cada método, cuáles mutan y las trampas (parseInt, arrays vacíos, tildes al ordenar).",
   concepts: ["js.metodos-array"],
-  minutes: 40,
+  minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
@@ -41,5 +41,5 @@ export const metodosDeArray: LessonDef = {
     { title: "MDN: String.prototype.localeCompare()", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Global_Objects/String/localeCompare" },
     { title: "react.dev: Renderizado de listas", url: "https://es.react.dev/learn/rendering-lists" },
   ],
-  reviewed: { date: "2026-10-14", versions: { node: "22", ecmascript: "2024", react: "19.3" } },
+  reviewed: { date: "2026-12-14", versions: { node: "22", ecmascript: "2024", react: "19.3" } },
 };

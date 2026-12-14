@@ -10,7 +10,7 @@ export const destructuringYSpread: LessonDef = {
   summary:
     "Por qué el className que le pasas a un Button desaparece: destructuring con valores por defecto, rest para separar props y spread, donde el orden decide quién gana.",
   concepts: ["js.destructuring", "js.spread-rest"],
-  minutes: 35,
+  minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
@@ -37,5 +37,5 @@ export const destructuringYSpread: LessonDef = {
     { title: "react.dev: Pasar props a un componente", url: "https://es.react.dev/learn/passing-props-to-a-component" },
     { title: "react.dev: useState", url: "https://es.react.dev/reference/react/useState" },
   ],
-  reviewed: { date: "2026-10-14", versions: { react: "19.3", node: "22" } },
+  reviewed: { date: "2026-12-14", versions: { react: "19.3", node: "22" } },
 };

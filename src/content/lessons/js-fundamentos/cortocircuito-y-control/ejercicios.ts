@@ -244,4 +244,297 @@ export function shippingCost(order) {
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [withDefaults, guardClauses];
+
+export const leerRespuesta: ExerciseDef = {
+  id: "cortocircuito-leer-respuesta",
+  title: "Leer una respuesta de API sin romper nada",
+  concepts: ["js.cortocircuito"],
+  instructions:
+    "Una API devuelve respuestas con muchos campos opcionales, y la UI se rompe cuando falta alguno. Implementa readProfile(response) que devuelva { name, city, followers, lastPost, theme }. name sale de response.data.user.name (por defecto \"Anónimo\" solo si es null/undefined: un string vacío se respeta); city, de response.data.user.address.city (por defecto \"—\"); followers, de response.data.user.stats.followers (por defecto 0); lastPost, el title del último elemento de response.data.user.posts (por defecto null) y theme, de response.data.user.settings.theme (por defecto \"claro\"). response, y cualquier nivel intermedio, pueden ser null o undefined. Implementa también callIfFunction(maybeFn, ...args): llama a maybeFn con args si es una función y devuelve su resultado; si es null o undefined devuelve undefined; si es de otro tipo (un string, por ejemplo) lanza el TypeError normal de JavaScript, sin esconderlo.",
+  starter: {
+    "/profile.js": `export function readProfile(response) {
+  const user = response.data.user;
+  return {
+    name: user.name || "Anónimo",
+    city: user.address.city || "—",
+    followers: user.stats.followers || 0,
+    lastPost: user.posts[user.posts.length - 1].title,
+    theme: user.settings.theme || "claro",
+  };
+}
+
+export function callIfFunction(maybeFn, ...args) {
+  return maybeFn(...args);
+}
+`,
+  },
+  tests: {
+    "/profile.test.js": `import { callIfFunction, readProfile } from "./profile";
+
+const full = () => ({
+  data: {
+    user: {
+      name: "Ana",
+      address: { city: "Lima" },
+      stats: { followers: 120 },
+      posts: [{ title: "Primero" }, { title: "Último" }],
+      settings: { theme: "oscuro" },
+    },
+  },
+});
+
+describe("readProfile", () => {
+  test("respuesta completa", () => {
+    expect(readProfile(full())).toEqual({
+      name: "Ana",
+      city: "Lima",
+      followers: 120,
+      lastPost: "Último",
+      theme: "oscuro",
+    });
+  });
+
+  test("valores por defecto cuando falta todo", () => {
+    const defaults = {
+      name: "Anónimo",
+      city: "—",
+      followers: 0,
+      lastPost: null,
+      theme: "claro",
+    };
+    expect(readProfile(undefined)).toEqual(defaults);
+    expect(readProfile(null)).toEqual(defaults);
+    expect(readProfile({})).toEqual(defaults);
+    expect(readProfile({ data: { user: null } })).toEqual(defaults);
+    expect(readProfile({ data: { user: { posts: [] } } })).toEqual(defaults);
+  });
+
+  test("0 y \\"\\" son valores legítimos", () => {
+    const res = full();
+    res.data.user.name = "";
+    res.data.user.stats.followers = 0;
+    res.data.user.address.city = "";
+    const profile = readProfile(res);
+    expect(profile.name).toBe("");
+    expect(profile.followers).toBe(0);
+    expect(profile.city).toBe("");
+  });
+
+  test("niveles intermedios nulos no explotan", () => {
+    const res = full();
+    res.data.user.address = null;
+    res.data.user.stats = undefined;
+    const profile = readProfile(res);
+    expect(profile.city).toBe("—");
+    expect(profile.followers).toBe(0);
+  });
+});
+
+describe("callIfFunction", () => {
+  test("llama a la función con los argumentos", () => {
+    expect(callIfFunction((a, b) => a + b, 2, 3)).toBe(5);
+  });
+
+  test("null y undefined devuelven undefined", () => {
+    expect(callIfFunction(null)).toBeUndefined();
+    expect(callIfFunction(undefined, 1)).toBeUndefined();
+  });
+
+  test("otros tipos no se esconden", () => {
+    expect(() => callIfFunction("hola")).toThrow(TypeError);
+  });
+});
+`,
+  },
+  solution: {
+    "/profile.js": `export function readProfile(response) {
+  const user = response?.data?.user;
+  return {
+    name: user?.name ?? "Anónimo",
+    city: user?.address?.city ?? "—",
+    followers: user?.stats?.followers ?? 0,
+    lastPost: user?.posts?.at(-1)?.title ?? null,
+    theme: user?.settings?.theme ?? "claro",
+  };
+}
+
+export function callIfFunction(maybeFn, ...args) {
+  return maybeFn?.(...args);
+}
+`,
+  },
+  hints: [
+    "El starter tiene dos fallos: || descarta 0 y \"\" (que sí son válidos) y el acceso sin ?. lanza TypeError en cuanto un nivel falta.",
+    "Extrae `const user = response?.data?.user;` una vez y reutilízalo: cada lectura es user?.campo ?? valorPorDefecto.",
+    "Para el último elemento usa at(-1) con ?. (posts?.at(-1)?.title), no posts[posts.length - 1], que revienta si posts no existe y no cubre [] bien.",
+    "maybeFn?.(…) solo protege de null/undefined: con un string sigue lanzando TypeError, justo lo que piden los tests.",
+  ],
+};
+
+export const buscarYRecorrer: ExerciseDef = {
+  id: "control-buscar-y-recorrer",
+  title: "Recorrer, buscar y paginar",
+  concepts: ["js.control-flujo", "js.coercion"],
+  instructions:
+    "Tres tareas de control de flujo. findCell(grid, target): recorre una matriz (array de filas) y devuelve { row, col } de la primera celda === target, o null; sal en cuanto la encuentres (un return, no seguir recorriendo). sumOwn(obj): suma los valores numéricos de las propiedades PROPIAS de obj, ignorando las heredadas y las que no sean number (un for...in sin protección suma las heredadas). collectAll(getPage): getPage(n) devuelve { items, hasMore } para la página n (empezando en 1); recoge los items de todas las páginas con un do...while, pidiendo siempre al menos la primera, y devuelve un array con todo en orden.",
+  starter: {
+    "/recorrer.js": `export function findCell(grid, target) {
+  let found = null;
+  for (let row = 0; row < grid.length; row++) {
+    for (let col = 0; col < grid[row].length; col++) {
+      if (grid[row][col] == target) found = { row, col };
+    }
+  }
+  return found;
+}
+
+export function sumOwn(obj) {
+  let total = 0;
+  for (const key in obj) {
+    total += obj[key];
+  }
+  return total;
+}
+
+export function collectAll(getPage) {
+  return getPage(1).items;
+}
+`,
+  },
+  tests: {
+    "/recorrer.test.js": `import { collectAll, findCell, sumOwn } from "./recorrer";
+
+describe("findCell", () => {
+  const grid = [
+    [1, 2, 3],
+    [4, 5, 6],
+    [7, 5, 9],
+  ];
+
+  test("encuentra la PRIMERA coincidencia", () => {
+    expect(findCell(grid, 5)).toEqual({ row: 1, col: 1 });
+    expect(findCell(grid, 9)).toEqual({ row: 2, col: 2 });
+  });
+
+  test("no encontrada devuelve null", () => {
+    expect(findCell(grid, 10)).toBeNull();
+    expect(findCell([], 1)).toBeNull();
+  });
+
+  test("compara con ===, sin convertir", () => {
+    expect(findCell([["5"], [5]], 5)).toEqual({ row: 1, col: 0 });
+  });
+
+  test("deja de recorrer al encontrarla", () => {
+    let reads = 0;
+    const spy = [1, 2, 3].map((n) => ({
+      get value() {
+        reads++;
+        return n;
+      },
+    }));
+    const rows = spy.map((cell) => ({
+      length: 1,
+      get 0() {
+        return cell.value;
+      },
+    }));
+    findCell(rows, 1);
+    expect(reads).toBe(1);
+  });
+});
+
+describe("sumOwn", () => {
+  test("suma números propios", () => {
+    expect(sumOwn({ a: 1, b: 2, c: 3 })).toBe(6);
+  });
+
+  test("ignora lo que no es número", () => {
+    expect(sumOwn({ a: 1, b: "2", c: null, d: true, e: 4 })).toBe(5);
+  });
+
+  test("ignora las propiedades heredadas", () => {
+    const base = { heredada: 100 };
+    const obj = Object.create(base);
+    obj.propia = 5;
+    expect(sumOwn(obj)).toBe(5);
+  });
+});
+
+describe("collectAll", () => {
+  const pages = {
+    1: { items: ["a", "b"], hasMore: true },
+    2: { items: ["c"], hasMore: true },
+    3: { items: ["d", "e"], hasMore: false },
+  };
+
+  function counted(fn) {
+    const calls = [];
+    const wrapped = (n) => {
+      calls.push(n);
+      return fn(n);
+    };
+    return { wrapped, calls };
+  }
+
+  test("junta todas las páginas en orden", () => {
+    const { wrapped, calls } = counted((n) => pages[n]);
+    expect(collectAll(wrapped)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(calls).toEqual([1, 2, 3]);
+  });
+
+  test("una sola página", () => {
+    const { wrapped, calls } = counted(() => ({ items: ["x"], hasMore: false }));
+    expect(collectAll(wrapped)).toEqual(["x"]);
+    expect(calls).toEqual([1]);
+  });
+
+  test("primera página vacía sigue pidiéndose", () => {
+    const { wrapped, calls } = counted(() => ({ items: [], hasMore: false }));
+    expect(collectAll(wrapped)).toEqual([]);
+    expect(calls).toEqual([1]);
+  });
+});
+`,
+  },
+  solution: {
+    "/recorrer.js": `export function findCell(grid, target) {
+  for (let row = 0; row < grid.length; row++) {
+    for (let col = 0; col < grid[row].length; col++) {
+      if (grid[row][col] === target) return { row, col };
+    }
+  }
+  return null;
+}
+
+export function sumOwn(obj) {
+  let total = 0;
+  for (const value of Object.values(obj)) {
+    if (typeof value === "number") total += value;
+  }
+  return total;
+}
+
+export function collectAll(getPage) {
+  const all = [];
+  let page = 1;
+  let hasMore;
+  do {
+    const result = getPage(page);
+    all.push(...result.items);
+    hasMore = result.hasMore;
+    page++;
+  } while (hasMore);
+  return all;
+}
+`,
+  },
+  hints: [
+    "En findCell el starter no corta: sigue recorriendo y se queda con la ÚLTIMA coincidencia, y usa == en vez de ===. Un return dentro del bucle interno resuelve las dos cosas.",
+    "Object.values(obj) solo da las propiedades propias enumerables, así que ya excluye las heredadas; después filtra con typeof value === \"number\".",
+    "do...while ejecuta el cuerpo antes de comprobar la condición: pide la página, acumula sus items, guarda hasMore y avanza el contador. El while (hasMore) va al final.",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [withDefaults, guardClauses, leerRespuesta, buscarYRecorrer];
+

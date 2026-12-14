@@ -136,4 +136,83 @@ console.log([..."hola", ...new Set([1, 1, 2])].join(""));
     explanation:
       "...rest en el destructuring recoge las propiedades no extraídas (title y aria-label). ...others en los parámetros es un array real con los argumentos sobrantes: [1, 2, 3], de longitud 3. Math.max(...[]) equivale a Math.max(), que devuelve -Infinity. Los strings y los Set son iterables: el string se separa en caracteres y el Set ya no tiene duplicados.",
   },
+  {
+    id: "spread-undefined-pisa-defaults",
+    kind: "predecir",
+    concepts: ["js.spread-rest"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const defaults = { size: "md", dark: false };
+const opciones = { size: undefined, dark: true };
+
+const a = { ...defaults, ...opciones };
+const b = { ...opciones, ...defaults };
+console.log(a.size, a.dark, b.size, b.dark);
+`),
+    options: opts(
+      "undefined true md false",
+      "md true md false",
+      "undefined false md true",
+      "md true undefined false",
+    ),
+    correct: "a",
+    explanation:
+      "El spread copia claves, y size: undefined es una clave como cualquier otra: en a, opciones va después y su size (undefined) pisa al \"md\" de defaults; dark también se sobrescribe con true. En b el orden es el inverso y ganan los defaults: size \"md\" y dark false. Por eso, cuando las opciones pueden traer undefined (de un formulario, de props opcionales), hay que filtrarlas o usar `??` clave a clave en lugar de un spread directo.",
+  },
+  {
+    id: "destructuring-defaults-orden",
+    kind: "predecir",
+    concepts: ["js.destructuring"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (JSON.stringify muestra undefined dentro de un array como null).",
+    code: code("js", `
+function f({ a, b = a } = {}) {
+  return JSON.stringify([a, b]);
+}
+
+const { x: renombrada = 5 } = { x: undefined };
+const [p = 10, q = p * 2] = [undefined];
+
+console.log(f(), f({ a: 1 }), f({ a: 1, b: null }));
+console.log(renombrada, typeof x, p, q);
+`),
+    options: opts(
+      "[null,null] [1,1] [1,null]\n5 undefined 10 20",
+      "[null,null] [1,1] [1,1]\n5 undefined 10 20",
+      "Uncaught TypeError\n5 undefined 10 20",
+      "[null,null] [1,1] [1,null]\n5 number 10 20",
+    ),
+    correct: "a",
+    explanation:
+      "f() funciona sin argumentos gracias al `= {}`: el parámetro vale {} y a y b son undefined (b = a también da undefined). Con { a: 1 }, b usa su valor por defecto, que puede leer el parámetro anterior: [1, 1]. Con b: null, el valor por defecto NO se aplica (solo salta con undefined) y b es null. En { x: renombrada = 5 } se crea la variable `renombrada`, no x: typeof x es \"undefined\" (no hay ninguna variable x). En el array, q = p * 2 usa el p ya resuelto (10), así que q es 20.",
+  },
+  {
+    id: "spread-copia-superficial-anidado",
+    kind: "predecir",
+    concepts: ["js.spread-rest", "js.objetos"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const original = { n: { v: 1 }, lista: [1] };
+const copia = { ...original, lista: [...original.lista, 2] };
+
+copia.n.v = 9;
+console.log(
+  original.n.v,
+  original.lista.length,
+  copia.lista.length,
+  original.n === copia.n,
+);
+`),
+    options: opts(
+      "9 1 2 true",
+      "1 1 2 false",
+      "9 2 2 true",
+      "1 1 2 true",
+    ),
+    correct: "a",
+    explanation:
+      "El spread copia solo el primer nivel: la propiedad n de la copia apunta al MISMO objeto que la de original, así que copia.n.v = 9 también se ve en original (y las dos referencias son ===). En cambio, lista se reescribió con otro spread, creando un array nuevo: la copia tiene 2 elementos y el original sigue con 1. Para actualizar estado anidado hay que copiar cada nivel que cambia y reutilizar el resto.",
+  },
 ];

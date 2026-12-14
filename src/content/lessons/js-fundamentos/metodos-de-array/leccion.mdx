@@ -76,6 +76,26 @@ Cada línea dice **qué** se quiere (filtrar, ordenar, agrupar, pintar), no **c�
 
 La regla práctica en React: el estado y las props se tratan como inmutables, así que dentro de un componente solo usas la columna "No".
 
+### ¿Qué método elijo?
+
+Empieza por la **forma del resultado** que necesitas, no por el método:
+
+| Quiero obtener… | Uso | Si el array está vacío… |
+|---|---|---|
+| Otra lista igual de larga con cada elemento transformado | `map` | `[]` |
+| Solo los elementos que cumplen una condición | `filter` | `[]` |
+| Un elemento concreto | `find` | `undefined` |
+| Saber en qué posición está | `findIndex` | `-1` |
+| Responder sí/no: ¿alguno? / ¿todos? | `some` / `every` | `false` / `true` |
+| Una lista transformada **y** filtrada a la vez | `flatMap` | `[]` |
+| Un número, un objeto o un `Map` a partir de la lista | `reduce` (o `Object.groupBy`) | el valor inicial |
+| Lo mismo ordenado | `toSorted` | `[]` |
+| Hacer algo con cada elemento (log, DOM) sin devolver nada | `for…of` (o `forEach`) | no hace nada |
+
+Si ninguna fila encaja, probablemente quieras un `for…of` con una variable. Antes de seguir, una pregunta sobre la forma del resultado de `flatMap`:
+
+<Pregunta id="arrays-metodos-flatmap-filtrar" />
+
 ## map: siempre la misma longitud
 
 `map` transforma cada elemento y devuelve un array **exactamente igual de largo**. Si quieres menos elementos, no es `map`: es `filter` (o `flatMap`, ahora lo verás). Un `map` que devuelve `null` para "saltarse" elementos deja elementos `null` en el array; en JSX no se pintan, pero en datos sí molestan.
@@ -99,9 +119,11 @@ const admins = users.filter((u) => u.role === "admin"); // [] si no hay: admins.
 const me = users.find((u) => u.id === currentId);       // undefined si no está: me.name puede romper
 ```
 
-`findIndex` devuelve `-1` si no encuentra nada (cuidado con `if (index)`: el índice `0` es falsy y `-1` es truthy). `findLast` y `findLastIndex` (ES2023) buscan desde el final, útil para "el último mensaje sin leer" sin invertir el array.
+`findIndex` devuelve `-1` si no encuentra nada (cuidado con `if (index)`: el índice `0` es falsy y `-1` es truthy; compáralo siempre con `-1`). `findLast` y `findLastIndex` (ES2023) buscan desde el final, útil para "el último mensaje sin leer" sin invertir el array.
 
 <Pregunta id="arrays-metodos-find-vs-filter" />
+
+<Pregunta id="arrays-metodos-findindex-cero" />
 
 `includes` compara con *SameValueZero*: funciona con primitivos (y encuentra `NaN`, cosa que `indexOf` no hace), pero con objetos compara referencias. `users.includes({ id: 1 })` es `false` aunque haya un usuario con id 1; para eso está `some((u) => u.id === 1)`.
 
@@ -225,6 +247,10 @@ Ojo con `new Array(5).map(…)`: crea un array de 5 **huecos** (no de 5 `undefin
 - **No se puede cortar**: `break` es un error de sintaxis dentro del callback y `return` solo sale de esa vuelta. Si necesitas parar, usa `for…of`, o `some`/`find` si lo que buscas es una respuesta.
 - **No espera promesas**: con un callback `async`, `forEach` lanza todas las llamadas y sigue sin esperar a ninguna. Para procesar en orden, `for…of` con `await`; en paralelo, `await Promise.all(list.map(async …))`.
 
+Veamos el orden real de ejecución, porque es contraintuitivo:
+
+<Pregunta id="arrays-metodos-foreach-async" />
+
 Regla: si quieres un valor, usa `map`/`filter`/`reduce`. `forEach` es para efectos secundarios (logs, llamadas imperativas), y casi siempre un `for…of` se lee igual de bien.
 
 ## Encadenar y su costo
@@ -235,9 +261,42 @@ Cada método de la cadena es una pasada completa sobre el array y crea un array 
 Si una transformación es realmente cara y el componente se re-renderiza a menudo, el siguiente paso es memoizarla (`useMemo`), no reescribirla con bucles. Mide antes de optimizar.
 </Callout>
 
+## Errores comunes (y cómo detectarlos)
+
+| Código | Qué pasa | Arreglo |
+|---|---|---|
+| `lista.sort()` sobre props o estado | Muta datos compartidos | `lista.toSorted(…)` |
+| `[10, 9, 1].sort()` | Ordena como texto: `[1, 10, 9]` | `sort((a, b) => a - b)` |
+| `sort((a, b) => a > b)` | Comparador que nunca devuelve negativo | Devuelve un número: `a - b` o `localeCompare` |
+| `reduce((a, x) => a + x.price)` sin inicial | `a` empieza siendo un objeto | Pasa `0` como valor inicial |
+| `if (lista.findIndex(…))` | `0` es falsy y `-1` es truthy | `!== -1` |
+| `users.includes({ id: 1 })` | Compara referencias | `some((u) => u.id === 1)` |
+| `posts.map((p) => users.find(…))` | n × m recorridos | `Map` o índice por id |
+| `items.forEach(async …)` | No espera las promesas | `for…of` con `await`, o `Promise.all(items.map(…))` |
+| `new Array(5).map(…)` | Los huecos se saltan | `Array.from({ length: 5 }, fn)` |
+| `todas.every(…)` sobre `[]` | `true`: "todo hecho" sin tareas | `lista.length > 0 && lista.every(…)` |
+
 ## Práctica
 
+Cinco ejercicios de dificultad creciente. Cada uno entrena una decisión distinta: qué método elegir, qué devuelve y qué pasa en los bordes.
+
+1. **Los bordes de `some`/`every`/`flatMap`** y cómo detectar duplicados.
+
+<Ejercicio id="arrays-metodos-validar-y-detectar" />
+
+2. **Ordenar con criterio**: comparadores numéricos y de texto, varios niveles, estabilidad y sin mutar.
+
+<Ejercicio id="arrays-metodos-ordenar-multicriterio" />
+
+3. **Preparar una lista para pintar**: filtrar, buscar sin tildes y ordenar.
+
 <Ejercicio id="arrays-metodos-preparar-lista" />
+
+4. **Indexar para unir listas** sin un `find` por cada elemento.
+
+<Ejercicio id="arrays-metodos-indexar-y-unir" />
+
+5. **Resumir datos** con `reduce`: totales, el más vendido y la media.
 
 <Ejercicio id="arrays-metodos-resumen-pedidos" />
 

@@ -90,6 +90,10 @@ delete settings.theme;   // la propiedad deja de existir
 
 <Pregunta id="objetos-inexistente-in-delete" />
 
+Un detalle sobre `in` que sorprende: no solo mira las propiedades propias del objeto, también las que hereda. Y con arrays, la "clave" es el **índice**, no el valor:
+
+<Pregunta id="objetos-in-heredado" />
+
 <Callout type="nota">
 `in` también encuentra propiedades heredadas: `"toString" in {}` es `true`. Para preguntar solo por las propias existe `Object.hasOwn`. La diferencia, junto con `Object.keys`/`entries` y el orden de las claves, se ve a fondo en el módulo de JavaScript profundo ("Objetos y colecciones"). Igual que por qué `{}` no es igual a `{}` y qué significa copiar un objeto: eso es "Valores y referencias".
 </Callout>
@@ -130,6 +134,12 @@ list.length = 3;   // list es ["a", <2 huecos>]
 Esos **huecos** (*holes*) no son `undefined`: son posiciones que no existen. Aparecen con `new Array(3)`, con `[1, , 3]` o al ampliar `length`, y cada método los trata a su manera (`forEach` y `map` se los saltan, `join` los convierte en cadenas vacías). No los crees a propósito: si necesitas un array de N elementos, usa `Array.from({ length: n }, (_, i) => i)` o `new Array(n).fill(0)`.
 
 <Pregunta id="arrays-length-vaciar" />
+
+Los huecos y `new Array(n)` son una fuente constante de errores al crear listas o matrices. Dos reglas que resuelven casi todos los casos: **genera cada posición con `Array.from({ length }, fn)`**, y **nunca uses `fill` con un objeto o un array** (todas las posiciones comparten la misma referencia):
+
+<Pregunta id="arrays-huecos-iteracion" />
+
+<Pregunta id="arrays-fill-compartido" />
 
 `list.length = 0` como forma de "vaciar" es justo el problema: vacía el array que comparten todos los que tienen una referencia a él (por ejemplo, el estado de React o una prop). Si quieres "una lista vacía", asigna una nueva: `setItems([])`.
 
@@ -189,6 +199,10 @@ Todo lo que JSON no puede representar se transforma o desaparece **sin avisar**:
 
 <Pregunta id="json-roundtrip-fecha-map" />
 
+Antes de seguir, comprueba tu intuición sobre lo que desaparece: una propiedad `undefined` se omite, pero un `undefined` dentro de un array se convierte en `null` para no mover las posiciones:
+
+<Pregunta id="json-stringify-que-se-pierde" />
+
 Ese es el primer bug: la API serializó el `Date` como string con `JSON.stringify` y `res.json()` te devolvió un string. Nadie lo convierte de vuelta salvo que tú lo hagas.
 
 ### replacer, space y reviver
@@ -208,6 +222,8 @@ const order = JSON.parse(text, (key, value) =>
 );
 order.createdAt.getTime(); // ahora sí
 ```
+
+Para tipos que JSON no puede representar (`Map`, `Set`, `Date` con zona…) existe el camino inverso: un `replacer` que los convierte en un objeto con una marca (`{ $type: "Map", entries: [...] }`) y un `reviver` que los reconstruye. Hay una trampa: `Date` tiene `toJSON`, que se ejecuta **antes** que el replacer, así que dentro de este el valor ya es un string. El valor original se obtiene con `this[key]`, y por eso el replacer tiene que ser una `function` normal y no una arrow. Lo practicarás en el segundo ejercicio.
 
 En aplicaciones grandes esto suele hacerse en la capa de datos (un esquema de Zod con `z.coerce.date()`, por ejemplo), pero el mecanismo es el mismo: alguien tiene que convertir el string de vuelta.
 
@@ -231,11 +247,43 @@ En Next.js, los datos pasan del servidor al navegador serializados. Qué se pued
 Cada vez que un dato cruza una frontera (red, almacenamiento, servidor → cliente), pregúntate qué formato de serialización usa y qué tipos se pierden. La respuesta casi siempre es "JSON, así que fechas → strings".
 </Callout>
 
+## Errores comunes (y cómo detectarlos)
+
+| Síntoma | Causa probable | Arreglo |
+|---|---|---|
+| `Cannot read properties of undefined (reading 'x')` | Un nivel anterior no existe todavía | `a?.b?.x` o un guard antes de leer |
+| `obj.key` devuelve `undefined` aunque `key` tenga valor | Punto con una variable | `obj[key]` |
+| El array del estado "cambia" pero la UI no | `push`/`sort`/`splice` mutan; `setState` recibe la misma referencia | `[...arr, x]`, `toSorted`, `toSpliced` |
+| `const ordenado = arr.sort()` y `arr` también cambió | `sort` devuelve el mismo array | `toSorted()` o `[...arr].sort()` |
+| `new Array(3).map(...)` no hace nada | Son huecos, no `undefined` | `Array.from({ length: 3 }, fn)` |
+| Una fila de la matriz se repite en todas | `fill([])` comparte la referencia | `Array.from({ length: n }, () => [])` |
+| Fechas que llegan como strings | JSON no tiene `Date` | `reviver` o esquema con `z.coerce.date()` |
+| `localStorage` guarda `"[object Object]"` | `setItem` convierte con `String` | `JSON.stringify` al guardar y `JSON.parse` en `try/catch` al leer |
+| Un contador de claves falla con `"constructor"` | Un objeto normal ya tiene esa clave heredada | `Map` |
+
 ## Práctica
+
+Cinco ejercicios, de lo más concreto a lo más abierto.
+
+1. **Arrays sin mutar**: quitar, mover y reemplazar elementos devolviendo siempre un array nuevo.
+
+<Ejercicio id="arrays-sin-mutar" />
+
+2. **Crear estructuras**: rangos, matrices con filas independientes, trozos y transposición con `Array.from`.
+
+<Ejercicio id="arrays-crear-estructuras" />
+
+3. **Claves dinámicas**: `pick`, `omit`, leer rutas con puntos y contar con `Map`.
+
+<Ejercicio id="objetos-pick-omit-get" />
+
+4. **Persistir un carrito** en `localStorage` con fechas y datos corruptos.
 
 <Ejercicio id="json-carrito-persistente" />
 
-<Ejercicio id="arrays-sin-mutar" />
+5. **Ir más allá de JSON**: serializar `Date`, `Map` y `Set` con `replacer` y `reviver`.
+
+<Ejercicio id="json-replacer-reviver" />
 
 ## Resumen
 

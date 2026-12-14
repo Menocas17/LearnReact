@@ -159,4 +159,105 @@ console.log(outer("x"));
     explanation:
       "Los rest params son un array de verdad. arguments es un objeto parecido a un array (no tiene map ni reduce). Las arrow functions no tienen arguments propio: inner ve el de outer, que recibió un solo argumento.",
   },
+  {
+    id: "funciones-arrow-bloque-map",
+    kind: "predecir",
+    concepts: ["js.funciones"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (join sin argumentos separa con comas).",
+    code: code("js", `
+const a = [1, 2, 3].map((n) => { n * 2 });
+const b = [1, 2, 3].map((n) => n * 2);
+const c = [1].map((n) => ({ n }));
+console.log(a.join(), b.join(), JSON.stringify(c));
+`),
+    options: opts(
+      ",, 2,4,6 [{\"n\":1}]",
+      "2,4,6 2,4,6 [{\"n\":1}]",
+      "undefined,undefined,undefined 2,4,6 [{\"n\":1}]",
+      ",, 2,4,6 [null]",
+    ),
+    correct: "a",
+    explanation:
+      "En la primera arrow, las llaves abren un bloque: n * 2 se evalúa y se descarta, y como no hay return cada llamada devuelve undefined. El array es [undefined, undefined, undefined] y join convierte undefined en cadena vacía, de ahí \",,\" (y no \"undefined,…\"). En la segunda, sin llaves, el valor de la expresión es el return implícito. En la tercera, los paréntesis hacen que {} sea un objeto literal y no un bloque.",
+  },
+  {
+    id: "variables-alcance-bloque",
+    kind: "predecir",
+    concepts: ["js.variables"],
+    difficulty: "trampa",
+    prompt: "El código se ejecuta como módulo ES. ¿Qué imprime?",
+    code: code("js", `
+{
+  let x = 1;
+  {
+    let x = 2;
+  }
+  var y = x;
+}
+console.log(y, typeof x);
+`),
+    options: opts(
+      "1 undefined",
+      "2 undefined",
+      "1 number",
+      "Uncaught ReferenceError",
+    ),
+    correct: "a",
+    explanation:
+      "let tiene alcance de bloque: el x = 2 del bloque interior es otra variable que desaparece al cerrarse, así que y recibe el x exterior (1). var, en cambio, se declara en el alcance de la función (aquí, el módulo), por eso y sigue existiendo fuera del bloque. Y x, declarada con let dentro del primer bloque, no existe fuera: typeof sobre un identificador no declarado devuelve \"undefined\" en lugar de lanzar ReferenceError (a diferencia de leerlo directamente).",
+  },
+  {
+    id: "funciones-pura-muta-argumento",
+    kind: "predecir",
+    concepts: ["js.funciones", "js.variables"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const original = [3, 1, 2];
+
+function ordenar(lista) {
+  return lista.sort();
+}
+function ordenarPuro(lista) {
+  return [...lista].sort();
+}
+
+const copia = ordenarPuro(original);
+console.log(original.join(), copia.join());
+ordenar(original);
+console.log(original.join());
+`),
+    options: opts(
+      "3,1,2 1,2,3\n1,2,3",
+      "1,2,3 1,2,3\n1,2,3",
+      "3,1,2 1,2,3\n3,1,2",
+      "3,1,2 1,2,3\nUncaught TypeError",
+    ),
+    correct: "a",
+    explanation:
+      "ordenarPuro trabaja sobre una copia ([...lista]), así que original sigue siendo [3, 1, 2]. ordenar, en cambio, llama a sort directamente sobre el array que recibe: sort ordena EN SITIO, y como los arrays se pasan por referencia, original queda ordenado aunque la función 'solo' haga un return. const no lo impide: protege la variable, no el contenido. Esa es la diferencia entre una función pura y una que tiene efectos laterales sobre sus argumentos.",
+  },
+  {
+    id: "funciones-default-parametros-previos",
+    kind: "predecir",
+    concepts: ["js.funciones"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (join sin argumentos separa con comas y deja vacíos los null).",
+    code: code("js", `
+function f(a, b = a * 2, c = b + 1) {
+  return [a, b, c];
+}
+console.log(f(1).join(), f(1, undefined, 10).join(), f(1, null).join());
+`),
+    options: opts(
+      "1,2,3 1,2,10 1,,1",
+      "1,2,3 1,2,10 1,0,1",
+      "1,2,3 1,2,10 1,2,3",
+      "1,2,3 1,2,3 1,,1",
+    ),
+    correct: "a",
+    explanation:
+      "Los valores por defecto se evalúan en cada llamada, de izquierda a derecha, y pueden usar los parámetros anteriores. f(1): b = 1 * 2 = 2 y c = 2 + 1 = 3. f(1, undefined, 10): undefined activa el valor por defecto de b (2); c recibe 10. f(1, null): null NO activa el valor por defecto, así que b es null; c = null + 1 = 1 (null se convierte a 0). join muestra null como cadena vacía, de ahí \"1,,1\".",
+  },
 ];

@@ -10,7 +10,7 @@ export const tiposYCoercion: LessonDef = {
   summary:
     "Por qué sumar la cantidad de un input da \"21\" y por qué if (user.age) falla con 0: tipos, operadores y las reglas de conversión implícita.",
   concepts: ["js.valores-tipos", "js.operadores", "js.coercion"],
-  minutes: 40,
+  minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
@@ -40,5 +40,5 @@ export const tiposYCoercion: LessonDef = {
     { title: "MDN: Number.isNaN()", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Global_Objects/Number/isNaN" },
     { title: "react.dev: useState (comparación con Object.is)", url: "https://es.react.dev/reference/react/useState" },
   ],
-  reviewed: { date: "2026-10-14", versions: { node: "22", react: "19.3" } },
+  reviewed: { date: "2026-12-14", versions: { node: "22", react: "19.3" } },
 };

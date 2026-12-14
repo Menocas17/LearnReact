@@ -154,4 +154,79 @@ console.log(all.join(","), new Set(all).size);
     explanation:
       "reduce recorre los pedidos acumulando un objeto: la primera vez que aparece un cliente, acc[o.customer] es undefined y ?? lo convierte en 0. flatMap aplica el callback y aplana un nivel, así que obtienes los 4 productos en un solo array (con \"café\" repetido); el Set elimina duplicados y deja 3.",
   },
+  {
+    id: "arrays-metodos-flatmap-filtrar",
+    kind: "predecir",
+    concepts: ["js.metodos-array"],
+    difficulty: "base",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const a = [[1, 2], [3]].flatMap((x) => x);
+const b = [1, 2, 3, 4].flatMap((n) => (n % 2 ? [] : [n * 10]));
+const c = ["a b", "c"].flatMap((s) => s.split(" "));
+console.log(a.join(), b.join(), c.join());
+`),
+    options: opts(
+      "1,2,3 20,40 a,b,c",
+      "1,2,3 [],20,[],40 a,b,c",
+      "1,2,3 20,40 a b,c",
+      "1,2,3 10,30 a,b,c",
+    ),
+    correct: "a",
+    explanation:
+      "flatMap es map seguido de un aplanado de un nivel. En el primer caso solo aplana. En el segundo, el callback devuelve [] (no aporta nada) para los impares y [n * 10] para los pares: es filtrar y transformar a la vez, por eso quedan 20 y 40. En el tercero, cada string se divide en un array de palabras y el aplanado las junta: a, b, c.",
+  },
+  {
+    id: "arrays-metodos-foreach-async",
+    kind: "predecir",
+    concepts: ["js.metodos-array"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (el último paso espera a que se vacíe la cola de tareas antes de mostrar el registro).",
+    code: code("js", `
+const registro = [];
+
+async function main() {
+  [1, 2].forEach(async (n) => {
+    await null;
+    registro.push("item " + n);
+  });
+  registro.push("fin");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  console.log(registro.join());
+}
+
+main();
+`),
+    options: opts(
+      "fin,item 1,item 2",
+      "item 1,item 2,fin",
+      "item 1,fin,item 2",
+      "fin",
+    ),
+    correct: "a",
+    explanation:
+      "forEach ignora el valor que devuelve el callback, así que no espera las promesas de los callbacks async. Cada callback se ejecuta hasta su primer await y se pausa; forEach termina enseguida y main sigue con registro.push(\"fin\") ANTES de que ninguno de los dos callbacks reanude. Después, ya en microtareas, se añaden item 1 e item 2. Para esperar de verdad: for...of con await (secuencial) o await Promise.all(lista.map(async …)) (en paralelo).",
+  },
+  {
+    id: "arrays-metodos-findindex-cero",
+    kind: "predecir",
+    concepts: ["js.metodos-array", "js.coercion"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const letras = ["a", "b", "c"];
+const primero = letras.findIndex((x) => x === "a");
+const ninguno = letras.findIndex((x) => x === "z");
+console.log(primero, Boolean(primero), ninguno, Boolean(ninguno));
+`),
+    options: opts(
+      "0 false -1 true",
+      "0 true -1 false",
+      "0 false undefined false",
+      "1 true -1 true",
+    ),
+    correct: "a",
+    explanation:
+      "findIndex devuelve el índice (0 para el primero) o -1 si no hay coincidencia. 0 es falsy y -1 es truthy, así que `if (index)` falla justo al revés: ignora el primer elemento y considera encontrado el que no existe. Compara siempre con -1 (`index !== -1`) o, si solo quieres el elemento, usa find (que devuelve undefined si no hay).",
+  },
 ];

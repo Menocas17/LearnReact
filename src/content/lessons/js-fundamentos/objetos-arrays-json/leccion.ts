@@ -10,7 +10,7 @@ export const objetosArraysJson: LessonDef = {
   summary:
     "Por qué createdAt.getTime() explota con datos de una API y localStorage guarda \"[object Object]\": acceso a propiedades, arrays que mutan y lo que JSON pierde por el camino.",
   concepts: ["js.objetos", "js.arrays", "js.json"],
-  minutes: 35,
+  minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
   videos: [],
@@ -24,5 +24,5 @@ export const objetosArraysJson: LessonDef = {
     { title: "Next.js: Pasar datos de Server a Client Components", url: "https://nextjs.org/docs/app/getting-started/server-and-client-components#passing-data-from-server-to-client-components" },
     { title: "react.dev: Tipos serializables en las props de Client Components", url: "https://react.dev/reference/rsc/use-client#serializable-types" },
   ],
-  reviewed: { date: "2026-10-14", versions: { node: "22", next: "16" } },
+  reviewed: { date: "2026-12-14", versions: { node: "22", next: "16" } },
 };

@@ -160,4 +160,104 @@ export function FechaPedido({ iso }) {
     explanation:
       "Sin timeZone, el formateo usa la zona del entorno: en el servidor sale \"14/10/2026, 3:00:00 a.m.\" y en el navegador \"13/10/2026, 9:00:00 p.m.\". Con locale y zona fijos, ambos producen el mismo texto. Quitar la hora no basta (la fecha también cambia de día), useMemo no evita que el render se ejecute en los dos entornos y new Date(Date.parse(iso)) produce el mismo Date. Si necesitas la zona del usuario, tienes que conocerla en el servidor (guardada en su perfil) o formatear solo en el cliente.",
   },
+  {
+    id: "strings-length-emoji",
+    kind: "predecir",
+    concepts: ["js.strings"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (el emoji 👍 es un solo carácter para quien lo ve).",
+    code: code("js", `
+const emoji = "👍";
+console.log(
+  emoji.length,
+  [...emoji].length,
+  "a👍b".slice(0, 2).length,
+  [..."a👍b"].slice(0, 2).join("").length,
+);
+`),
+    options: opts(
+      "2 1 2 3",
+      "1 1 2 2",
+      "2 1 3 3",
+      "2 2 2 3",
+    ),
+    correct: "a",
+    explanation:
+      "length cuenta unidades UTF-16 y 👍 ocupa dos (un par sustituto), así que emoji.length es 2. El spread itera por code points y ve un solo elemento. \"a👍b\".slice(0, 2) corta por unidades UTF-16: se queda con \"a\" y con la MITAD del emoji (2 unidades, pero un carácter roto). En cambio [...\"a👍b\"].slice(0, 2) corta por code points: \"a\" y el emoji completo, que suman 3 unidades UTF-16. Por eso truncar texto con slice puede dejar emojis rotos.",
+  },
+  {
+    id: "numeros-flotantes-sorpresas",
+    kind: "predecir",
+    concepts: ["js.numeros"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const resultados = [
+  0.1 + 0.2 === 0.3,
+  Math.abs(0.1 + 0.2 - 0.3) < Number.EPSILON,
+  typeof (5).toFixed(1),
+  0.1 * 3,
+  Math.round(1.005 * 100) / 100,
+];
+console.log(resultados.join("|"));
+`),
+    options: opts(
+      "false|true|string|0.30000000000000004|1",
+      "false|true|number|0.3|1.01",
+      "true|true|string|0.3|1.01",
+      "false|false|string|0.30000000000000004|1",
+    ),
+    correct: "a",
+    explanation:
+      "0.1 y 0.2 no se pueden representar exactamente en binario, así que su suma es 0.30000000000000004 y la comparación estricta falla. La diferencia con 0.3 (≈5.5e-17) es menor que Number.EPSILON (≈2.2e-16), por eso la comparación con tolerancia da true. toFixed devuelve un string, no un número. 0.1 * 3 arrastra el mismo error que la suma. Y 1.005 se guarda como 1.00499999999999989…, por lo que 1.005 * 100 es 100.49999999999999 y Math.round da 100: el resultado es 1 y no 1.01. Redondear con floats sin cuidado da sorpresas; para dinero, trabaja en céntimos enteros.",
+  },
+  {
+    id: "numeros-enteros-seguros",
+    kind: "predecir",
+    concepts: ["js.numeros"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+console.log(
+  2 ** 53 + 1 === 2 ** 53,
+  Number.MAX_SAFE_INTEGER + 2,
+  9007199254740993 === 9007199254740992,
+  Number.isSafeInteger(2 ** 53),
+);
+`),
+    options: opts(
+      "true 9007199254740992 true false",
+      "false 9007199254740993 false true",
+      "true 9007199254740993 true false",
+      "false 9007199254740992 true true",
+    ),
+    correct: "a",
+    explanation:
+      "Un double solo representa todos los enteros hasta 2 ** 53 - 1 (Number.MAX_SAFE_INTEGER). Por encima se saltan valores: 2 ** 53 + 1 no es representable y se redondea a 2 ** 53, así que la primera comparación es true. MAX_SAFE_INTEGER + 2 es 9007199254740993, que tampoco se puede guardar y queda como 9007199254740992. El literal 9007199254740993 se redondea igual al leerse, por eso es === a ...992. Y Number.isSafeInteger(2 ** 53) es false: ese valor ya está fuera del rango seguro. Este es el motivo por el que los IDs de 64 bits deben viajar como string.",
+  },
+  {
+    id: "fechas-desborde-utc",
+    kind: "predecir",
+    concepts: ["js.fechas-intl"],
+    difficulty: "trampa",
+    prompt: "Todo se hace en UTC para que el resultado no dependa de la zona horaria de la máquina. ¿Qué imprime?",
+    code: code("js", `
+const a = new Date(Date.UTC(2026, 0, 31));
+a.setUTCMonth(1);
+console.log(a.toISOString().slice(0, 10));
+
+const b = new Date(Date.UTC(2026, 0, 31));
+b.setUTCDate(0);
+console.log(b.toISOString().slice(0, 10));
+`),
+    options: opts(
+      "2026-03-03\n2025-12-31",
+      "2026-02-28\n2026-01-30",
+      "2026-03-03\n2026-01-30",
+      "2026-02-28\n2025-12-31",
+    ),
+    correct: "a",
+    explanation:
+      "Los setters desbordan en vez de fallar. Poner el mes 1 (febrero) en un 31 de enero da \"31 de febrero\", que no existe: febrero 2026 tiene 28 días, así que sobran 3 y la fecha pasa al 3 de marzo. setUTCDate(0) es \"el día anterior al día 1\" del mes en curso, es decir, el último día del mes anterior: 31 de diciembre de 2025 (el año también cambia). Por eso, para sumar meses hay que decidir qué hacer con los días que no existen en el mes destino.",
+  },
 ];

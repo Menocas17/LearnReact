@@ -30,6 +30,10 @@ Ninguno de los dos es un problema de React. El primero es la regla del **return*
 
 `let` y `const` tienen **alcance de bloque**: solo existen dentro de las llaves donde se declaran (un `if`, un `for`, una función). El detalle de scope, hoisting y por qué usarlas antes de declararlas lanza un error está en la lección de scope y hoisting del módulo 3.
 
+Un bloque puede declarar una variable con el **mismo nombre** que otra de fuera: la de dentro la *sombrea* (*shadowing*) y desaparece al cerrarse la llave. `var`, en cambio, ignora los bloques y vive en toda la función. Predice antes de seguir:
+
+<Pregunta id="variables-alcance-bloque" />
+
 ### Reasignar no es mutar
 
 `const` protege la **variable** (a qué valor apunta), no el **valor**. Si el valor es un objeto o un array, puedes cambiar su contenido:
@@ -113,6 +117,16 @@ La misma regla produce la trampa del objeto literal: `() => { a: 1 }` **no** dev
 
 <Pregunta id="funciones-arrow-objeto" />
 
+Para fijar la regla, estas tres arrows hacen cosas muy distintas aunque se parezcan:
+
+```js
+(n) => n * 2          // expresión: devuelve n * 2
+(n) => { n * 2 }      // bloque sin return: devuelve undefined
+(n) => ({ n })        // expresión entre paréntesis: devuelve un objeto
+```
+
+<Pregunta id="funciones-arrow-bloque-map" />
+
 <Callout type="cuidado">
 `() => { a: 1, b: 2 }` ni siquiera compila: lanza un `SyntaxError`, porque `b: 2` no es válido como expresión. Si ves un error raro en una arrow que devuelve un objeto, busca los paréntesis que faltan. Típico en reducers, `setState((prev) => ({ ...prev, x }))` y `map` que transforma a objetos.
 </Callout>
@@ -133,6 +147,10 @@ Dos reglas que no son obvias:
 <Pregunta id="funciones-default-null" />
 
 <Pregunta id="funciones-default-por-llamada" />
+
+Como los valores por defecto se evalúan de izquierda a derecha, un parámetro puede usar los anteriores (`b = a * 2`), pero no los posteriores (que todavía no existen). Y recuerda: `null` **no** activa el valor por defecto:
+
+<Pregunta id="funciones-default-parametros-previos" />
 
 Ojo con el matiz: el valor por defecto es nuevo en cada llamada **si es una expresión que crea algo** (`[]`, `{}`). Si el valor por defecto es una variable que apunta a un array existente (`tags = DEFAULT_TAGS`), todas las llamadas reciben **ese mismo** array, y mutarlo lo cambia para todas. Lo arreglarás en el primer ejercicio.
 
@@ -181,9 +199,41 @@ Pregúntate siempre: ¿quiero **la función** o **su resultado**? Props como `on
 
 Una función es **pura** si con los mismos argumentos devuelve siempre lo mismo y no cambia nada fuera de ella (no muta sus argumentos, no escribe variables externas, no hace peticiones). React espera que tus componentes se comporten así durante el render; por eso `todos.push(...)` dentro de un componente es un problema y `createTask` del ejercicio no debe mutar el array que recibe. El tema completo, con sus reglas y por qué React depende de ellas, está en el módulo 6.
 
+La señal más fácil de detectar es **mutar un argumento**. Los arrays y objetos se pasan por referencia, así que `lista.sort()` dentro de una función cambia la lista de **quien la llamó**, aunque la función "solo devuelva" algo:
+
+<Pregunta id="funciones-pura-muta-argumento" />
+
+Un truco para revisar tu propio código: ¿puedes llamar la función dos veces seguidas con los mismos argumentos y obtener lo mismo, y los argumentos siguen igual después? Si no, no es pura.
+
+## Errores comunes (y cómo detectarlos)
+
+| Código | Qué pasa | Arreglo |
+|---|---|---|
+| `items.map((i) => { <Item … />; })` | Devuelve `undefined`: no se pinta nada | Quita las llaves o añade `return` |
+| `onClick={borrar(id)}` | Se ejecuta al renderizar | `onClick={() => borrar(id)}` |
+| `const f = () => { a: 1 }` | Devuelve `undefined` (o `SyntaxError` con varias claves) | `() => ({ a: 1 })` |
+| `function f(role = "viewer")` llamada con `null` | `role` es `null` | `role ?? "viewer"` dentro |
+| `function f(tags = DEFAULT_TAGS)` | Todas las llamadas comparten el array | `tags = []` o `[...DEFAULT_TAGS]` |
+| `const [list] = useState([]); list.push(x)` | Muta el estado: `const` no avisa | `setList([...list, x])` |
+| Usar `arguments` en una arrow | Toma el de la función de fuera | `(...args) =>` |
+
 ## Práctica
 
+De lo más guiado a lo más abierto:
+
+1. **Arreglar bugs típicos** (return implícito, handlers, valores por defecto compartidos).
+
 <Ejercicio id="funciones-utilidades-rotas" />
+
+2. **La función, no su resultado**: handlers diferidos, aplicación parcial y ejecución en orden. Es el bug de `onClick={borrar(id)}` visto desde dentro.
+
+<Ejercicio id="funciones-handlers-diferidos" />
+
+3. **Firmas con detalles**: destructuring en parámetros, defaults que se evalúan por llamada, `...rest` y arrows que devuelven objetos.
+
+<Ejercicio id="funciones-opciones-y-rest" />
+
+4. **Funciones que devuelven funciones**: fábricas y composición con `pipe`.
 
 <Ejercicio id="funciones-formatter-pipe" />
 

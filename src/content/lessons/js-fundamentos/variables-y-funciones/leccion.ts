@@ -10,7 +10,7 @@ export const variablesYFunciones: LessonDef = {
   summary:
     "Por qué un map con llaves no pinta nada y un onClick se dispara al renderizar: const vs let, arrow functions, return implícito, parámetros por defecto y funciones como valores.",
   concepts: ["js.variables", "js.funciones"],
-  minutes: 30,
+  minutes: 50,
   questions: preguntas,
   exercises: ejercicios,
   videos: [],
@@ -37,5 +37,5 @@ export const variablesYFunciones: LessonDef = {
     { title: "react.dev: Responder a eventos", url: "https://es.react.dev/learn/responding-to-events" },
     { title: "react.dev: Renderizado de listas", url: "https://es.react.dev/learn/rendering-lists" },
   ],
-  reviewed: { date: "2026-10-14", versions: { react: "19.3", node: "22" } },
+  reviewed: { date: "2026-12-14", versions: { react: "19.3", node: "22" } },
 };

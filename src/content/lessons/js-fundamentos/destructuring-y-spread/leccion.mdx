@@ -40,6 +40,10 @@ En React esto aparece cuando una API devuelve `null` para "sin valor": `function
 
 Otro detalle: la expresión del valor por defecto se evalúa **solo si hace falta**, así que `{ onClose = () => {} }` no crea una función nueva cuando el padre ya pasó una.
 
+Los valores por defecto se resuelven **de izquierda a derecha** y pueden usar lo ya extraído, igual que en los parámetros de una función. Y recuerda dos cosas del renombrado: `{ x: renombrada }` crea la variable `renombrada`, **no** `x`; y los dos puntos de un destructuring significan "guárdalo en", no "tipo" (eso es TypeScript). Pon a prueba tu lectura de estas reglas:
+
+<Pregunta id="destructuring-defaults-orden" />
+
 ### Destructuring anidado
 
 ```js
@@ -149,6 +153,8 @@ function Button({ variant = "primary", className = "", ...props }) {
 `{ ...defaults, ...options }` tiene otra trampa: si `options` trae una clave con valor `undefined` (por ejemplo, de un formulario o de `{ size: props.size }`), **esa `undefined` también se copia** y pisa el valor por defecto. El spread copia claves, no "valores con sentido". El primer ejercicio va de esto.
 </Callout>
 
+<Pregunta id="spread-undefined-pisa-defaults" />
+
 ### `null` y `undefined`: objeto sí, array no
 
 <Pregunta id="spread-null-objeto-array" />
@@ -158,6 +164,23 @@ Esto hace que `{ ...(cond && { extra: 1 }) }` funcione (si `cond` es `false`, se
 ### Spread es una copia superficial
 
 `{ ...obj }` y `[...arr]` crean un objeto o array **nuevo** en el primer nivel, pero los objetos anidados se comparten por referencia. Lo verás a fondo en **Valores y referencias** (módulo 3): es la razón por la que actualizar estado anidado exige un spread por cada nivel que cambias, `{ ...user, address: { ...user.address, city } }`.
+
+<Pregunta id="spread-copia-superficial-anidado" />
+
+La regla para actualizar estado anidado es mecánica: **un spread por cada nivel de la ruta que cambia, y nada más**. Para `state.user.address.city`:
+
+```js
+const next = {
+  ...state,                                   // nivel 1: copia el estado
+  user: {
+    ...state.user,                            // nivel 2: copia user
+    address: { ...state.user.address, city }, // nivel 3: copia address y cambia city
+  },
+};
+// next.todos === state.todos  →  lo que no cambió conserva su referencia
+```
+
+Que lo no cambiado conserve su referencia no es un detalle: es lo que permite a React (y a `memo`, `useMemo`, `useEffect`) saber **qué** cambió comparando con `Object.is`. Para un elemento de un array: `todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t))`: solo se copia el elemento tocado.
 
 ### Spread en llamadas y arrays enormes
 
@@ -199,11 +222,40 @@ Así `label` y `error` no llegan al `<input>` (acabarían como atributos sin sen
 `...` expande cuando **lee** un valor (spread) y recoge cuando está en el lado izquierdo de un destructuring o en los parámetros (rest). Rest para separar, spread para combinar, y en un objeto literal siempre gana la última clave.
 </Callout>
 
+## Errores comunes (y cómo detectarlos)
+
+| Código | Qué pasa | Arreglo |
+|---|---|---|
+| `<button {...props} className="btn" />` | El `className` del padre se pierde | Extrae `className` y combínalo |
+| `{ ...defaults, ...options }` con `options.size === undefined` | `undefined` pisa el valor por defecto | Filtra las claves `undefined` o usa `??` |
+| `function f({ a })` llamada como `f()` | `TypeError` | `function f({ a } = {})` |
+| `{ size = 40 }` con `size={null}` | `size` es `null` | `size ?? 40` dentro |
+| `const { a: { b } } = obj` con `obj.a === null` | `TypeError` | `obj.a?.b` |
+| `[...maybeNull]` | `TypeError` | `[...(maybeNull ?? [])]` |
+| `const { id, ...rest } = obj; setUser({ ...user, rest })` | Se guarda una clave llamada `rest` | `{ ...user, ...rest }` |
+| `setUser({ ...user, address: { city } })` | Se pierde el resto de `address` | `address: { ...user.address, city }` |
+| `const [a, b] = obj` | `TypeError: obj is not iterable` | Los objetos se desestructuran con `{}` |
+| Línea anterior sin `;` y luego `[a, b] = [b, a]` | JavaScript une las dos líneas | `;` o un formateador (Prettier) |
+
 ## Práctica
+
+Cuatro ejercicios que van del detalle de sintaxis al patrón completo que usarás en React.
+
+1. **Combinar configuraciones** sin que `undefined` borre los valores por defecto, con secciones anidadas.
 
 <Ejercicio id="spread-merge-config" />
 
+2. **Separar props** con rest y spread, como hace un componente envolvente.
+
 <Ejercicio id="destructuring-split-props" />
+
+3. **Parámetros, arrays y rest**: opciones con valores por defecto, `null` como ausente, desestructurar un texto y separar cabeza y cola.
+
+<Ejercicio id="destructuring-parsear-opciones" />
+
+4. **Estado anidado inmutable**: el patrón de los reducers y de `setState`, con estado congelado que lanza error si lo mutas.
+
+<Ejercicio id="spread-actualizar-inmutable" />
 
 ## Resumen
 

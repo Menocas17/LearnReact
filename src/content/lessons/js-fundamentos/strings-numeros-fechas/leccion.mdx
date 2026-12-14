@@ -84,6 +84,10 @@ Un string es una secuencia de **unidades UTF-16**, y `length` cuenta esas unidad
 
 Consecuencias reales: un contador de "máximo 280 caracteres" que usa `length` penaliza los emojis, y un `slice(0, 10)` puede partir un emoji por la mitad y dejar un carácter roto. Si necesitas contar lo que el usuario percibe como caracteres, existe `Intl.Segmenter`; para el resto de casos, `length` está bien.
 
+Veámoslo con números concretos, porque es fácil intuirlo mal:
+
+<Pregunta id="strings-length-emoji" />
+
 ## Números
 
 ### Todo es un double
@@ -97,6 +101,10 @@ JavaScript solo tiene un tipo numérico de uso general, `number`: coma flotante 
 ```
 
 No es un bug de JavaScript: Python, Java o C dan exactamente lo mismo. Lo que cambia es cómo lo manejas.
+
+Un modelo mental útil: igual que `1/3` en decimal es `0.3333…` y nunca llega a ser exacto, `0.1` en binario es `0.0001100110011…` y se **corta** donde se acaba el espacio (53 bits de precisión). Al sumar dos valores cortados, el error se hace visible. Los números que sí son exactos son los **enteros** y las fracciones cuyo denominador es potencia de 2 (`0.5`, `0.25`, `0.125`). Antes de seguir, predice:
+
+<Pregunta id="numeros-flotantes-sorpresas" />
 
 ### Dinero: trabaja en enteros
 
@@ -153,9 +161,11 @@ Con positivos `floor` y `trunc` coinciden, y por eso se intercambian sin pensar.
 
 ### Enteros grandes y BigInt
 
-Un double representa exactamente todos los enteros hasta `Number.MAX_SAFE_INTEGER` (2^53 − 1, unos 9000 billones). Por encima, se saltan valores: `2 ** 53 + 1 === 2 ** 53` es `true`. El caso real: IDs de 64 bits (Twitter/X, Discord, algunas bases de datos) que llegan como número en un JSON y se corrompen en silencio al parsearlos. Por eso esas APIs los envían como **string**.
+Un double representa exactamente todos los enteros hasta `Number.MAX_SAFE_INTEGER` (2^53 − 1, unos 9000 billones). Por encima, se saltan valores: `2 ** 53 + 1 === 2 ** 53` es `true` (`Number.isSafeInteger` te dice si un entero está en el rango seguro). El caso real: IDs de 64 bits (Twitter/X, Discord, algunas bases de datos) que llegan como número en un JSON y se corrompen en silencio al parsearlos. Por eso esas APIs los envían como **string**.
 
 Para aritmética entera arbitraria existe `BigInt` (`10n`, `BigInt("9007199254740993")`), pero no se mezcla con `number` (`1n + 1` lanza `TypeError`) y `JSON.stringify` lanza un `TypeError` si encuentra uno. En apps normales lo más habitual es tratar esos IDs como strings.
+
+<Pregunta id="numeros-enteros-seguros" />
 
 ## Fechas
 
@@ -183,6 +193,10 @@ Los setters (`setMonth`, `setDate`, `setHours`…) **modifican el objeto**. Si d
 Además, los setters **desbordan** en lugar de fallar: el día 32 pasa al mes siguiente, el día 0 es el último del mes anterior, y "31 de enero + 1 mes" no es 28 de febrero.
 
 <Pregunta id="fechas-mutable-desborde" />
+
+Los desbordes tienen una aplicación útil y otra peligrosa. Útil: `new Date(Date.UTC(2026, 0, 31 + 30))` suma 30 días sin calcular a mano el fin de mes. Peligrosa: `setMonth(+1)` sobre un día 29, 30 o 31 salta al mes siguiente al esperado. Compruébalo con dos casos en UTC:
+
+<Pregunta id="fechas-desborde-utc" />
 
 ### El bug del día anterior
 
@@ -248,11 +262,42 @@ Las salidas que tienes:
 
 `Date` tiene más de 30 años y arrastra decisiones que hoy nadie tomaría (mutable, meses desde 0, una sola clase para instantes y fechas de calendario). **Temporal** es la API que lo sustituye, con tipos separados como `Temporal.PlainDate` (fecha de calendario) o `Temporal.ZonedDateTime` (instante con zona), todos inmutables. Ya está disponible en algunos navegadores, pero no en Node 22; mientras no puedas contar con ella en todos tus entornos, aplica las reglas de esta lección con `Date` e `Intl` (o usa una librería como date-fns).
 
+## Errores comunes (y cómo detectarlos)
+
+| Síntoma | Causa probable | Arreglo |
+|---|---|---|
+| Total con 17 decimales | Sumas de floats con decimales | Céntimos enteros; `Intl.NumberFormat` al final |
+| `"21.5" + 3` da `"21.53"` | `toFixed` devolvió un string | Formatea solo para mostrar |
+| `NaN` en un precio | `Number("1,5")` o `Number("12 €")` | Limpia y valida el formato antes de convertir |
+| `[1, 2, 3].map(parseInt)` da `[1, NaN, NaN]` | El índice se usa como radix | `map(Number)` o `map((s) => parseInt(s, 10))` |
+| La fecha sale un día antes | `"YYYY-MM-DD"` es UTC y se muestra en local | Formatear con `timeZone: "UTC"` o guardar como string |
+| Mes equivocado en `new Date(2026, 10, 1)` | Los meses empiezan en 0 | Constantes o `Date.UTC(2026, 10 - 1, 1)` |
+| Hydration mismatch con fechas | Servidor y navegador con distinta zona o locale | Fijar `locale` y `timeZone` en el formateador |
+| Un emoji se corta a la mitad | `slice`/`length` cuentan unidades UTF-16 | Trabajar con `[...texto]` o `Intl.Segmenter` |
+
 ## Práctica
+
+Cinco ejercicios, uno por bloque de la lección. Los tres primeros son cortos; los últimos obligan a combinar varias reglas.
+
+1. **Dinero en céntimos enteros** y formateo con `Intl.NumberFormat`.
 
 <Ejercicio id="numeros-carrito-centimos" />
 
+2. **Entrada de usuario**: parsear precios escritos a mano sin usar floats y repartir una cuenta sin perder ni inventar un céntimo.
+
+<Ejercicio id="numeros-parsear-y-repartir" />
+
+3. **Texto**: contar y cortar lo que el usuario ve, no unidades UTF-16.
+
+<Ejercicio id="strings-truncar-emojis" />
+
+4. **Fechas de calendario en UTC**: `slugify`, `addDays` y `daysBetween` sin que la zona horaria de la máquina interfiera.
+
 <Ejercicio id="strings-slug-fechas-utc" />
+
+5. **Formatear para personas**: tiempo relativo con `RelativeTimeFormat` y el día completo sin el bug del "día anterior".
+
+<Ejercicio id="fechas-tiempo-relativo" />
 
 ## Resumen
 
