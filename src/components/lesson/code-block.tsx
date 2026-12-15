@@ -11,7 +11,7 @@ export async function CodeBlock({ children }: { children?: ReactNode }) {
   const html = await highlight(source, lang);
   return (
     <div
-      className="overflow-x-auto rounded-md border border-border bg-code-bg p-4 text-sm [&_pre]:font-mono"
+      className="overflow-x-auto rounded-md border border-border bg-code-bg p-3 text-[13px] sm:p-4 sm:text-sm [&_pre]:font-mono"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

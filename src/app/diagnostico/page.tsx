@@ -31,7 +31,7 @@ export default function DiagnosticoPage() {
   return (
     <div className="space-y-6">
       <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">Diagnóstico</h1>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Diagnóstico</h1>
         <p className="max-w-2xl text-muted">
           {total} preguntas en {diagnosticSections.length} secciones para encontrar tus huecos. Responde
           sin buscar nada: si dudas, dilo. Una respuesta correcta pero insegura marca el concepto como
@@ -59,7 +59,7 @@ async function DiagnosticState() {
             : "Aún no has hecho el diagnóstico. Tarda entre 45 y 75 minutos; puedes saltarte las secciones que no hayas visto nunca."}
         </p>
         <form action={startDiagnostic}>
-          <Button type="submit">{last ? "Repetir diagnóstico" : "Empezar diagnóstico"}</Button>
+          <Button type="submit" className="w-full sm:w-auto">{last ? "Repetir diagnóstico" : "Empezar diagnóstico"}</Button>
         </form>
       </Card>
     );

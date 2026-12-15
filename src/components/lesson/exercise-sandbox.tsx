@@ -29,6 +29,9 @@ function countTests(node: Describe): [number, number] {
   return [passed, total];
 }
 
+/** En móvil el editor y los tests se apilan: cada panel ocupa como mucho 3/5 de la pantalla. */
+const PANEL_HEIGHT = "min(420px, 60vh)";
+
 type Props = {
   id: string;
   starter: Readonly<Record<string, string>>;
@@ -74,9 +77,9 @@ export default function ExerciseSandbox({ id, starter, tests }: Props) {
         theme="auto"
       >
         <SandpackLayout>
-          <SandpackCodeEditor showLineNumbers showTabs wrapContent style={{ height: 420 }} />
+          <SandpackCodeEditor showLineNumbers showTabs wrapContent style={{ height: PANEL_HEIGHT }} />
           <SandpackTests
-            style={{ height: 420 }}
+            style={{ height: PANEL_HEIGHT }}
             onComplete={(specs) => {
               let passed = 0;
               let total = 0;

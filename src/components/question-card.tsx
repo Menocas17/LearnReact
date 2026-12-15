@@ -67,7 +67,7 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
       <p className="font-medium leading-relaxed">{question.prompt}</p>
       {question.codeHtml && (
         <div
-          className="overflow-x-auto rounded-md border border-border bg-code-bg p-4 text-sm [&_pre]:font-mono"
+          className="overflow-x-auto rounded-md border border-border bg-code-bg p-3 text-[13px] sm:p-4 sm:text-sm [&_pre]:font-mono"
           dangerouslySetInnerHTML={{ __html: question.codeHtml }}
         />
       )}
@@ -82,7 +82,7 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
             <label
               key={option.id}
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-md border border-border p-3 transition-colors",
+                "flex min-h-12 cursor-pointer items-start gap-3 rounded-md border border-border p-3.5 transition-colors sm:p-3",
                 !result && "hover:bg-subtle",
                 !result && isSelected && "border-primary bg-subtle",
                 result && isCorrect && "border-dominado bg-dominado/10",
@@ -95,12 +95,12 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
                 value={option.id}
                 checked={isSelected}
                 onChange={() => setSelected(option.id)}
-                className="mt-1 accent-[var(--primary)]"
+                className="mt-0.5 size-5 shrink-0 accent-[var(--primary)] sm:mt-1 sm:size-4"
               />
               {predict ? (
-                <pre className="flex-1 whitespace-pre-wrap font-mono text-sm">{option.text}</pre>
+                <pre className="min-w-0 flex-1 font-mono text-[13px] whitespace-pre-wrap sm:text-sm [overflow-wrap:anywhere]">{option.text}</pre>
               ) : (
-                <span className="flex-1 text-sm leading-relaxed">{option.text}</span>
+                <span className="min-w-0 flex-1 text-sm leading-relaxed">{option.text}</span>
               )}
             </label>
           );
@@ -108,7 +108,7 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
       </fieldset>
 
       {!result && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <Button disabled={!selected || pending} onClick={() => submit(true)}>
             Responder: estoy seguro
           </Button>

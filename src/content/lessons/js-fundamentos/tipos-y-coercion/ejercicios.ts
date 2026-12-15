@@ -22,7 +22,7 @@ describe("typeOf", () => {
     expect(typeOf("hola")).toBe("string");
     expect(typeOf(true)).toBe("boolean");
     expect(typeOf(undefined)).toBe("undefined");
-    expect(typeOf(10n)).toBe("bigint");
+    expect(typeOf(BigInt(10))).toBe("bigint");
     expect(typeOf(Symbol("id"))).toBe("symbol");
   });
 
@@ -222,7 +222,7 @@ describe("isEmpty", () => {
     expect(isEmpty(-0)).toBe(false);
     expect(isEmpty(NaN)).toBe(false);
     expect(isEmpty(false)).toBe(false);
-    expect(isEmpty(0n)).toBe(false);
+    expect(isEmpty(BigInt(0))).toBe(false);
   });
 
   test("fechas y funciones no están vacías", () => {

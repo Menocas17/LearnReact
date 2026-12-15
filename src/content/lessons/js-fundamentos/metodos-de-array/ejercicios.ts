@@ -261,7 +261,7 @@ describe("indexBy", () => {
 describe("attachAuthors", () => {
   test("añade el autor o null", () => {
     const result = attachAuthors(posts(), users());
-    expect(result.map((p) => p.author?.name ?? null)).toEqual(["Ana", "Beto", "Ana", null, "Beto"]);
+    expect(result.map((p) => (p.author ? p.author.name : null))).toEqual(["Ana", "Beto", "Ana", null, "Beto"]);
     expect(result[3].author).toBeNull();
   });
 

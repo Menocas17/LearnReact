@@ -19,7 +19,7 @@ export default function ProgresoPage() {
   return (
     <div className="space-y-6">
       <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">Tu progreso</h1>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Tu progreso</h1>
         <p className="max-w-2xl text-muted">
           Copia este resumen y pégalo en tu conversación con Claude: con él se generan los
           siguientes módulos adaptados a tus huecos y conceptos frágiles.

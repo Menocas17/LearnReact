@@ -9,6 +9,7 @@ export function LoginButton() {
 
   return (
     <Button
+      className="w-full"
       disabled={pending}
       onClick={async () => {
         setPending(true);

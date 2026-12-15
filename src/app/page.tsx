@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { blocks, modules } from "@/content/curriculum";
+import { lessonsForModule } from "@/content/lessons";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { getConceptStatuses, getLastCompletedRun, getOpenRun } from "@/lib/data/progress";
 import { moduleCounts, recommendedModule } from "@/lib/progress/summary";
@@ -10,9 +11,9 @@ import { StatusDot } from "@/components/status";
 
 export default function HomePage() {
   return (
-    <div className="space-y-10">
+    <div className="space-y-8 sm:space-y-10">
       <section className="space-y-3">
-        <h1 className="text-3xl font-semibold tracking-tight">De JavaScript a React, sin vacíos</h1>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">De JavaScript a React, sin vacíos</h1>
         <p className="max-w-2xl text-muted">
           {modules.length} módulos y {modules.reduce((n, m) => n + m.concepts.length, 0)} conceptos
           conectados por prerrequisitos. El diagnóstico detecta qué dominas, qué es frágil y dónde
@@ -26,23 +27,36 @@ export default function HomePage() {
 
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Currículo</h2>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-3 sm:gap-4 md:grid-cols-2">
           {blocks.map((block) => (
             <Card key={block.id} className="space-y-2">
               <h3 className="font-medium">
                 {block.id}. {block.title}
               </h3>
               <p className="text-sm text-muted">{block.description}</p>
-              <ul className="space-y-1 text-sm">
+              <ul className="-mx-2 text-sm">
                 {modules
                   .filter((m) => m.block === block.id)
-                  .map((m) => (
-                    <li key={m.id}>
-                      <Link href={`/modulos/${m.slug}`} className="hover:underline">
-                        {m.number}. {m.title}
-                      </Link>
-                    </li>
-                  ))}
+                  .map((m) => {
+                    const lessonCount = lessonsForModule(m.id).length;
+                    return (
+                      <li key={m.id}>
+                        <Link
+                          href={`/modulos/${m.slug}`}
+                          className="flex min-h-11 items-center justify-between gap-3 rounded-md px-2 py-2 hover:bg-subtle active:bg-subtle"
+                        >
+                          <span>
+                            {m.number}. {m.title}
+                          </span>
+                          {lessonCount > 0 && (
+                            <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                              {lessonCount} lecciones
+                            </span>
+                          )}
+                        </Link>
+                      </li>
+                    );
+                  })}
               </ul>
             </Card>
           ))}
@@ -69,7 +83,7 @@ async function NextStep() {
             ? "Continúa donde lo dejaste. Al terminar verás tu mapa de conceptos."
             : "Antes de estudiar, averigua qué dominas de verdad. Así no repites lo que ya sabes ni te saltas lo que te falta."}
         </p>
-        <Link href="/diagnostico" className={buttonClasses()}>
+        <Link href="/diagnostico" className={buttonClasses("primary", "w-full sm:w-auto")}>
           {openRun ? "Continuar diagnóstico" : "Hacer el diagnóstico"}
         </Link>
       </Card>
@@ -102,11 +116,11 @@ async function NextStep() {
           <StatusDot status="dominado" /> {counts.dominado} dominados
         </span>
       </p>
-      <div className="flex gap-2">
-        <Link href={`/modulos/${next.slug}`} className={buttonClasses()}>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Link href={`/modulos/${next.slug}`} className={buttonClasses("primary", "w-full sm:w-auto")}>
           Ir al módulo
         </Link>
-        <Link href="/mapa" className={buttonClasses("secondary")}>
+        <Link href="/mapa" className={buttonClasses("secondary", "w-full sm:w-auto")}>
           Ver mapa completo
         </Link>
       </div>

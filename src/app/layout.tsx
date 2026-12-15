@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Nav, NavLinks } from "@/components/nav";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -11,34 +13,60 @@ export const metadata: Metadata = {
   description: "De los fundamentos de JavaScript a React avanzado, sin vacíos.",
 };
 
-const nav = [
-  { href: "/", label: "Inicio" },
-  { href: "/diagnostico", label: "Diagnóstico" },
-  { href: "/mapa", label: "Mapa" },
-  { href: "/progreso", label: "Progreso" },
-];
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbfbfa" },
+    { media: "(prefers-color-scheme: dark)", color: "#121211" },
+  ],
+};
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="es" data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-sans">
-        <header className="border-b border-border">
-          <div className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-3">
-            <Link href="/" className="font-semibold">
+        <a
+          href="#contenido"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:text-primary-foreground"
+        >
+          Saltar al contenido
+        </a>
+
+        <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-6 px-4">
+            <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+              <span
+                aria-hidden
+                className="grid size-7 place-items-center rounded-md bg-primary font-mono text-xs text-primary-foreground"
+              >
+                {"</>"}
+              </span>
               LearnReact
             </Link>
-            <nav aria-label="Principal" className="flex gap-4 text-sm text-muted">
-              {nav.map((item) => (
-                <Link key={item.href} href={item.href} className="hover:text-foreground">
-                  {item.label}
-                </Link>
-              ))}
+            <nav aria-label="Principal" className="hidden md:block">
+              <Suspense fallback={<NavLinks variant="top" pathname="" />}>
+                <Nav variant="top" />
+              </Suspense>
             </nav>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8">{children}</main>
+
+        <main id="contenido" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 pb-28 sm:py-8 md:pb-10">
+          {children}
+        </main>
+
+        {/* En móvil la navegación va abajo, al alcance del pulgar. */}
+        <nav
+          aria-label="Principal (móvil)"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        >
+          <Suspense fallback={<NavLinks variant="bottom" pathname="" />}>
+            <Nav variant="bottom" />
+          </Suspense>
+        </nav>
       </body>
     </html>
   );
 }
-
