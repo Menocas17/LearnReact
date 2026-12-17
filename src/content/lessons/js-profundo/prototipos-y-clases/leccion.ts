@@ -10,7 +10,7 @@ export const prototiposYClases: LessonDef = {
   summary:
     "Por qué JavaScript no tiene clases como Java: la cadena de prototipos heredada de Self, qué hace new, dónde vive cada miembro de una clase y cómo arreglar un error boundary que no reconoce sus propios errores.",
   concepts: ["js.prototipos", "js.clases"],
-  minutes: 50,
+  minutes: 90,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
