@@ -9,7 +9,7 @@ export async function Pregunta({ id }: { id: string }) {
   if (!found) throw new Error(`Pregunta inexistente en MDX: ${id}`);
   const question = await toPublicQuestion(found.question);
   return (
-    <div className="not-prose rounded-lg border border-border bg-card p-5">
+    <div className="not-prose rounded-lg border border-border bg-card p-4 sm:p-5">
       <p className="mb-3 text-xs font-semibold tracking-wide text-muted uppercase">
         {found.question.kind === "predecir" ? "Predice el resultado" : "Pregunta"}
       </p>

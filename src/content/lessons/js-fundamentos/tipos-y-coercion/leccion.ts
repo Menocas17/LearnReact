@@ -42,5 +42,5 @@ export const tiposYCoercion: LessonDef = {
     { title: "Chrome for Developers: #SmooshGate FAQ", url: "https://developer.chrome.com/blog/smooshgate" },
     { title: "react.dev: useState (comparación con Object.is)", url: "https://es.react.dev/reference/react/useState" },
   ],
-  reviewed: { date: "2026-10-14", versions: { node: "22", react: "19.3" } },
+  reviewed: { date: "2026-12-14", versions: { node: "22", react: "19.3" } },
 };

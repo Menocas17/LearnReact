@@ -8,7 +8,7 @@ import { revealSolution } from "@/app/modulos/actions";
 // Sandpack inyecta estilos y un iframe en el cliente: no se renderiza en el servidor.
 const ExerciseSandbox = dynamic(() => import("./exercise-sandbox"), {
   ssr: false,
-  loading: () => <div className="h-80 animate-pulse rounded-md bg-subtle" />,
+  loading: () => <div className="h-72 animate-pulse rounded-md bg-subtle sm:h-80" />,
 });
 
 type Props = {
@@ -29,7 +29,7 @@ export function ExerciseClient({ id, title, instructions, starter, tests, hints,
   const [pending, startTransition] = useTransition();
 
   return (
-    <section className="not-prose space-y-4 rounded-lg border border-border bg-card p-5">
+    <section className="not-prose space-y-4 rounded-lg border border-border bg-card p-4 sm:p-5">
       {header ?? (
         <div className="space-y-1">
           <p className="text-xs font-semibold tracking-wide text-muted uppercase">{label}</p>
@@ -44,14 +44,14 @@ export function ExerciseClient({ id, title, instructions, starter, tests, hints,
       <ExerciseSandbox id={id} starter={starter} tests={tests} />
 
       {hintCount > 0 && (
-        <ol className="list-decimal space-y-1 pl-5 text-sm">
+        <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
           {hints.slice(0, hintCount).map((hint) => (
             <li key={hint}>{hint}</li>
           ))}
         </ol>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row">
         {hintCount < hints.length && (
           <Button variant="secondary" onClick={() => setHintCount((n) => n + 1)}>
             {hintCount === 0 ? "Ver una pista" : "Otra pista"}
@@ -74,8 +74,8 @@ export function ExerciseClient({ id, title, instructions, starter, tests, hints,
       {solution &&
         Object.entries(solution).map(([file, code]) => (
           <div key={file} className="space-y-1">
-            <p className="font-mono text-xs text-muted">{file} (solución de referencia)</p>
-            <pre className="overflow-x-auto rounded-md border border-border bg-code-bg p-4 font-mono text-sm">
+            <p className="font-mono text-xs text-muted [overflow-wrap:anywhere]">{file} (solución de referencia)</p>
+            <pre className="overflow-x-auto rounded-md border border-border bg-code-bg p-3 font-mono text-[13px] sm:p-4 sm:text-sm">
               {code}
             </pre>
           </div>

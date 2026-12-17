@@ -35,10 +35,14 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
   return (
     <div className="space-y-8">
       <header className="space-y-2">
-        <p className="text-sm text-muted">
+        <nav aria-label="Migas de pan" className="text-sm text-muted">
+          <Link href="/mapa" className="hover:underline">
+            Mapa
+          </Link>
+          <span aria-hidden> / </span>
           Módulo {mod.number} · Bloque {mod.block}
-        </p>
-        <h1 className="text-2xl font-semibold">{mod.title}</h1>
+        </nav>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{mod.title}</h1>
         <p className="max-w-2xl text-muted">{mod.summary}</p>
       </header>
 
@@ -49,22 +53,33 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
             Las lecciones de este módulo se generan cuando llegues a él, adaptadas a tu diagnóstico.
           </Card>
         ) : (
-          <ul className="space-y-2">
-            {lessons.map((l) => (
+          <ul className="space-y-2.5">
+            {lessons.map((l, i) => (
               <li key={l.id}>
-                <Card className="flex items-center justify-between gap-4 p-4">
-                  <div>
-                    <Link href={`/modulos/${mod.slug}/${l.slug}`} className="font-medium hover:underline">
+                {/* Toda la tarjeta es el enlace: objetivo táctil grande. */}
+                <Card className="relative flex items-start gap-3 p-4 transition-colors focus-within:bg-subtle hover:bg-subtle sm:items-center sm:gap-4">
+                  <span
+                    aria-hidden
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium text-muted"
+                  >
+                    {i + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      href={`/modulos/${mod.slug}/${l.slug}`}
+                      className="font-medium after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                    >
                       {l.title}
                     </Link>
                     <p className="text-sm text-muted">{l.summary}</p>
+                    <p className="mt-1 text-xs text-muted">
+                      {l.minutes} min · {l.exercises.length} ejercicios · {l.questions.length} preguntas
+                      <Suspense fallback={null}>
+                        <LessonDone lessonId={l.id} />
+                      </Suspense>
+                    </p>
                   </div>
-                  <span className="shrink-0 text-sm text-muted">
-                    {l.minutes} min
-                    <Suspense fallback={null}>
-                      <LessonDone lessonId={l.id} />
-                    </Suspense>
-                  </span>
+                  <span aria-hidden className="self-center text-muted">›</span>
                 </Card>
               </li>
             ))}
@@ -98,7 +113,7 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
 async function LessonDone({ lessonId }: { lessonId: string }) {
   const user = await getCurrentUser();
   const done = await getCompletedLessons(user.id);
-  return done.has(lessonId) ? <span className="ml-2 text-dominado">✓ completada</span> : null;
+  return done.has(lessonId) ? <span className="ml-2 font-medium text-dominado">✓ completada</span> : null;
 }
 
 async function ConceptListWithStatus({ mod }: { mod: ModuleDef }) {
@@ -110,8 +125,8 @@ function ConceptList({ mod, statuses }: { mod: ModuleDef; statuses?: Map<string,
   return (
     <ul className="divide-y divide-border rounded-lg border border-border bg-card">
       {mod.concepts.map((c) => (
-        <li key={c.id} className="flex flex-col gap-1 p-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1">
+        <li key={c.id} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
             <p className="font-medium">{c.title}</p>
             <p className="text-sm text-muted">{c.description}</p>
             {c.prereqs.length > 0 && (
@@ -120,7 +135,11 @@ function ConceptList({ mod, statuses }: { mod: ModuleDef; statuses?: Map<string,
               </p>
             )}
           </div>
-          {statuses && <StatusBadge status={statuses.get(c.id) ?? "sin-evaluar"} />}
+          {statuses && (
+            <span className="self-start">
+              <StatusBadge status={statuses.get(c.id) ?? "sin-evaluar"} />
+            </span>
+          )}
         </li>
       ))}
     </ul>

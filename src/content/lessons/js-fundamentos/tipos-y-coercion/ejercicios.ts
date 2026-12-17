@@ -22,7 +22,7 @@ describe("typeOf", () => {
     expect(typeOf("hola")).toBe("string");
     expect(typeOf(true)).toBe("boolean");
     expect(typeOf(undefined)).toBe("undefined");
-    expect(typeOf(10n)).toBe("bigint");
+    expect(typeOf(BigInt(10))).toBe("bigint");
     expect(typeOf(Symbol("id"))).toBe("symbol");
   });
 
@@ -171,4 +171,174 @@ export function sumQuantities(raws) {
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [typeOfPreciso, sumarCantidades];
+
+export const estaVacio: ExerciseDef = {
+  id: "coercion-esta-vacio",
+  title: "isEmpty: vacío de verdad, no \"falsy\"",
+  concepts: ["js.coercion", "js.valores-tipos"],
+  instructions:
+    "Un formulario y una API devuelven valores de todo tipo y quieres saber si falta información. Implementa isEmpty(value) con estas reglas: null y undefined están vacíos; un string está vacío si no tiene nada o solo espacios; un array está vacío si no tiene elementos; un objeto plano ({} o creado con Object.create(null)) está vacío si no tiene claves propias; un Map o un Set, si su size es 0. Todo lo demás NO está vacío: 0, NaN, false, las funciones y las fechas son valores reales, aunque !value diga lo contrario o Object.keys(new Date()) devuelva [].",
+  starter: {
+    "/isEmpty.js": `export function isEmpty(value) {
+  // Tu código aquí
+  return !value;
+}
+`,
+  },
+  tests: {
+    "/isEmpty.test.js": `import { isEmpty } from "./isEmpty";
+
+describe("isEmpty", () => {
+  test("null y undefined", () => {
+    expect(isEmpty(null)).toBe(true);
+    expect(isEmpty(undefined)).toBe(true);
+  });
+
+  test("strings", () => {
+    expect(isEmpty("")).toBe(true);
+    expect(isEmpty("   ")).toBe(true);
+    expect(isEmpty("0")).toBe(false);
+    expect(isEmpty(" a ")).toBe(false);
+  });
+
+  test("arrays", () => {
+    expect(isEmpty([])).toBe(true);
+    expect(isEmpty([0])).toBe(false);
+    expect(isEmpty([undefined])).toBe(false);
+  });
+
+  test("objetos planos, Map y Set", () => {
+    expect(isEmpty({})).toBe(true);
+    expect(isEmpty(Object.create(null))).toBe(true);
+    expect(isEmpty({ a: undefined })).toBe(false);
+    expect(isEmpty(new Map())).toBe(true);
+    expect(isEmpty(new Map([[1, 2]]))).toBe(false);
+    expect(isEmpty(new Set())).toBe(true);
+    expect(isEmpty(new Set([0]))).toBe(false);
+  });
+
+  test("0, NaN y false son valores reales", () => {
+    expect(isEmpty(0)).toBe(false);
+    expect(isEmpty(-0)).toBe(false);
+    expect(isEmpty(NaN)).toBe(false);
+    expect(isEmpty(false)).toBe(false);
+    expect(isEmpty(BigInt(0))).toBe(false);
+  });
+
+  test("fechas y funciones no están vacías", () => {
+    expect(isEmpty(new Date())).toBe(false);
+    expect(isEmpty(() => {})).toBe(false);
+  });
+});
+`,
+  },
+  solution: {
+    "/isEmpty.js": `export function isEmpty(value) {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  if (value instanceof Map || value instanceof Set) return value.size === 0;
+  if (typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto === Object.prototype || proto === null) {
+      return Object.keys(value).length === 0;
+    }
+  }
+  return false;
+}
+`,
+  },
+  hints: [
+    "!value solo sirve para null, undefined y \"\": 0, NaN y false también son falsy y aquí NO están vacíos. Decide por tipo, no por truthiness.",
+    "Ve de lo concreto a lo general: null/undefined, string (con trim), Array.isArray, Map/Set (size) y, al final, objetos planos.",
+    "Object.keys(new Date()) es []: para no confundir una fecha con {} comprueba que el prototipo sea Object.prototype o null con Object.getPrototypeOf.",
+  ],
+};
+
+export const indiceCircular: ExerciseDef = {
+  id: "operadores-indice-circular",
+  title: "Índices circulares y rangos",
+  concepts: ["js.operadores", "js.coercion"],
+  instructions:
+    "Un carrusel de imágenes necesita aritmética con índices. Implementa mod(n, m): el módulo matemático, siempre en el rango [0, m) aunque n sea negativo (JavaScript solo tiene %, que es el resto). nextIndex(current, step, length): el índice al que se llega moviéndose step posiciones (puede ser negativo) con vuelta circular; si length es 0 devuelve -1. clamp(n, min, max): limita n al rango [min, max]; si n es NaN devuelve min.",
+  starter: {
+    "/indices.js": `export function mod(n, m) {
+  return n % m;
+}
+
+export function nextIndex(current, step, length) {
+  return current + step;
+}
+
+export function clamp(n, min, max) {
+  return Math.min(n, max);
+}
+`,
+  },
+  tests: {
+    "/indices.test.js": `import { clamp, mod, nextIndex } from "./indices";
+
+describe("mod", () => {
+  test("positivos", () => {
+    expect(mod(7, 3)).toBe(1);
+    expect(mod(6, 3)).toBe(0);
+  });
+
+  test("negativos: siempre dentro de [0, m)", () => {
+    expect(mod(-1, 5)).toBe(4);
+    expect(mod(-7, 3)).toBe(2);
+    expect(mod(-5, 5)).toBe(0);
+  });
+});
+
+describe("nextIndex", () => {
+  test("avanza y retrocede con vuelta", () => {
+    expect(nextIndex(0, 1, 4)).toBe(1);
+    expect(nextIndex(3, 1, 4)).toBe(0);
+    expect(nextIndex(0, -1, 4)).toBe(3);
+    expect(nextIndex(1, -6, 4)).toBe(3);
+  });
+
+  test("sin elementos devuelve -1", () => {
+    expect(nextIndex(0, 1, 0)).toBe(-1);
+  });
+});
+
+describe("clamp", () => {
+  test("limita por los dos lados", () => {
+    expect(clamp(5, 0, 10)).toBe(5);
+    expect(clamp(-3, 0, 10)).toBe(0);
+    expect(clamp(99, 0, 10)).toBe(10);
+  });
+
+  test("NaN cae al mínimo", () => {
+    expect(clamp(NaN, 1, 10)).toBe(1);
+  });
+});
+`,
+  },
+  solution: {
+    "/indices.js": `export function mod(n, m) {
+  return ((n % m) + m) % m;
+}
+
+export function nextIndex(current, step, length) {
+  if (length === 0) return -1;
+  return mod(current + step, length);
+}
+
+export function clamp(n, min, max) {
+  if (Number.isNaN(n)) return min;
+  return Math.min(Math.max(n, min), max);
+}
+`,
+  },
+  hints: [
+    "-7 % 3 es -1: % conserva el signo del dividendo. Sumar m y volver a aplicar % lo mueve al rango correcto: ((n % m) + m) % m.",
+    "nextIndex es mod aplicado a current + step, salvo el caso length === 0 (módulo 0 daría NaN).",
+    "Math.max(NaN, x) y Math.min(NaN, x) devuelven NaN: comprueba Number.isNaN antes.",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [typeOfPreciso, sumarCantidades, estaVacio, indiceCircular];
+

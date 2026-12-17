@@ -86,7 +86,7 @@ export function DiagnosticFlow({ sections, answered: initialAnswered, skipped }:
         <h2 className="text-xl font-semibold">{section.title}</h2>
         <p>{section.description}</p>
         <p className="text-sm text-muted">{section.questions.length} preguntas</p>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <Button onClick={() => setStarted((s) => new Set(s).add(section.id))}>Empezar sección</Button>
           <Button
             variant="secondary"
@@ -119,47 +119,71 @@ export function DiagnosticFlow({ sections, answered: initialAnswered, skipped }:
     );
   }
 
-  return (
-    <div className="grid gap-6 lg:grid-cols-[16rem_1fr]">
-      <aside className="space-y-3">
-        <div>
-          <div className="mb-1 flex justify-between text-sm text-muted">
-            <span>Progreso</span>
-            <span>
-              {done}/{total}
-            </span>
-          </div>
-          <div
-            className="h-2 overflow-hidden rounded-full bg-subtle"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={total}
-            aria-valuenow={done}
+  const percent = total ? (done / total) * 100 : 0;
+  const progressBar = (
+    <div>
+      <div className="mb-1 flex justify-between text-sm text-muted">
+        <span>Progreso</span>
+        <span>
+          {done}/{total}
+        </span>
+      </div>
+      <div
+        className="h-2 overflow-hidden rounded-full bg-subtle"
+        role="progressbar"
+        aria-label="Progreso del diagnóstico"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+      >
+        <div className="h-full bg-primary transition-all" style={{ width: `${percent}%` }} />
+      </div>
+    </div>
+  );
+  const sectionList = (
+    <ol className="space-y-1 text-sm">
+      {sections.map((s) => {
+        const count = s.questions.filter((q) => answered[q.id]).length;
+        const isSkipped = skipped.includes(s.id);
+        const isCurrent = s.id === position?.section.id;
+        return (
+          <li
+            key={s.id}
+            aria-current={isCurrent ? "step" : undefined}
+            className={cn(
+              "flex justify-between gap-2 rounded px-2 py-1.5",
+              isCurrent && "bg-subtle font-medium",
+              isSkipped && "text-muted line-through",
+            )}
           >
-            <div className="h-full bg-primary transition-all" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
-          </div>
-        </div>
-        <ol className="space-y-1 text-sm">
-          {sections.map((s) => {
-            const count = s.questions.filter((q) => answered[q.id]).length;
-            const isSkipped = skipped.includes(s.id);
-            return (
-              <li
-                key={s.id}
-                className={cn(
-                  "flex justify-between gap-2 rounded px-2 py-1",
-                  s.id === position?.section.id && "bg-subtle font-medium",
-                  isSkipped && "text-muted line-through",
-                )}
-              >
-                <span>{s.title}</span>
-                <span className="text-muted">{isSkipped ? "—" : `${count}/${s.questions.length}`}</span>
-              </li>
-            );
-          })}
-        </ol>
+            <span>{s.title}</span>
+            <span className="shrink-0 text-muted">{isSkipped ? "—" : `${count}/${s.questions.length}`}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-6">
+      {/* Móvil: barra de progreso compacta con las secciones plegadas. */}
+      <div className="space-y-2 lg:hidden">
+        {progressBar}
+        <details className="rounded-lg border border-border bg-card">
+          <summary className="flex min-h-11 cursor-pointer items-center justify-between px-3 py-2 text-sm">
+            <span>
+              {position ? `Sección: ${position.section.title}` : "Todas las secciones"}
+            </span>
+            <span aria-hidden className="text-muted">▾</span>
+          </summary>
+          <div className="border-t border-border p-2">{sectionList}</div>
+        </details>
+      </div>
+      <aside className="hidden space-y-3 lg:block">
+        {progressBar}
+        {sectionList}
       </aside>
-      <Card className="min-h-80">{content}</Card>
+      <Card className="min-h-72 lg:min-h-80">{content}</Card>
     </div>
   );
 }

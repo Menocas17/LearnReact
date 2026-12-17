@@ -10,7 +10,7 @@ const styles = {
 export function Callout({ type = "nota", children }: { type?: keyof typeof styles; children: ReactNode }) {
   const style = styles[type];
   return (
-    <aside className={cn("rounded-md border-l-4 p-4 text-sm [&>p]:m-0", style.className)}>
+    <aside className={cn("rounded-md border-l-4 p-3.5 text-sm leading-relaxed sm:p-4 [&>p]:m-0", style.className)}>
       <p className="mb-1 font-semibold">{style.label}</p>
       {children}
     </aside>

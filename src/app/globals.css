@@ -3,6 +3,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light dark;
   --background: #fbfbfa;
   --foreground: #1c1c1a;
   --card: #ffffff;
@@ -54,9 +55,63 @@
   --font-mono: var(--font-geist-mono);
 }
 
+html {
+  scroll-padding-top: 4.5rem;
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Texto de las lecciones (MDX): lectura cómoda y sin desbordes en pantallas pequeñas. */
+.lesson-prose {
+  font-size: 1rem;
+  line-height: 1.75;
+  overflow-wrap: break-word;
+}
+
+.lesson-prose :where(p, li, td, th) {
+  overflow-wrap: anywhere;
+}
+
+.lesson-prose :where(h2, h3) {
+  line-height: 1.25;
+}
+
+.lesson-prose :where(li > p) {
+  margin: 0;
+}
+
+.lesson-prose :where(strong) {
+  font-weight: 600;
+}
+
+.lesson-prose :where(hr) {
+  border-color: var(--border);
+}
+
+.lesson-prose :where(blockquote) {
+  border-left: 3px solid var(--border);
+  padding-left: 1rem;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .lesson-prose {
+    font-size: 1.0625rem;
+  }
+  .lesson-prose :where(pre, pre *) {
+    font-size: 0.8125rem;
+  }
 }
 
 /* Bloques de código resaltados con Shiki (temas claro/oscuro). */

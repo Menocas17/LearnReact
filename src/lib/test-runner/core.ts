@@ -84,6 +84,16 @@ function throwMatches(error: unknown, expected: unknown): boolean {
   return false;
 }
 
+/** `toMatchObject`: cada propiedad de `expected` debe estar en `actual` (recursivo). */
+function isSubset(actual: unknown, expected: unknown): boolean {
+  if (typeof expected !== "object" || expected === null || typeof actual !== "object" || actual === null)
+    return deepEqual(actual, expected);
+  if (Array.isArray(expected)) return deepEqual(actual, expected);
+  return Object.entries(expected).every(
+    ([k, v]) => k in actual && isSubset((actual as Record<string, unknown>)[k], v),
+  );
+}
+
 type Check = [ok: boolean, message: string];
 
 function matchers(actual: unknown): Record<string, (...args: never[]) => Check> {
@@ -118,6 +128,21 @@ function matchers(actual: unknown): Record<string, (...args: never[]) => Check> 
       typeof actual === "string" ? actual.includes(item as string) : Array.isArray(actual) && actual.includes(item),
       `se esperaba que ${format(actual)} contuviera ${format(item)}`,
     ],
+    toHaveProperty: (key: string | string[], ...rest: unknown[]) => {
+      const path = Array.isArray(key) ? key : key.split(".");
+      let cur: unknown = actual;
+      let found = true;
+      for (const k of path) {
+        if (cur !== null && cur !== undefined && Object(cur) === cur && k in (cur as object)) cur = (cur as Record<string, unknown>)[k];
+        else {
+          found = false;
+          break;
+        }
+      }
+      const ok = found && (rest.length === 0 || deepEqual(cur, rest[0]));
+      return [ok, `se esperaba la propiedad ${path.join(".")}${rest.length ? ` con valor ${format(rest[0])}` : ""} en ${format(actual)}`];
+    },
+    toMatchObject: (expected: unknown) => [isSubset(actual, expected), `se esperaba que ${format(actual)} contuviera ${format(expected)}`],
     toMatch: (re: RegExp | string) => [
       typeof actual === "string" && (typeof re === "string" ? actual.includes(re) : re.test(actual)),
       `se esperaba que ${format(actual)} coincidiera con ${format(re)}`,

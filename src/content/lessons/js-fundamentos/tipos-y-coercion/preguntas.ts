@@ -126,4 +126,86 @@ console.log("" == 0, "0" == false, null == 0, null >= 0);
     explanation:
       "isNaN global convierte antes de comprobar (Number(\"hola\") es NaN), así que da true; Number.isNaN solo es true para el valor NaN. === dice que NaN no es igual a sí mismo y que 0 y -0 son iguales; Object.is (lo que usa React para comparar estado y dependencias) dice lo contrario en ambos casos. Con ==, \"\" y \"0\" == false se convierten a número (0 == 0). Pero == trata null de forma especial: solo es igual a null y undefined, así que null == 0 es false, mientras que >= sí convierte null a 0 y 0 >= 0 es true.",
   },
+  {
+    id: "coercion-tabla-plus",
+    kind: "predecir",
+    concepts: ["js.coercion", "js.operadores"],
+    difficulty: "trampa",
+    prompt: "Cada valor se convierte con String antes de unirlos con \"|\" (un string vacío se ve como nada entre dos barras). ¿Qué imprime?",
+    code: code("js", `
+const resultados = [
+  [] + [],
+  1 + [2],
+  "3" - 1,
+  "3" + 1,
+  true + 1,
+  null + 1,
+  undefined + 1,
+];
+console.log(resultados.map(String).join("|"));
+`),
+    options: opts(
+      "|12|2|31|2|1|NaN",
+      "[]|3|2|31|2|1|NaN",
+      "|3|2|4|2|1|NaN",
+      "|12|2|31|2|1|1",
+    ),
+    correct: "a",
+    explanation:
+      "[] + []: ninguno es string, pero los dos objetos pasan por ToPrimitive y [].toString() es \"\"; ahora hay strings, así que concatena \"\" + \"\" = \"\". 1 + [2]: [2] se convierte en \"2\" y con un string de por medio gana la concatenación: \"12\". \"3\" - 1: el - solo sabe restar, convierte \"3\" a número y da 2. \"3\" + 1 concatena (\"31\"). true + 1: sin strings suma números, true es 1, da 2. null + 1: null es 0, da 1. undefined + 1: undefined es NaN, y NaN es contagioso. Regla para cualquier \"+\": si algún operando (ya convertido a primitivo) es string, concatena; si no, suma.",
+  },
+  {
+    id: "coercion-igualdad-debil",
+    kind: "predecir",
+    concepts: ["js.coercion"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (join sin argumentos separa con comas).",
+    code: code("js", `
+const comparaciones = [
+  null == undefined,
+  null == 0,
+  "" == 0,
+  "0" == false,
+  [] == false,
+  [1] == 1,
+  NaN == NaN,
+  [] == ![],
+];
+console.log(comparaciones.join());
+`),
+    options: opts(
+      "true,false,true,true,true,true,false,true",
+      "true,true,true,true,true,true,false,true",
+      "true,false,true,true,false,true,false,false",
+      "false,false,true,true,true,true,false,true",
+    ),
+    correct: "a",
+    explanation:
+      "null == undefined es true, pero null no es == a nada más (ni a 0). \"\" == 0: el string se convierte a número (0 == 0). \"0\" == false: el booleano pasa a número (0) y luego \"0\" también (0 == 0). [] == false: false pasa a 0, el array a \"\" y luego a 0. [1] == 1: [1] pasa a \"1\" y luego a 1. NaN no es igual a nada. Y el clásico [] == ![]: ![] es false (un array es truthy), así que queda [] == false, que es true por el mismo camino que la quinta comparación. Moraleja: nadie quiere razonar esto en código real; por eso se usa ===.",
+  },
+  {
+    id: "operadores-precedencia-concat",
+    kind: "predecir",
+    concepts: ["js.operadores", "js.coercion"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+console.log(
+  !1 === 0,
+  1 + 2 + "3",
+  "1" + 2 + 3,
+  1 + +"2",
+  2 + 3 * 4 ** 2 / 2,
+);
+`),
+    options: opts(
+      "false 33 123 3 26",
+      "true 33 123 3 26",
+      "false 33 15 3 26",
+      "false 33 123 12 98",
+    ),
+    correct: "a",
+    explanation:
+      "!1 === 0 se agrupa como (!1) === 0, es decir false === 0, que es false (el ! tiene más precedencia que ===, y === no convierte). 1 + 2 + \"3\" va de izquierda a derecha: primero 3 y luego \"33\". \"1\" + 2 + 3 empieza con un string, así que todo es concatenación: \"123\". En 1 + +\"2\" el segundo + es unario y convierte \"2\" en 2, así que suma: 3. En la última, ** va primero (4 ** 2 = 16), luego * y / de izquierda a derecha (3 * 16 / 2 = 24) y por último la suma: 26.",
+  },
 ];

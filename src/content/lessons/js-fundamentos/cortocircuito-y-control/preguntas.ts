@@ -163,4 +163,81 @@ console.log(label("1"));
     explanation:
       "Sin break, un case sigue ejecutando los siguientes (fallthrough): label(1) entra en case 1 y sigue en case \"2\" hasta el break. switch compara con ===, así que 2 no coincide con \"2\" y sí con case 2, que cae en default. \"1\" no es igual a 1 en comparación estricta, así que solo se ejecuta default.",
   },
+  {
+    id: "cortocircuito-tabla-operadores",
+    kind: "predecir",
+    concepts: ["js.cortocircuito", "js.coercion"],
+    difficulty: "base",
+    prompt: "Cada resultado se pasa por String y se unen con comas. ¿Qué imprimen las tres líneas?",
+    code: code("js", `
+const valores = [0, "", null, undefined, false, NaN, "x"];
+console.log(valores.map((v) => String(v || "def")).join());
+console.log(valores.map((v) => String(v ?? "def")).join());
+console.log(valores.map((v) => String(v && "def")).join());
+`),
+    options: opts(
+      "def,def,def,def,def,def,x\n0,,def,def,false,NaN,x\n0,,null,undefined,false,NaN,def",
+      "def,def,def,def,def,def,x\ndef,def,def,def,def,def,x\n0,,null,undefined,false,NaN,def",
+      "def,def,def,def,def,def,x\n0,,def,def,false,NaN,x\ndef,def,def,def,def,def,def",
+      "0,,def,def,false,NaN,x\n0,,def,def,false,NaN,x\n0,,null,undefined,false,NaN,def",
+    ),
+    correct: "a",
+    explanation:
+      "|| sustituye cualquier falsy (los seis primeros) y deja pasar solo \"x\". ?? solo sustituye null y undefined: 0, \"\", false y NaN se quedan como están. && hace lo contrario de ||: si la izquierda es falsy la devuelve tal cual (de ahí 0, \"\", null, undefined, false y NaN) y solo \"x\" llega a la derecha y devuelve \"def\". Esta es la regla detrás del 0 que aparece en JSX con `{count && <X />}`.",
+  },
+  {
+    id: "cortocircuito-efectos-evaluados",
+    kind: "predecir",
+    concepts: ["js.cortocircuito"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (llamadas cuenta cuántas veces se ejecutó la función).",
+    code: code("js", `
+let llamadas = 0;
+const f = () => {
+  llamadas++;
+  return 1;
+};
+
+const r1 = 0 && f();
+const r2 = 1 || f();
+const r3 = null ?? f();
+const r4 = 0 ?? f();
+console.log(r1, r2, r3, r4, llamadas);
+`),
+    options: opts(
+      "0 1 1 0 1",
+      "0 1 1 1 2",
+      "0 1 1 0 4",
+      "false 1 1 0 1",
+    ),
+    correct: "a",
+    explanation:
+      "0 && f(): la izquierda es falsy, el resultado ya está decidido (es el propio 0) y f no se ejecuta. 1 || f(): la izquierda es truthy, tampoco se ejecuta. null ?? f(): null activa la derecha, f se ejecuta una vez y devuelve 1. 0 ?? f(): 0 no es null ni undefined, así que se queda como 0 y f no se ejecuta. Total: una llamada. Fíjate además en que r1 es 0 y no false: && devuelve un operando, no un booleano.",
+  },
+  {
+    id: "control-etiquetas-continue",
+    kind: "predecir",
+    concepts: ["js.control-flujo"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (cada console.log escribe una línea \"i j\").",
+    code: code("js", `
+outer: for (let i = 0; i < 3; i++) {
+  for (let j = 0; j < 3; j++) {
+    if (j === 1) continue outer;
+    if (i === 2) break outer;
+    console.log(i, j);
+  }
+}
+console.log("fin");
+`),
+    options: opts(
+      "0 0\n1 0\nfin",
+      "0 0\n0 2\n1 0\n1 2\nfin",
+      "0 0\n1 0\n2 0\nfin",
+      "0 0\nfin",
+    ),
+    correct: "a",
+    explanation:
+      "continue outer salta a la siguiente iteración del bucle de fuera, no del de dentro. Con i = 0: j = 0 imprime \"0 0\" y en j = 1 se pasa a i = 1. Con i = 1: igual, imprime \"1 0\". Con i = 2: la primera comprobación de j (0) no es 1, pero entonces se cumple i === 2 y break outer sale de los dos bucles antes de imprimir nada. Después se imprime \"fin\". Sin etiquetas, break y continue solo afectan al bucle más interno.",
+  },
 ];
