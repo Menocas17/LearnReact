@@ -28,6 +28,13 @@ export const scopeYHoisting: LessonDef = {
       lang: "en",
       focus: "Cómo let y const sí se registran en su scope antes de ejecutarse, pero quedan sin inicializar (TDZ) hasta su línea.",
     },
+    {
+      youtubeId: "NSSYZJruvyo",
+      title: "JavaScript Hoisting + Temporal Dead Zone made easy",
+      channel: "logicBase Labs",
+      lang: "en",
+      focus: "Hoisting y TDZ juntos; compáralo con la tabla de qué hay en cada casillero antes de su línea.",
+    },
   ],
   sources: [
     { title: "MDN: Hoisting (glosario)", url: "https://developer.mozilla.org/es/docs/Glossary/Hoisting" },
@@ -38,5 +45,5 @@ export const scopeYHoisting: LessonDef = {
     { title: "Axel Rauschmayer: Why is there a temporal dead zone in ES6?", url: "https://2ality.com/2015/10/why-tdz.html" },
     { title: "TypeScript Handbook: Variable Declarations", url: "https://www.typescriptlang.org/docs/handbook/variable-declarations.html" },
   ],
-  reviewed: { date: "2026-10-12", versions: { node: "22", react: "19.3" } },
+  reviewed: { date: "2026-12-17", versions: { node: "22", react: "19.3" } },
 };

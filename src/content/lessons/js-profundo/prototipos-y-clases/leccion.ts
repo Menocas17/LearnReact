@@ -16,7 +16,7 @@ export const prototiposYClases: LessonDef = {
   videos: [
     {
       youtubeId: "nS5FmAx4u_0",
-      title: "Curso JavaScript: 22. Prototipos - #jonmircha",
+      title: "Prototipos: la base de la POO en JavaScript | Curso JavaScript (22/164)",
       channel: "jonmircha",
       lang: "es",
       focus: "Cómo se escribían las \"clases\" antes de class con funciones constructoras y .prototype; compáralo con lo que hace class por debajo.",
@@ -27,6 +27,20 @@ export const prototiposYClases: LessonDef = {
       channel: "Steve Griffith - Prof3ssorSt3v3",
       lang: "en",
       focus: "Recorrido de la cadena en la consola del navegador: fíjate en cómo se sube eslabón a eslabón hasta Object.prototype y null.",
+    },
+    {
+      youtubeId: "vFKso8a038Q",
+      title: "Prototypes and Prototypal Inheritance - Javascript In Depth",
+      channel: "Tech with Nader",
+      lang: "en",
+      focus: "Prototipos y herencia prototípica explicados en profundidad.",
+    },
+    {
+      youtubeId: "xI0yBzTsqsI",
+      title: "Why JavaScript Classes Are Actually Functions | Prototypal Inheritance Explained",
+      channel: "Conner Ardman",
+      lang: "en",
+      focus: "Por qué una class es en el fondo una función y cómo se relaciona con los prototipos; conecta con la sección de azúcar sintáctico.",
     },
   ],
   sources: [
@@ -68,5 +82,5 @@ export const prototiposYClases: LessonDef = {
       url: "https://es.react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary",
     },
   ],
-  reviewed: { date: "2026-10-12", versions: { react: "19.3", node: "22" } },
+  reviewed: { date: "2026-12-17", versions: { react: "19.3", node: "22" } },
 };

@@ -28,6 +28,20 @@ export const closures: LessonDef = {
       lang: "en",
       focus: "Repaso rápido con ejemplos; fíjate en cómo cada llamada crea un entorno nuevo.",
     },
+    {
+      youtubeId: "wCZkmeEsRmI",
+      title: "Curso de  JavaScript - Closures (Funciones Closure)",
+      channel: "ProCode Tv",
+      lang: "es",
+      focus: "Un curso en español dedicado a closures; úsalo como segunda explicación y compárala con la imagen de las habitaciones.",
+    },
+    {
+      youtubeId: "ubS-ejTrSRc",
+      title: "3 Ejemplos REALES de Closures en JavaScript",
+      channel: "hdeleon.net",
+      lang: "es",
+      focus: "Ejemplos de uso real de closures; busca en ellos el estado privado y las funciones fábrica de la lección.",
+    },
   ],
   sources: [
     { title: "MDN: Closures", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Guide/Closures" },
@@ -36,5 +50,5 @@ export const closures: LessonDef = {
     { title: "Wirfs-Brock y Eich: JavaScript: The First 20 Years (HOPL 2020)", url: "https://dl.acm.org/doi/10.1145/3386327" },
     { title: "react.dev: Actualizar el estado basándote en el anterior", url: "https://es.react.dev/reference/react/useState#updating-state-based-on-the-previous-state" },
   ],
-  reviewed: { date: "2026-10-12", versions: { react: "19.3", node: "22" } },
+  reviewed: { date: "2026-12-17", versions: { react: "19.3", node: "22" } },
 };

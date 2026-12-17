@@ -28,6 +28,20 @@ export const valoresYReferencias: LessonDef = {
       lang: "en",
       focus: "El modelo mental de variables que apuntan a direcciones de memoria; fíjate en la diferencia entre reasignar y mutar.",
     },
+    {
+      youtubeId: "B0C49q3sv4Y",
+      title: "Pass by Value and Pass by Reference in Javascript",
+      channel: "Coding Blocks",
+      lang: "en",
+      focus: "Valor frente a referencia al pasar argumentos; relaciónalo con las fichas y las cajas.",
+    },
+    {
+      youtubeId: "pslr6SWXFjQ",
+      title: "Mutability vs Immutability in JavaScript",
+      channel: "Cloudaffle",
+      lang: "en",
+      focus: "Mutabilidad frente a inmutabilidad en JavaScript; refuerza por qué React pide no mutar el estado.",
+    },
   ],
   sources: [
     { title: "MDN: Estructuras de datos y tipos en JavaScript", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Guide/Data_structures" },
@@ -43,5 +57,5 @@ export const valoresYReferencias: LessonDef = {
     { title: "react.dev: Actualizar arrays en el estado", url: "https://es.react.dev/learn/updating-arrays-in-state" },
     { title: "react.dev: useEffect — eliminar dependencias de objetos innecesarias", url: "https://es.react.dev/reference/react/useEffect#removing-unnecessary-object-dependencies" },
   ],
-  reviewed: { date: "2026-10-12", versions: { react: "19.3", node: "22" } },
+  reviewed: { date: "2026-12-17", versions: { react: "19.3", node: "22" } },
 };
