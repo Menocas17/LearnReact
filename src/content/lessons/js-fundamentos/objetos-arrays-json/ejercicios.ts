@@ -499,7 +499,7 @@ export function createGrid(rows, cols, initial) {
 
 export function chunk(list, size) {
   const result = [];
-  while (list.length) {
+  while (list.length && size > 0) {
     result.push(list.splice(0, size));
   }
   return result;
