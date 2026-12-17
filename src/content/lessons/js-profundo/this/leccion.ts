@@ -10,7 +10,7 @@ export const thisLesson: LessonDef = {
   summary:
     "Un editor de clases que pierde this al hacer clic: por qué JavaScript decide this en cada llamada, cómo lo fijan bind y las arrow functions, y por qué React acabó en los hooks.",
   concepts: ["js.this", "js.call-apply-bind", "js.modo-estricto"],
-  minutes: 50,
+  minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
   videos: [

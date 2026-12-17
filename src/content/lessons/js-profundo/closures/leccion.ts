@@ -1,5 +1,5 @@
 import type { LessonDef } from "@/content/types";
-import { contador, once } from "./ejercicios";
+import { contador, debounce, handlersBucle, memoize, miniStore, once } from "./ejercicios";
 import { preguntas } from "./preguntas";
 
 export const closures: LessonDef = {
@@ -10,9 +10,9 @@ export const closures: LessonDef = {
   summary:
     "Un contador que se queda en 1 te lleva al scope léxico y a los closures: funciones que guardan la llave del entorno donde nacieron, y por qué cada render de React tiene el suyo.",
   concepts: ["js.closures", "react.stale-closures"],
-  minutes: 40,
+  minutes: 70,
   questions: preguntas,
-  exercises: [once, contador],
+  exercises: [once, handlersBucle, memoize, debounce, contador, miniStore],
   videos: [
     {
       youtubeId: "xa8lhVwQBw4",
