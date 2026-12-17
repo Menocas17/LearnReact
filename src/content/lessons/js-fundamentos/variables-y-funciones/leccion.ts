@@ -8,9 +8,9 @@ export const variablesYFunciones: LessonDef = {
   slug: "variables-y-funciones",
   title: "Variables y funciones",
   summary:
-    "Por qué un map con llaves no pinta nada y un onClick se dispara al renderizar: const vs let, arrow functions, return implícito, parámetros por defecto y funciones como valores.",
+    "Un refactor a arrow functions deja una lista vacía y un botón que borra sin clic: etiquetas (const, let, var), funciones como máquinas que son valores, qué sale por la bandeja (return implícito), parámetros por defecto y rest, y la diferencia entre una función y llamarla.",
   concepts: ["js.variables", "js.funciones"],
-  minutes: 50,
+  minutes: 40,
   questions: preguntas,
   exercises: ejercicios,
   videos: [],
@@ -34,8 +34,9 @@ export const variablesYFunciones: LessonDef = {
       title: "MDN: El objeto arguments",
       url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Functions/arguments",
     },
+    { title: "Wirfs-Brock y Eich: JavaScript: The First 20 Years (HOPL 2020), §2", url: "https://dl.acm.org/doi/10.1145/3386327" },
     { title: "react.dev: Responder a eventos", url: "https://es.react.dev/learn/responding-to-events" },
     { title: "react.dev: Renderizado de listas", url: "https://es.react.dev/learn/rendering-lists" },
   ],
-  reviewed: { date: "2026-12-14", versions: { react: "19.3", node: "22" } },
+  reviewed: { date: "2026-10-14", versions: { react: "19.3", node: "22" } },
 };

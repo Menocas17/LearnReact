@@ -54,6 +54,17 @@ export const navItems: Item[] = [
     ),
   },
   {
+    href: "/bugs",
+    label: "Bugs",
+    match: ["/bugs"],
+    icon: (
+      <svg {...iconProps}>
+        <path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1V6a3 3 0 0 1 6 0v1.1" />
+        <path d="M12 20a6 6 0 0 1-6-6v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2a6 6 0 0 1-6 6zM12 20v-9M6 13H2M22 13h-4M6 17l-3 2M18 17l3 2" />
+      </svg>
+    ),
+  },
+  {
     href: "/progreso",
     label: "Progreso",
     match: ["/progreso"],
