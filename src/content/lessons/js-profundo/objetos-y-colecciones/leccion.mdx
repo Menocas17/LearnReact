@@ -213,6 +213,11 @@ al leerlo dos veces con datos que cambiaron en medio:
 
 <Pregunta id="objetos-getter-cada-acceso" />
 
+Y una consecuencia que sorprende al copiar objetos con spread: el spread **lee** cada cajón, así
+que un getter se ejecuta una vez y su resultado se guarda como un cajón normal en la copia:
+
+<Pregunta id="objetos-spread-getter" />
+
 ### La letra pequeña de cada cajón: descriptores
 
 Cada cajón tiene, además de su contenido, unos interruptores: su **descriptor**. Los dos que más
@@ -262,6 +267,10 @@ error en lugar de ignorarse en silencio.
 </Respuesta>
 
 </AntesDeSeguir>
+
+El spread y `Object.assign` solo copian lo **propio y enumerable**; lo demás se queda atrás:
+
+<Pregunta id="objetos-spread-no-enumerable" />
 
 Explica cosas que sí ves: por qué los métodos de los arrays no salen
 en un `for...in` (no son enumerables) o cómo `Object.freeze` marca todos los cajones como no
@@ -346,6 +355,12 @@ añade un `Set` con `NaN` y `-0`:
 
 <Pregunta id="colecciones-claves-objeto" />
 
+Otra propiedad útil del `Map` es que recuerda el orden de inserción, con una regla fina: cambiar
+el valor de una clave existente **no** la mueve, pero borrarla y volver a crearla sí la manda al
+final. Es el truco detrás de las cachés LRU:
+
+<Pregunta id="colecciones-map-orden-reinsertar" />
+
 | | Objeto `{}` | `Map` |
 |---|---|---|
 | Tipos de clave | string y symbol (el resto se convierte a string) | cualquiera, incluidos objetos y funciones |
@@ -400,6 +415,11 @@ selected.has(7);  // true, sin recorrer nada
 selected.add(9);
 selected.delete(3);
 ```
+
+Las operaciones de conjuntos (unión, intersección, diferencia) se escriben combinando el spread,
+`filter` y `has`:
+
+<Pregunta id="colecciones-set-operaciones" />
 
 `set.has(x)` es una búsqueda en tiempo constante (O(1) en promedio; la especificación solo exige
 que sea sublineal, y los motores usan tablas hash), mientras que `array.includes(x)` recorre el
@@ -460,6 +480,10 @@ forma de llegar a una entrada es tener la clave en la mano, y si la tienes, el o
 
 </AntesDeSeguir>
 
+Para fijar cuándo conviene cada uno:
+
+<Pregunta id="colecciones-weakmap-uso" />
+
 `WeakSet` es lo mismo para conjuntos (por ejemplo, marcar objetos "ya procesados"). Sirven para
 **asociar datos a objetos que no son tuyos** sin causar fugas de memoria: cachés por objeto,
 metadatos sobre nodos del DOM, etc.
@@ -518,6 +542,11 @@ pregunta pone a prueba un iterable escrito a mano, consumido por dos de ellos:
 
 <Pregunta id="iteradores-protocolo" />
 
+Una advertencia práctica: el iterador de un `Set` o un `Map` mira el contenido **en vivo**.
+Si lo modificas mientras lo recorres, lo añadido se visita y lo borrado antes de llegar a él, no:
+
+<Pregunta id="colecciones-set-mutar-iterando" />
+
 Un objeto normal no tiene `Symbol.iterator`, por eso `for (const x of {})` lanza `TypeError`
 (para recorrerlo usa `Object.entries`).
 
@@ -575,6 +604,13 @@ Generador y bucle se turnan: el generador corre hasta el `yield` y queda pausado
 
 </AntesDeSeguir>
 
+Un generador también puede **delegar** en otro iterable con `yield*`, y recibir datos de quien lo
+llama: lo que pasas a `next(valor)` es el resultado de la expresión `yield` donde estaba pausado.
+
+<Pregunta id="iteradores-yield-delegado" />
+
+<Pregunta id="iteradores-next-con-valor" />
+
 Lo que no puedes hacer es `[...idGenerator("x")]`: el spread pide valores hasta que `done` sea
 `true`, y eso nunca pasa. Con generadores infinitos siempre necesitas un límite (un `break`, un
 `return` o una función como `take`, que escribirás en la práctica). Esta pregunta pone a prueba
@@ -627,11 +663,29 @@ sabes cuándo usar un objeto con ids aparte y cuándo un `Map`:
 
 <Ejercicio id="colecciones-normalizar" />
 
+Los helpers de lodash `pick` y `omit` son una de las primeras cosas que se escriben a mano. Un
+detalle que importa: con `in` se colarían las propiedades heredadas.
+
+<Ejercicio id="objetos-pick-omit" />
+
+Un `Map` que recuerda el orden de inserción es una caché LRU casi gratis:
+
+<Ejercicio id="colecciones-lru-cache" />
+
+Y los conjuntos, con las tres operaciones clásicas:
+
+<Ejercicio id="colecciones-operaciones-set" />
+
 Para el scroll infinito del panel necesitas secuencias de páginas y tomar solo las primeras,
 sin calcular de más. Este ejercicio pone a prueba la pereza de los
 generadores:
 
 <Ejercicio id="iteradores-range-take" />
+
+Con `range` y `take` ya puedes construir un pipeline completo, parecido a `map` y `filter` pero
+sin crear arrays intermedios y sin límites en el origen:
+
+<Ejercicio id="iteradores-pipeline-perezoso" />
 
 ---
 

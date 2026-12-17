@@ -10,7 +10,7 @@ export const objetosYColecciones: LessonDef = {
   summary:
     "Por qué un objeto hizo de diccionario durante años y dónde falla (orden de claves, claves de papel, propiedades heredadas), qué arreglan Map, Set y WeakMap, y cómo funcionan iteradores y generadores.",
   concepts: ["js.objetos-avanzado", "js.map-set", "js.iteradores-generadores"],
-  minutes: 50,
+  minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
