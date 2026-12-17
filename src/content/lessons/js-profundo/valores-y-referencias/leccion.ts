@@ -10,7 +10,7 @@ export const valoresYReferencias: LessonDef = {
   summary:
     "Un ticket con tres bugs de React y una sola causa: variables como fichas que llevan a cajas compartidas, comparación por identidad y cómo copiar solo el camino para actualizar estado sin mutarlo.",
   concepts: ["js.valor-referencia", "js.inmutabilidad"],
-  minutes: 45,
+  minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
   videos: [

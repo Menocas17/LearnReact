@@ -144,4 +144,122 @@ console.log(config.theme.color);
     explanation:
       "Object.freeze congela solo el primer nivel: reasignar config.theme lanza TypeError en modo estricto (fuera de él se ignoraría en silencio). Pero config.theme sigue siendo un objeto normal, no congelado, así que su color sí cambia a \"rojo\". Para congelar en profundidad hay que recorrer el objeto y congelar cada nivel.",
   },
+  {
+    id: "referencias-fill-compartido",
+    kind: "predecir",
+    concepts: ["js.valor-referencia"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const tablero = new Array(2).fill([]);
+tablero[0].push("X");
+console.log(JSON.stringify(tablero));
+const bien = Array.from({ length: 2 }, () => []);
+bien[0].push("X");
+console.log(JSON.stringify(bien));
+`),
+    options: opts('[["X"],["X"]]\n[["X"],[]]', '[["X"],[]]\n[["X"],[]]', '[["X"],["X"]]\n[["X"],["X"]]', '[["X"],[]]\n[["X"],["X"]]'),
+    correct: "a",
+    explanation:
+      "fill recibe una sola referencia y la copia en todas las posiciones: las dos casillas del tablero apuntan al mismo array, así que meter \"X\" por una lo muestra por las dos. Array.from con una función crea un array nuevo en cada posición.",
+  },
+  {
+    id: "inmutabilidad-map-copia-superficial",
+    kind: "predecir",
+    concepts: ["js.valor-referencia", "js.inmutabilidad"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const a = [{ n: 1 }, { n: 2 }];
+const b = a.map((x) => x);
+b[0].n = 9;
+console.log(a[0].n, a === b, a[0] === b[0]);
+`),
+    options: opts("9 false true", "1 false false", "9 true true", "1 false true"),
+    correct: "a",
+    explanation:
+      "map crea un array nuevo (a !== b), pero cada elemento es la misma ficha que antes: x se devuelve tal cual, sin copiarla. Cambiar b[0].n modifica la caja que ambos arrays comparten. Para no mutar el original hay que devolver un objeto nuevo: a.map((x) => ({ ...x })).",
+  },
+  {
+    id: "inmutabilidad-structuredclone-limites",
+    kind: "predecir",
+    concepts: ["js.inmutabilidad"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const orig = { fecha: new Date(0), tags: ["a"] };
+const profunda = structuredClone(orig);
+const viaJson = JSON.parse(JSON.stringify(orig));
+console.log(profunda.fecha instanceof Date, typeof viaJson.fecha, profunda.tags === orig.tags);
+`),
+    options: opts("true string false", "true object false", "false string true", "true string true"),
+    correct: "a",
+    explanation:
+      "structuredClone conserva los tipos como Date y crea copias nuevas en todos los niveles (tags ya no es el mismo array). Pasar por JSON convierte la fecha en un texto ISO: queda como string, y la reconstrucción nunca devuelve un Date.",
+  },
+  {
+    id: "inmutabilidad-comparte-estructura",
+    kind: "predecir",
+    concepts: ["js.inmutabilidad", "js.valor-referencia"],
+    difficulty: "base",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const estado = { a: { x: 1 }, b: { y: 2 } };
+const nuevo = { ...estado, a: { ...estado.a, x: 5 } };
+console.log(nuevo.b === estado.b, nuevo.a === estado.a, estado.a.x);
+`),
+    options: opts("true false 1", "false false 1", "true false 5", "true true 5"),
+    correct: "a",
+    explanation:
+      "Se copia solo el camino hacia lo que cambia: la raíz y a son cajas nuevas, pero b no se tocó y sigue siendo la misma ficha. Eso es compartir estructura: un componente memoizado que recibe b ve la misma referencia y se salta el render. El original conserva x = 1.",
+  },
+  {
+    id: "referencias-object-is-casos",
+    kind: "predecir",
+    concepts: ["js.valor-referencia"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+console.log(NaN === NaN, Object.is(NaN, NaN));
+console.log(0 === -0, Object.is(0, -0));
+`),
+    options: opts("false true\ntrue false", "true true\ntrue true", "false false\ntrue true", "false true\nfalse false"),
+    correct: "a",
+    explanation:
+      "Object.is se diferencia de === en dos casos numéricos: NaN es igual a sí mismo (con === no lo es) y 0 y -0 son distintos (con === son iguales). React usa Object.is para comparar estado y dependencias.",
+  },
+  {
+    id: "inmutabilidad-metodos-que-no-mutan",
+    kind: "predecir",
+    concepts: ["js.inmutabilidad"],
+    difficulty: "base",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const a = [3, 1, 2];
+const b = a.toSorted();
+const c = a.with(0, 9);
+const d = a.toReversed();
+console.log(a.join(), b.join(), c.join(), d.join());
+`),
+    options: opts("3,1,2 1,2,3 9,1,2 2,1,3", "1,2,3 1,2,3 9,1,2 3,2,1", "3,1,2 1,2,3 9,1,2 3,1,2", "9,1,2 1,2,3 9,1,2 2,1,9"),
+    correct: "a",
+    explanation:
+      "toSorted, with y toReversed (ES2023) son las versiones no mutantes de sort, la asignación por índice y reverse: devuelven un array nuevo y dejan a intacto. toSpliced hace lo mismo con splice.",
+  },
+  {
+    id: "referencias-const-no-congela",
+    kind: "opcion",
+    concepts: ["js.valor-referencia", "js.inmutabilidad"],
+    difficulty: "base",
+    prompt: "Declaras const usuario = { nombre: \"Ana\" }. ¿Cuál de estas afirmaciones es cierta?",
+    options: opts(
+      "usuario.nombre = \"Luis\" lanza un error porque usuario es const",
+      "const impide reasignar usuario, pero la caja a la que apunta se puede modificar",
+      "const hace que el objeto sea inmutable en todos sus niveles",
+      "usuario = { nombre: \"Luis\" } funciona porque crea una ficha nueva",
+    ),
+    correct: "b",
+    explanation:
+      "const fija el casillero (la ficha que guarda), no la caja a la que apunta. Reasignar usuario lanza TypeError; modificar usuario.nombre es perfectamente legal. Para impedir esa mutación se necesita Object.freeze (y sigue siendo superficial).",
+  },
 ];
