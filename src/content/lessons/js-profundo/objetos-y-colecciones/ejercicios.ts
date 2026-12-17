@@ -227,4 +227,375 @@ export function* take(iterable, n) {
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [normalizar, rangeTake];
+const pickOmit: ExerciseDef = {
+  id: "objetos-pick-omit",
+  title: "pick y omit sin colar herencia",
+  concepts: ["js.objetos-avanzado"],
+  instructions:
+    "Implementa pick(obj, keys), que devuelve un objeto nuevo solo con las claves pedidas que el objeto tenga como propias (ignora las heredadas y las que no existan), y omit(obj, keys), que devuelve un objeto nuevo con todas las propiedades propias enumerables salvo las indicadas. Ninguna de las dos modifica el original.",
+  starter: {
+    "/utils.js": `export function pick(obj, keys) {
+  const resultado = {};
+  for (const key of keys) {
+    if (key in obj) resultado[key] = obj[key];
+  }
+  return resultado;
+}
+
+export function omit(obj, keys) {
+  // Tu código aquí
+  return {};
+}
+`,
+  },
+  tests: {
+    "/utils.test.js": `import { pick, omit } from "./utils";
+
+describe("pick", () => {
+  test("toma solo las claves pedidas", () => {
+    expect(pick({ a: 1, b: 2, c: 3 }, ["a", "c"])).toEqual({ a: 1, c: 3 });
+  });
+
+  test("ignora las claves que no existen", () => {
+    expect(pick({ a: 1 }, ["a", "z"])).toEqual({ a: 1 });
+  });
+
+  test("ignora las propiedades heredadas", () => {
+    const base = { heredada: 1 };
+    const obj = Object.create(base);
+    obj.propia = 2;
+    expect(pick(obj, ["heredada", "propia", "toString"])).toEqual({ propia: 2 });
+  });
+});
+
+describe("omit", () => {
+  test("quita las claves indicadas", () => {
+    expect(omit({ a: 1, b: 2, c: 3 }, ["b"])).toEqual({ a: 1, c: 3 });
+  });
+
+  test("no modifica el original", () => {
+    const original = { a: 1, b: 2 };
+    omit(original, ["a"]);
+    expect(original).toEqual({ a: 1, b: 2 });
+  });
+
+  test("ignora las claves que no existen", () => {
+    expect(omit({ a: 1 }, ["z"])).toEqual({ a: 1 });
+  });
+});
+`,
+  },
+  solution: {
+    "/utils.js": `export function pick(obj, keys) {
+  const resultado = {};
+  for (const key of keys) {
+    if (Object.hasOwn(obj, key)) resultado[key] = obj[key];
+  }
+  return resultado;
+}
+
+export function omit(obj, keys) {
+  const excluidas = new Set(keys);
+  return Object.fromEntries(
+    Object.entries(obj).filter(([key]) => !excluidas.has(key)),
+  );
+}
+`,
+  },
+  hints: [
+    "key in obj mira también detrás del panel trasero: toString o una propiedad heredada darían true. Usa Object.hasOwn(obj, key).",
+    "Para omit, el patrón es entries → filter → fromEntries. Object.entries ya solo devuelve las propias y enumerables.",
+    "Un Set con las claves a excluir hace que has() sea directo en lugar de recorrer el array en cada comprobación.",
+  ],
+};
+
+const lruCache: ExerciseDef = {
+  id: "colecciones-lru-cache",
+  title: "Una caché LRU con Map",
+  concepts: ["js.map-set"],
+  instructions:
+    "Implementa crearLRU(capacidad), que devuelve { get(clave), set(clave, valor), size() }. Es una caché que, al superar la capacidad, expulsa la entrada usada hace más tiempo. Leer con get (si existe) cuenta como uso, y set sobre una clave existente también. get de una clave ausente devuelve undefined. Pista de diseño: un Map recuerda el orden de inserción, y borrar y volver a insertar una clave la mueve al final.",
+  starter: {
+    "/lru.js": `export function crearLRU(capacidad) {
+  const cache = new Map();
+
+  return {
+    get(clave) {
+      return cache.get(clave);
+    },
+    set(clave, valor) {
+      cache.set(clave, valor);
+    },
+    size() {
+      return cache.size;
+    },
+  };
+}
+`,
+  },
+  tests: {
+    "/lru.test.js": `import { crearLRU } from "./lru";
+
+describe("crearLRU", () => {
+  test("guarda y devuelve valores", () => {
+    const lru = crearLRU(2);
+    lru.set("a", 1);
+    expect(lru.get("a")).toBe(1);
+    expect(lru.get("zzz")).toBeUndefined();
+  });
+
+  test("expulsa la entrada menos usada al superar la capacidad", () => {
+    const lru = crearLRU(2);
+    lru.set("a", 1);
+    lru.set("b", 2);
+    lru.set("c", 3);
+    expect(lru.get("a")).toBeUndefined();
+    expect(lru.get("b")).toBe(2);
+    expect(lru.get("c")).toBe(3);
+    expect(lru.size()).toBe(2);
+  });
+
+  test("leer una clave la marca como reciente", () => {
+    const lru = crearLRU(2);
+    lru.set("a", 1);
+    lru.set("b", 2);
+    lru.get("a");
+    lru.set("c", 3);
+    expect(lru.get("b")).toBeUndefined();
+    expect(lru.get("a")).toBe(1);
+  });
+
+  test("actualizar una clave existente no expulsa a nadie y la marca como reciente", () => {
+    const lru = crearLRU(2);
+    lru.set("a", 1);
+    lru.set("b", 2);
+    lru.set("a", 10);
+    expect(lru.size()).toBe(2);
+    lru.set("c", 3);
+    expect(lru.get("b")).toBeUndefined();
+    expect(lru.get("a")).toBe(10);
+  });
+
+  test("admite claves que no son strings", () => {
+    const lru = crearLRU(2);
+    const clave = { id: 1 };
+    lru.set(clave, "obj");
+    lru.set(1, "uno");
+    expect(lru.get(clave)).toBe("obj");
+    expect(lru.get("1")).toBeUndefined();
+  });
+});
+`,
+  },
+  solution: {
+    "/lru.js": `export function crearLRU(capacidad) {
+  const cache = new Map();
+
+  return {
+    get(clave) {
+      if (!cache.has(clave)) return undefined;
+      const valor = cache.get(clave);
+      cache.delete(clave);
+      cache.set(clave, valor);
+      return valor;
+    },
+    set(clave, valor) {
+      if (cache.has(clave)) cache.delete(clave);
+      cache.set(clave, valor);
+      if (cache.size > capacidad) {
+        const masAntigua = cache.keys().next().value;
+        cache.delete(masAntigua);
+      }
+    },
+    size() {
+      return cache.size;
+    },
+  };
+}
+`,
+  },
+  hints: [
+    "El Map ya guarda el orden de inserción: la primera clave es la usada hace más tiempo y la última, la más reciente.",
+    "Para marcar una clave como reciente, bórrala y vuélvela a insertar: así pasa al final. Hazlo tanto en get como en set.",
+    "La clave más antigua es cache.keys().next().value. Expúlsala cuando cache.size supere la capacidad.",
+  ],
+};
+
+const operacionesSet: ExerciseDef = {
+  id: "colecciones-operaciones-set",
+  title: "Unión, intersección y diferencia",
+  concepts: ["js.map-set"],
+  instructions:
+    "Implementa union(a, b), interseccion(a, b) y diferencia(a, b), que reciben dos Set y devuelven un Set nuevo sin modificar los originales. diferencia(a, b) contiene lo que está en a y no en b. Usa has() en lugar de includes(), para no recorrer un array por cada elemento.",
+  starter: {
+    "/sets.js": `export function union(a, b) {
+  // Tu código aquí
+  return new Set();
+}
+
+export function interseccion(a, b) {
+  // Tu código aquí
+  return new Set();
+}
+
+export function diferencia(a, b) {
+  // Tu código aquí
+  return new Set();
+}
+`,
+  },
+  tests: {
+    "/sets.test.js": `import { union, interseccion, diferencia } from "./sets";
+
+const a = new Set([1, 2, 3]);
+const b = new Set([3, 4]);
+
+describe("operaciones de conjuntos", () => {
+  test("union", () => {
+    expect(union(a, b)).toEqual(new Set([1, 2, 3, 4]));
+  });
+
+  test("interseccion", () => {
+    expect(interseccion(a, b)).toEqual(new Set([3]));
+  });
+
+  test("diferencia", () => {
+    expect(diferencia(a, b)).toEqual(new Set([1, 2]));
+    expect(diferencia(b, a)).toEqual(new Set([4]));
+  });
+
+  test("devuelven un Set nuevo y no tocan los originales", () => {
+    const u = union(a, b);
+    expect(u).not.toBe(a);
+    expect([...a]).toEqual([1, 2, 3]);
+    expect([...b]).toEqual([3, 4]);
+  });
+
+  test("con conjuntos vacíos", () => {
+    expect(interseccion(a, new Set())).toEqual(new Set());
+    expect(diferencia(a, new Set())).toEqual(a);
+    expect(union(new Set(), new Set())).toEqual(new Set());
+  });
+});
+`,
+  },
+  solution: {
+    "/sets.js": `export function union(a, b) {
+  return new Set([...a, ...b]);
+}
+
+export function interseccion(a, b) {
+  return new Set([...a].filter((x) => b.has(x)));
+}
+
+export function diferencia(a, b) {
+  return new Set([...a].filter((x) => !b.has(x)));
+}
+`,
+  },
+  hints: [
+    "Un Set se puede expandir con el spread y construir desde un array: new Set([...a, ...b]) ya elimina los repetidos.",
+    "Para interseccion y diferencia, convierte a en array con [...a], filtra preguntando a b con has() y vuelve a envolver el resultado en un Set.",
+  ],
+};
+
+const pipelinePerezoso: ExerciseDef = {
+  id: "iteradores-pipeline-perezoso",
+  title: "Un pipeline perezoso con generadores",
+  concepts: ["js.iteradores-generadores"],
+  instructions:
+    "Implementa tres generadores que funcionen con cualquier iterable, incluso infinito: mapear(iterable, fn), filtrar(iterable, pred) y primeros(iterable, n). Deben ser perezosos: encadenarlos no puede pedir al iterable de origen más valores de los necesarios para producir el resultado final.",
+  starter: {
+    "/pipeline.js": `export function mapear(iterable, fn) {
+  // Tu código aquí
+  return [];
+}
+
+export function filtrar(iterable, pred) {
+  // Tu código aquí
+  return [];
+}
+
+export function primeros(iterable, n) {
+  // Tu código aquí
+  return [];
+}
+`,
+  },
+  tests: {
+    "/pipeline.test.js": `import { mapear, filtrar, primeros } from "./pipeline";
+
+function* naturales() {
+  let n = 1;
+  while (true) yield n++;
+}
+
+describe("pipeline perezoso", () => {
+  test("mapear transforma cada valor", () => {
+    expect([...mapear([1, 2, 3], (x) => x * 2)]).toEqual([2, 4, 6]);
+  });
+
+  test("filtrar deja pasar solo lo que cumple", () => {
+    expect([...filtrar(new Set([1, 2, 3, 4]), (x) => x % 2 === 0)]).toEqual([2, 4]);
+  });
+
+  test("primeros toma como mucho n", () => {
+    expect([...primeros([1, 2, 3], 2)]).toEqual([1, 2]);
+    expect([...primeros([1], 5)]).toEqual([1]);
+    expect([...primeros([1, 2], 0)]).toEqual([]);
+  });
+
+  test("se pueden encadenar sobre una secuencia infinita", () => {
+    const cuadradosPares = mapear(
+      filtrar(naturales(), (n) => n % 2 === 0),
+      (n) => n * n,
+    );
+    expect([...primeros(cuadradosPares, 3)]).toEqual([4, 16, 36]);
+  });
+
+  test("no pide más valores de los necesarios", () => {
+    let pedidos = 0;
+    function* contador() {
+      let n = 1;
+      while (true) {
+        pedidos++;
+        yield n++;
+      }
+    }
+    const resultado = [...primeros(mapear(contador(), (x) => x + 1), 3)];
+    expect(resultado).toEqual([2, 3, 4]);
+    expect(pedidos).toBe(3);
+  });
+});
+`,
+  },
+  solution: {
+    "/pipeline.js": `export function* mapear(iterable, fn) {
+  for (const x of iterable) yield fn(x);
+}
+
+export function* filtrar(iterable, pred) {
+  for (const x of iterable) {
+    if (pred(x)) yield x;
+  }
+}
+
+export function* primeros(iterable, n) {
+  if (n <= 0) return;
+  let tomados = 0;
+  for (const x of iterable) {
+    yield x;
+    tomados++;
+    if (tomados >= n) return;
+  }
+}
+`,
+  },
+  hints: [
+    "Cada función es un function* que recorre el iterable con for...of y hace yield de lo que corresponda: nada de construir arrays intermedios.",
+    "En primeros, haz yield, cuenta y detente con return al llegar a n. Si comprobaras el límite antes del yield, el for...of ya habría pedido un valor de más.",
+    "Trata n <= 0 antes del bucle: no debes pedir ni un valor.",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [normalizar, pickOmit, lruCache, operacionesSet, rangeTake, pipelinePerezoso];

@@ -109,6 +109,10 @@ math.default(5, 3);                                   // el default se llama "de
 - `import * as math` crea un **objeto namespace** de solo lectura con todos los exports: asignarle
   una propiedad lanza `TypeError`.
 
+Esta pregunta pone a prueba qué forma de import corresponde a cada tipo de export:
+
+<Pregunta id="modulos-default-vs-named" />
+
 Y una oficina puede atender en nombre de otras. Los **re-exports** crean un archivo "índice" que
 reúne lo de varias:
 
@@ -118,6 +122,13 @@ export { Button } from "./Button.js";
 export { default as Modal } from "./Modal.js";
 export * from "./forms.js";
 ```
+
+Hay una razón de fondo para que `import` y `export` se escriban así, en el nivel superior y con
+rutas literales, y no como llamadas a función: el motor (y los bundlers) pueden leer **qué
+depende de qué** sin ejecutar nada. Eso es lo que hace posible el *tree shaking*, que elimina del
+paquete lo que nadie importa.
+
+<Pregunta id="modulos-imports-estaticos" />
 
 ### Cada oficina se monta una vez
 
@@ -204,7 +215,10 @@ El cristal también explica las **dependencias circulares**: si `a.js` importa `
 importa `a.js`, uno de los dos empieza a evaluarse antes de que el otro termine, y por la
 ventanilla puede ver un export todavía sin inicializar: un `ReferenceError` por la TDZ, o
 `undefined` en código compilado. Lo viste a fondo en **Scope y hoisting**; la solución casi siempre
-es sacar lo compartido a un tercer módulo del que dependan los dos.
+es sacar lo compartido a un tercer módulo del que dependan los dos. Esta pregunta pone a prueba
+el escenario típico:
+
+<Pregunta id="modulos-ciclo-resultado" />
 
 El sistema anterior, CommonJS, no tiene cristal: `require` devuelve el objeto `module.exports`
 tal como está, y lo que saques de él es tuyo.
@@ -306,6 +320,13 @@ evaluado. Y el default export llega como la propiedad `default` de ese objeto.
 que llama a `import()`:
 
 <Pregunta id="modulos-import-dinamico" />
+
+Los módulos pueden incluso **esperar**: ESM permite `await` en el nivel superior, sin envolverlo
+en una función `async`. Es cómodo, pero tiene una consecuencia para la evaluación única de la que
+hablamos antes: la oficina no se da por montada hasta que el `await` termina, y todas las que la
+importan esperan.
+
+<Pregunta id="modulos-top-level-await" />
 
 ---
 
@@ -424,6 +445,11 @@ liberar recursos (cerrar una conexión, quitar un spinner). Esta pregunta pone a
 
 <Pregunta id="errores-orden-finally" />
 
+Ojo con `return` y `finally` juntos: `finally` se ejecuta **siempre**, incluso después de un
+`return`, y si él mismo hace `return`, gana. Esta pregunta comprueba que lo ves venir:
+
+<Pregunta id="errores-finally-return" />
+
 ### Un formulario propio, y el parte original grapado
 
 Un `Error` genérico es un parte en blanco. Para distinguir tus errores de los del motor, diseña tu
@@ -485,6 +511,12 @@ try {
 }
 // Quien lo capture tiene el mensaje útil y, en e.cause, el SyntaxError original.
 ```
+
+Dos detalles de las subclases de `Error` que conviene tener claros: son instancia de ambas clases
+(`instanceof` funciona con las dos), y `name` no cambia solo: hay que asignarlo. Pero la etiqueta
+interna del objeto la fija el constructor nativo, no `name`.
+
+<Pregunta id="errores-subclase-name" />
 
 ### Relanzar o tragar
 
@@ -582,6 +614,18 @@ con el mostrador todavía abierto. Esta pregunta pone a prueba la diferencia ent
 y `return` a secas:
 
 <Pregunta id="errores-return-sin-await" />
+
+Con promesas, los errores también tienen su propio camino. Un `.catch` que **devuelve un valor**
+recupera la cadena (lo que sigue ve un resultado normal); si lanza, vuelve a ser un error; y
+`.finally` se ejecuta al final en cualquier caso. Esta pregunta sigue esa ruta:
+
+<Pregunta id="errores-promesa-recupera" />
+
+Y cuando hay varias promesas a la vez, el combinador decide qué ves de los errores: `Promise.all`
+se rinde con el primero, `Promise.allSettled` los recoge todos. La diferencia es la de un
+mostrador que cierra al primer parte frente a uno que espera a todos:
+
+<Pregunta id="errores-all-vs-allsettled" />
 
 <Callout type="clave">
 Un `try/catch` solo captura lo que se lanza **mientras se está ejecutando su bloque**. Para una promesa, eso significa que tiene que estar esperada con `await` dentro del `try`. Si no lo está, el error se escapa, sea código async, un `setTimeout` o un handler de eventos.
@@ -687,12 +731,37 @@ evaluación única, los live bindings y lanzar un error cuando algo se registra 
 
 <Ejercicio id="modulos-registro" />
 
-Y el formulario de "Guardar" ahora acepta importar un usuario desde JSON. Antes de enviarlo hay
+La librería de componentes tiene decenas de archivos y los consumidores se quejan de importar desde
+rutas internas. Un archivo índice los reúne a todos: este ejercicio pone a prueba los tres tipos
+de re-export (named, default como named y `export *`):
+
+<Ejercicio id="modulos-barrel-reexports" />
+
+El editor de gráficos carga una librería pesada con `import()`, y se llama desde varios sitios a
+la vez. Este ejercicio pone a prueba que la carga se hace una sola vez y que un fallo no se queda
+guardado para siempre:
+
+<Ejercicio id="modulos-load-once" />
+
+---
+
+Pasamos a los errores. El formulario de "Guardar" ahora acepta importar un usuario desde JSON. Antes de enviarlo hay
 que validarlo con partes de incidencia que digan qué campo falló, sin perder el error original.
 Este ejercicio pone a prueba una subclase de `Error`, `cause` y la regla de relanzar lo que no
 sabes manejar:
 
 <Ejercicio id="errores-validacion" />
+
+Guardar falla a veces por la red. Antes de mostrar un error al usuario, el cliente reintenta, y si
+agota los intentos lanza un error que conserva el último fallo. Este ejercicio pone a prueba
+`try/catch` dentro de un bucle, `await` y `cause`:
+
+<Ejercicio id="errores-retry" />
+
+Y el último encargo: una conexión que debe cerrarse **siempre**, haya error o no, sin que un fallo
+al cerrar tape el error real. Este ejercicio pone a prueba `finally` y el orden de los errores:
+
+<Ejercicio id="errores-finally-recurso" />
 
 ---
 

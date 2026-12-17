@@ -255,4 +255,315 @@ describe("todosReducer", () => {
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [actualizarAnidado, reducer];
+const igualdadProfunda: ExerciseDef = {
+  id: "referencias-igualdad-profunda",
+  title: "Comparar el contenido, no la ficha",
+  concepts: ["js.valor-referencia"],
+  instructions:
+    "Implementa igualProfunda(a, b): true si a y b tienen el mismo contenido. Los primitivos se comparan con Object.is (así NaN es igual a NaN y 0 distinto de -0); los arrays son iguales si tienen la misma longitud y sus elementos son profundamente iguales en el mismo orden; los objetos planos, si tienen las mismas claves propias y valores profundamente iguales. Un array nunca es igual a un objeto. No hace falta soportar ciclos, fechas ni mapas.",
+  starter: {
+    "/igual.js": `export function igualProfunda(a, b) {
+  return a === b;
+}
+`,
+  },
+  tests: {
+    "/igual.test.js": `import { igualProfunda } from "./igual";
+
+describe("igualProfunda", () => {
+  test("primitivos", () => {
+    expect(igualProfunda(1, 1)).toBe(true);
+    expect(igualProfunda("a", "b")).toBe(false);
+    expect(igualProfunda(NaN, NaN)).toBe(true);
+    expect(igualProfunda(0, -0)).toBe(false);
+    expect(igualProfunda(null, undefined)).toBe(false);
+  });
+
+  test("objetos con el mismo contenido son iguales", () => {
+    expect(igualProfunda({ a: 1, b: { c: 2 } }, { b: { c: 2 }, a: 1 })).toBe(true);
+  });
+
+  test("objetos con distinto contenido no lo son", () => {
+    expect(igualProfunda({ a: 1 }, { a: 2 })).toBe(false);
+    expect(igualProfunda({ a: 1 }, { a: 1, b: 2 })).toBe(false);
+    expect(igualProfunda({ a: 1, b: 2 }, { a: 1 })).toBe(false);
+  });
+
+  test("arrays", () => {
+    expect(igualProfunda([1, [2, 3]], [1, [2, 3]])).toBe(true);
+    expect(igualProfunda([1, 2], [2, 1])).toBe(false);
+    expect(igualProfunda([1], [1, 2])).toBe(false);
+  });
+
+  test("un array no es igual a un objeto", () => {
+    expect(igualProfunda([], {})).toBe(false);
+    expect(igualProfunda({ 0: "a" }, ["a"])).toBe(false);
+  });
+
+  test("null no se trata como un objeto con claves", () => {
+    expect(igualProfunda(null, {})).toBe(false);
+    expect(igualProfunda({ a: null }, { a: null })).toBe(true);
+  });
+});
+`,
+  },
+  solution: {
+    "/igual.js": `export function igualProfunda(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+
+  const clavesA = Object.keys(a);
+  const clavesB = Object.keys(b);
+  if (clavesA.length !== clavesB.length) return false;
+
+  return clavesA.every(
+    (clave) => Object.hasOwn(b, clave) && igualProfunda(a[clave], b[clave]),
+  );
+}
+`,
+  },
+  hints: [
+    "Empieza por Object.is(a, b): cubre primitivos iguales, NaN y la misma referencia. Si no son objetos (o alguno es null), ya no pueden ser iguales.",
+    "Antes de comparar claves, comprueba que ambos sean arrays o ninguno lo sea; así [] y {} no se confunden.",
+    "Compara el número de claves y luego, para cada clave de a, comprueba que b la tenga como propia y que los valores sean profundamente iguales (recursión).",
+  ],
+};
+
+const actualizarPorId: ExerciseDef = {
+  id: "inmutabilidad-actualizar-por-id",
+  title: "Actualizar un elemento compartiendo el resto",
+  concepts: ["js.inmutabilidad", "js.valor-referencia"],
+  instructions:
+    "Implementa actualizarPorId(lista, id, cambios): devuelve un array nuevo donde el elemento con ese id es un objeto nuevo con los cambios aplicados, y todos los demás elementos son exactamente las mismas referencias que en la lista original. Si ningún elemento tiene ese id, devuelve la misma lista (misma referencia), no una copia. No modifiques la lista ni los elementos originales.",
+  starter: {
+    "/lista.js": `export function actualizarPorId(lista, id, cambios) {
+  const elemento = lista.find((x) => x.id === id);
+  if (elemento) Object.assign(elemento, cambios);
+  return lista;
+}
+`,
+  },
+  tests: {
+    "/lista.test.js": `import { actualizarPorId } from "./lista";
+
+const base = [
+  { id: 1, texto: "a", hecho: false },
+  { id: 2, texto: "b", hecho: false },
+  { id: 3, texto: "c", hecho: false },
+];
+
+describe("actualizarPorId", () => {
+  test("aplica los cambios al elemento indicado", () => {
+    const lista = actualizarPorId(base, 2, { hecho: true });
+    expect(lista[1]).toEqual({ id: 2, texto: "b", hecho: true });
+  });
+
+  test("no modifica la lista ni los elementos originales", () => {
+    const original = JSON.parse(JSON.stringify(base));
+    actualizarPorId(base, 2, { hecho: true });
+    expect(base).toEqual(original);
+  });
+
+  test("devuelve un array nuevo y un elemento nuevo", () => {
+    const lista = actualizarPorId(base, 2, { hecho: true });
+    expect(lista).not.toBe(base);
+    expect(lista[1]).not.toBe(base[1]);
+  });
+
+  test("los demás elementos conservan su referencia", () => {
+    const lista = actualizarPorId(base, 2, { hecho: true });
+    expect(lista[0]).toBe(base[0]);
+    expect(lista[2]).toBe(base[2]);
+  });
+
+  test("si el id no existe devuelve la misma lista", () => {
+    expect(actualizarPorId(base, 99, { hecho: true })).toBe(base);
+  });
+});
+`,
+  },
+  solution: {
+    "/lista.js": `export function actualizarPorId(lista, id, cambios) {
+  if (!lista.some((x) => x.id === id)) return lista;
+  return lista.map((x) => (x.id === id ? { ...x, ...cambios } : x));
+}
+`,
+  },
+  hints: [
+    "Object.assign sobre un elemento lo muta: es la caja compartida. Necesitas un objeto nuevo { ...x, ...cambios } solo para el elemento afectado.",
+    "map ya devuelve un array nuevo. Para los elementos que no cambian, devuelve x tal cual, sin copiarlo.",
+    "Antes de mapear, comprueba con some si existe el id; si no, devuelve la lista original.",
+  ],
+};
+
+const setIn: ExerciseDef = {
+  id: "inmutabilidad-set-in",
+  title: "setIn: copiar solo el camino",
+  concepts: ["js.inmutabilidad"],
+  instructions:
+    "Implementa setIn(raiz, camino, valor), donde camino es un array de claves o índices (por ejemplo [\"usuario\", \"direcciones\", 0, \"ciudad\"]). Devuelve una copia de raiz con ese valor cambiado, copiando únicamente las cajas del camino (objetos o arrays) y compartiendo todo lo demás. No mutes raiz. Con un camino vacío devuelve el valor.",
+  starter: {
+    "/setin.js": `export function setIn(raiz, camino, valor) {
+  const copia = structuredClone(raiz);
+  let actual = copia;
+  for (let i = 0; i < camino.length - 1; i++) {
+    actual = actual[camino[i]];
+  }
+  actual[camino[camino.length - 1]] = valor;
+  return copia;
+}
+`,
+  },
+  tests: {
+    "/setin.test.js": `import { setIn } from "./setin";
+
+const estado = {
+  usuario: {
+    nombre: "Ana",
+    direcciones: [
+      { ciudad: "Madrid", cp: "28001" },
+      { ciudad: "Lima", cp: "15001" },
+    ],
+  },
+  ajustes: { tema: "claro" },
+};
+
+describe("setIn", () => {
+  test("cambia el valor en el camino indicado", () => {
+    const nuevo = setIn(estado, ["usuario", "direcciones", 1, "ciudad"], "Quito");
+    expect(nuevo.usuario.direcciones[1].ciudad).toBe("Quito");
+    expect(nuevo.usuario.direcciones[0]).toEqual({ ciudad: "Madrid", cp: "28001" });
+  });
+
+  test("no muta la raíz", () => {
+    const copiaOriginal = JSON.parse(JSON.stringify(estado));
+    setIn(estado, ["usuario", "nombre"], "Luis");
+    expect(estado).toEqual(copiaOriginal);
+  });
+
+  test("las cajas del camino son nuevas", () => {
+    const nuevo = setIn(estado, ["usuario", "direcciones", 1, "ciudad"], "Quito");
+    expect(nuevo).not.toBe(estado);
+    expect(nuevo.usuario).not.toBe(estado.usuario);
+    expect(nuevo.usuario.direcciones).not.toBe(estado.usuario.direcciones);
+    expect(Array.isArray(nuevo.usuario.direcciones)).toBe(true);
+    expect(nuevo.usuario.direcciones[1]).not.toBe(estado.usuario.direcciones[1]);
+  });
+
+  test("el resto se comparte por referencia", () => {
+    const nuevo = setIn(estado, ["usuario", "direcciones", 1, "ciudad"], "Quito");
+    expect(nuevo.ajustes).toBe(estado.ajustes);
+    expect(nuevo.usuario.direcciones[0]).toBe(estado.usuario.direcciones[0]);
+  });
+
+  test("puede crear una clave nueva en el último nivel", () => {
+    const nuevo = setIn(estado, ["ajustes", "idioma"], "es");
+    expect(nuevo.ajustes).toEqual({ tema: "claro", idioma: "es" });
+  });
+
+  test("con un camino vacío devuelve el valor", () => {
+    expect(setIn(estado, [], 42)).toBe(42);
+  });
+});
+`,
+  },
+  solution: {
+    "/setin.js": `export function setIn(raiz, camino, valor) {
+  if (camino.length === 0) return valor;
+  const [clave, ...resto] = camino;
+  const hijo = raiz[clave];
+  const nuevoHijo = setIn(hijo, resto, valor);
+  if (Array.isArray(raiz)) {
+    const copia = [...raiz];
+    copia[clave] = nuevoHijo;
+    return copia;
+  }
+  return { ...raiz, [clave]: nuevoHijo };
+}
+`,
+  },
+  hints: [
+    "structuredClone copia todo, incluidas las cajas que no cambian: se pierde la compartición y los tests de referencia fallan.",
+    "Piensa recursivo: con un camino vacío devuelves el valor; si no, separas la primera clave del resto y le pides a setIn que actualice el hijo.",
+    "Al reconstruir cada nivel, copia como array ([...raiz]) si era un array y como objeto ({ ...raiz }) si no, y sustituye solo la clave del camino.",
+  ],
+};
+
+const deepFreeze: ExerciseDef = {
+  id: "inmutabilidad-deep-freeze",
+  title: "Congelar en profundidad",
+  concepts: ["js.inmutabilidad"],
+  instructions:
+    "Object.freeze es superficial. Implementa deepFreeze(valor), que congela el objeto o array y, recursivamente, todo objeto o array anidado, y devuelve el mismo valor. Los primitivos se devuelven tal cual. Debe funcionar aunque haya referencias circulares (un objeto que se contiene a sí mismo) sin entrar en un bucle infinito.",
+  starter: {
+    "/freeze.js": `export function deepFreeze(valor) {
+  return Object.freeze(valor);
+}
+`,
+  },
+  tests: {
+    "/freeze.test.js": `import { deepFreeze } from "./freeze";
+
+describe("deepFreeze", () => {
+  test("congela todos los niveles", () => {
+    const obj = deepFreeze({ a: { b: { c: 1 } }, lista: [{ x: 1 }] });
+    expect(Object.isFrozen(obj)).toBe(true);
+    expect(Object.isFrozen(obj.a)).toBe(true);
+    expect(Object.isFrozen(obj.a.b)).toBe(true);
+    expect(Object.isFrozen(obj.lista)).toBe(true);
+    expect(Object.isFrozen(obj.lista[0])).toBe(true);
+  });
+
+  test("devuelve el mismo valor", () => {
+    const obj = { a: 1 };
+    expect(deepFreeze(obj)).toBe(obj);
+  });
+
+  test("los primitivos pasan sin error", () => {
+    expect(deepFreeze(5)).toBe(5);
+    expect(deepFreeze(null)).toBeNull();
+    expect(deepFreeze("x")).toBe("x");
+  });
+
+  test("soporta referencias circulares", () => {
+    const a = { nombre: "a" };
+    a.self = a;
+    const resultado = deepFreeze(a);
+    expect(Object.isFrozen(resultado)).toBe(true);
+    expect(resultado.self).toBe(resultado);
+  });
+
+  test("las mutaciones en profundidad ya no son posibles", () => {
+    const obj = deepFreeze({ a: { n: 1 } });
+    expect(() => {
+      "use strict";
+      obj.a.n = 2;
+    }).toThrow();
+  });
+});
+`,
+  },
+  solution: {
+    "/freeze.js": `export function deepFreeze(valor) {
+  if (valor === null || typeof valor !== "object" || Object.isFrozen(valor)) {
+    return valor;
+  }
+  Object.freeze(valor);
+  for (const hijo of Object.values(valor)) {
+    deepFreeze(hijo);
+  }
+  return valor;
+}
+`,
+  },
+  hints: [
+    "Object.freeze solo precinta la caja que recibe. Hay que recorrer sus valores y repetir en cada objeto o array.",
+    "Los primitivos y null no se pueden congelar: devuélvelos antes de llamar a freeze.",
+    "Congela antes de recorrer los hijos y sal pronto si el valor ya está congelado con Object.isFrozen: así un ciclo termina en la segunda vuelta.",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [igualdadProfunda, actualizarAnidado, actualizarPorId, setIn, reducer, deepFreeze];

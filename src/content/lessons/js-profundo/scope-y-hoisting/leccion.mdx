@@ -219,6 +219,12 @@ el valor**. Esta pregunta pone a prueba las dos primeras filas de la tabla:
 
 <Pregunta id="hoisting-var-y-function" />
 
+¿Y si `var` y una function declaration comparten nombre? Las dos instalan el mismo casillero, y
+gana la función porque el `var` no la pisa con `undefined`; el valor de la línea `var g = 1` solo
+llega cuando la ejecución pasa por ella:
+
+<Pregunta id="hoisting-var-y-function-mismo-nombre" />
+
 Por eso puedes llamar a una function declaration antes de escribirla, y por eso un `var` leído
 antes de tiempo da `undefined` en silencio en lugar de un error. Ese silencio suele esconder
 bugs que aparecen lejos de su causa.
@@ -273,6 +279,11 @@ no declarado devuelve `"undefined"` sin lanzar. La TDZ añadió una excepción. 
 
 <Pregunta id="hoisting-typeof-tdz" />
 
+`class` pertenece a la misma familia de casilleros precintados que `let` y `const`. Es un error
+frecuente asumir que, como las clases "parecen funciones", se pueden usar antes de su declaración:
+
+<Pregunta id="hoisting-class-tdz" />
+
 ### ¿Por qué no cae al casillero de fuera?
 
 Junta las dos capas: una habitación interna con un `const` que se llama igual que uno externo, y un
@@ -285,6 +296,12 @@ al mismo casillero. Si la búsqueda cayera hacia fuera, `user` significaría una
 líneas y otra distinta en las siguientes. Comprueba que lo has visto venir:
 
 <Pregunta id="scope-shadowing-tdz" />
+
+El mismo mecanismo aparece donde menos se espera: en los **parámetros**. Cada parámetro es un
+casillero que se inicializa de izquierda a derecha, y su valor por defecto puede leer a los
+anteriores, pero no a los siguientes:
+
+<Pregunta id="scope-parametros-por-defecto" />
 
 ### Temporal, no de posición
 
@@ -322,6 +339,11 @@ En la primera llamada, `IVA` sigue precintado; en la segunda, su línea ya se ej
 
 </AntesDeSeguir>
 
+Repite la idea con otras palabras: que una función **mencione** una `const` declarada más abajo
+no es un problema; lo es que se **ejecute** antes de que su línea se haya ejecutado.
+
+<Pregunta id="scope-tdz-solo-ejecucion" />
+
 Y aquí está la clave para las arrow functions y las function expressions:
 `const format = (n) => …` es una **variable** a la que se asigna una función. Su casillero sigue
 las reglas de `const` (precintado hasta su línea), no las de una function declaration. Si la
@@ -343,6 +365,15 @@ superior es una habitación propia:
 - Una function declaration dentro de un bloque tiene scope de bloque en modo estricto. Sin modo
   estricto, por compatibilidad con código antiguo, normalmente también es visible fuera del
   bloque, como si fuera un `var` (que vale `undefined` hasta que se ejecuta el bloque).
+
+Dos de estas diferencias se pueden comprobar con una pregunta cada una. La primera, que en un
+módulo una function declaration dentro de un bloque no se ve fuera de él:
+
+<Pregunta id="hoisting-funcion-en-bloque" />
+
+Y la segunda, que el nivel superior de un módulo no escribe en el objeto global:
+
+<Pregunta id="scope-var-en-modulo" />
 
 En la especificación, cada habitación es un *Environment Record* y la instalación de casilleros es la
 fase de *declaration instantiation* que precede a la ejecución de cada scope.
@@ -476,6 +507,18 @@ cuanto alguien lo importa. Aquí se pone a prueba el orden de inicialización de
 incluida la trampa de la function declaration que lee una `const` precintada:
 
 <Ejercicio id="scope-orden-de-inicializacion" />
+
+Un caso más pequeño, pero muy común en código real: el shadowing que se lee a sí mismo. Una
+`const` interna con el mismo nombre que la del módulo tapa a la de fuera **en toda la función**,
+así que `const IVA = IVA / 100` se lee a sí misma, todavía precintada:
+
+<Ejercicio id="scope-desglose-iva" />
+
+Por último, la salida más habitual cuando un valor de nivel superior depende de algo declarado
+después: no calcularlo al cargar, sino **la primera vez que se necesita**. La función se ejecuta
+mucho después de que el módulo terminó de evaluarse, y ya no hay precinto:
+
+<Ejercicio id="scope-config-perezosa" />
 
 ---
 

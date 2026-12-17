@@ -137,4 +137,125 @@ export function Button() {
     explanation:
       "Un módulo evalúa primero sus dependencias. tokens.js importa Button.js, así que Button.js se ejecuta antes que el cuerpo de tokens.js. En ese momento el binding colors ya existe (los imports enlazan a la variable del otro módulo) pero su const aún no se ha ejecutado: está en la TDZ. Leer colors.primary en el nivel superior de Button.js lanza ReferenceError. No es undefined porque colors es const, no var.",
   },
+  {
+    id: "hoisting-class-tdz",
+    kind: "predecir",
+    concepts: ["js.hoisting-tdz"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+try {
+  new Punto(1, 2);
+} catch (e) {
+  console.log(e.name);
+}
+class Punto {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+}
+console.log(typeof Punto);
+`),
+    options: opts("ReferenceError\nfunction", "TypeError\nfunction", "ReferenceError\nundefined", "function\nfunction"),
+    correct: "a",
+    explanation:
+      "class se comporta como let/const: su casillero existe desde el inicio del scope pero está en la TDZ hasta que se ejecuta la declaración. Usarla antes lanza ReferenceError (no TypeError, que sería el caso de un var con undefined). Después de la declaración, typeof Punto es \"function\" porque una clase es una función.",
+  },
+  {
+    id: "scope-parametros-por-defecto",
+    kind: "predecir",
+    concepts: ["js.scope", "js.hoisting-tdz"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+function f(a, b = a * 2) {
+  return [a, b].join();
+}
+function g(a = b, b = 2) {
+  return a;
+}
+console.log(f(1));
+try {
+  console.log(g());
+} catch (e) {
+  console.log(e.name);
+}
+`),
+    options: opts("1,2\nReferenceError", "1,2\n2", "1,NaN\nReferenceError", "1,2\nundefined"),
+    correct: "a",
+    explanation:
+      "Los parámetros se inicializan de izquierda a derecha y cada uno tiene su propio casillero, igual que let. En f, a ya está inicializado cuando se evalúa el valor por defecto de b, así que b vale 2. En g, el valor por defecto de a lee b, que todavía está en su TDZ: ReferenceError.",
+  },
+  {
+    id: "hoisting-funcion-en-bloque",
+    kind: "predecir",
+    concepts: ["js.scope", "js.modo-estricto"],
+    difficulty: "trampa",
+    prompt: "Este código está en un módulo ES (siempre en modo estricto). ¿Qué imprime?",
+    code: code("js", `
+if (true) {
+  function saludar() {
+    return "hola";
+  }
+}
+console.log(typeof saludar);
+`),
+    options: opts("undefined", "function", "ReferenceError", "object"),
+    correct: "a",
+    explanation:
+      "En modo estricto una function declaration dentro de un bloque tiene scope de bloque, como let. Fuera del if no existe ninguna saludar y typeof devuelve \"undefined\" sin lanzar. En un script sin modo estricto, por compatibilidad con código antiguo, el resultado normalmente sería \"function\".",
+  },
+  {
+    id: "scope-var-en-modulo",
+    kind: "predecir",
+    concepts: ["js.scope", "js.modulos"],
+    difficulty: "trampa",
+    prompt: "Este código está en un módulo ES. ¿Qué imprime?",
+    code: code("js", `
+var a = 1;
+let b = 2;
+console.log(globalThis.a, globalThis.b);
+`),
+    options: opts("undefined undefined", "1 undefined", "1 2", "undefined 2"),
+    correct: "a",
+    explanation:
+      "El nivel superior de un módulo es su propia habitación: ni var ni let crean propiedades del objeto global. En un script clásico del navegador, var a sí se convertiría en window.a y se imprimiría \"1 undefined\"; let y const nunca lo hacen.",
+  },
+  {
+    id: "hoisting-var-y-function-mismo-nombre",
+    kind: "predecir",
+    concepts: ["js.hoisting-tdz"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+function prueba() {
+  console.log(typeof g);
+  var g = 1;
+  function g() {}
+  console.log(typeof g);
+}
+prueba();
+`),
+    options: opts("function\nnumber", "undefined\nnumber", "function\nfunction", "number\nnumber"),
+    correct: "a",
+    explanation:
+      "Dentro de prueba (en el nivel superior de un módulo, repetir el nombre sería un SyntaxError), antes de ejecutar la function declaration g se instala completa y el var g no la pisa con undefined (ya existe el casillero). Por eso la primera línea ve una función. Al ejecutarse la línea var g = 1, la asignación sí mete el valor 1 en el mismo casillero, y la segunda línea ve un number.",
+  },
+  {
+    id: "scope-tdz-solo-ejecucion",
+    kind: "opcion",
+    concepts: ["js.hoisting-tdz"],
+    difficulty: "base",
+    prompt: "Una función usa una const que está declarada más abajo en el archivo, y no falla. ¿Por qué?",
+    options: opts(
+      "Porque las const sí se elevan con su valor, así que se pueden leer antes de su línea",
+      "Porque la función se llama después de que la línea de la const ya se ejecutó",
+      "Porque JavaScript detecta la dependencia y reordena el archivo",
+      "Porque dentro de una función no rige la TDZ",
+    ),
+    correct: "b",
+    explanation:
+      "La TDZ es temporal, no de posición: lo que importa es cuándo se ejecuta el acceso. Escribir el nombre de una const antes de su línea dentro del cuerpo de una función no pasa nada hasta que la función se llama; si la llamada ocurre cuando el precinto ya se quitó, lee su valor sin problema. La TDZ sí rige dentro de funciones: si se llamara antes, lanzaría.",
+  },
 ];

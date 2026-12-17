@@ -168,4 +168,145 @@ console.log(typeof this);
     explanation:
       "En modo estricto, asignar a una propiedad de solo lectura (un objeto congelado) lanza TypeError en vez de fallar en silencio, y asignar a una variable no declarada lanza ReferenceError en vez de crear una global. Además, en el nivel superior de un módulo this es undefined. En un script sloppy no se imprimiría ningún error y typeof this sería \"object\".",
   },
+  {
+    id: "this-foreach-thisarg",
+    kind: "predecir",
+    concepts: ["js.this", "js.call-apply-bind"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const salida = [];
+[1, 2].forEach(function (n) {
+  salida.push(this.factor * n);
+}, { factor: 10 });
+console.log(salida.join(","));
+`),
+    options: opts("10,20", "NaN,NaN", "TypeError", "1,2"),
+    correct: "a",
+    explanation:
+      "forEach, map, filter y similares aceptan un segundo argumento, thisArg, que se usa como this de la callback (si es una function normal). Es una forma de apuntar el control remoto sin bind. Con una arrow function no funcionaría: ignora thisArg.",
+  },
+  {
+    id: "this-arrow-metodo-literal",
+    kind: "predecir",
+    concepts: ["js.this"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (el código se ejecuta como módulo ES)",
+    code: code("js", `
+const usuario = {
+  nombre: "Ana",
+  saludar: () => "Hola, " + this.nombre,
+};
+try {
+  console.log(usuario.saludar());
+} catch (e) {
+  console.log(e.name);
+}
+`),
+    options: opts("TypeError", "Hola, Ana", "Hola, undefined", "ReferenceError"),
+    correct: "a",
+    explanation:
+      "Una arrow function no tiene this propio: usa el del scope donde se escribió. Las llaves de un objeto literal no crean scope, así que ese scope es el nivel superior del módulo, donde this es undefined. Leer undefined.nombre lanza TypeError. Para métodos de objeto usa la sintaxis saludar() { … }.",
+  },
+  {
+    id: "this-call-primitivo",
+    kind: "predecir",
+    concepts: ["js.this", "js.call-apply-bind", "js.modo-estricto"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime? (el código se ejecuta como módulo ES)",
+    code: code("js", `
+function tipoDeThis() {
+  return typeof this;
+}
+console.log(tipoDeThis.call(5), tipoDeThis.call(null));
+`),
+    options: opts("number object", "object object", "number undefined", "undefined undefined"),
+    correct: "a",
+    explanation:
+      "En modo estricto (los módulos lo son) call pasa this tal cual: con 5 es el primitivo 5 (typeof \"number\") y con null es null (typeof null es \"object\", la rareza de siempre). En modo sloppy sería distinto: el 5 se envolvería en un objeto Number y null se sustituiría por el objeto global.",
+  },
+  {
+    id: "this-new-retorna-objeto",
+    kind: "predecir",
+    concepts: ["js.this", "js.prototipos"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+function A() {
+  this.x = 1;
+  return { y: 2 };
+}
+function B() {
+  this.x = 1;
+  return 5;
+}
+console.log(JSON.stringify(new A()), JSON.stringify(new B()));
+`),
+    options: opts("{\"y\":2} {\"x\":1}", "{\"x\":1} {\"x\":1}", "{\"y\":2} 5", "{\"x\":1,\"y\":2} {\"x\":1}"),
+    correct: "a",
+    explanation:
+      "new construye el objeto this y lo devuelve, a menos que el constructor devuelva explícitamente otro objeto: entonces ese objeto sustituye al resultado. Si devuelve un primitivo (como 5), se ignora y new devuelve this. Es un detalle de la especificación que explica por qué los constructores casi nunca usan return.",
+  },
+  {
+    id: "this-bind-parcial",
+    kind: "predecir",
+    concepts: ["js.call-apply-bind"],
+    difficulty: "base",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+function suma(a, b) {
+  return this.base + a + b;
+}
+const desde100 = suma.bind({ base: 100 }, 1);
+console.log(desde100(2));
+`),
+    options: opts("103", "NaN", "3", "TypeError"),
+    correct: "a",
+    explanation:
+      "bind fija this y, además, los primeros argumentos (aplicación parcial). desde100(2) llama a suma con this = { base: 100 }, a = 1 (el argumento ya fijado) y b = 2: 100 + 1 + 2.",
+  },
+  {
+    id: "this-static-clase",
+    kind: "predecir",
+    concepts: ["js.this", "js.clases"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+class Base {
+  static crear() {
+    return new this();
+  }
+}
+class Hija extends Base {}
+console.log(Hija.crear() instanceof Hija, Base.crear() instanceof Hija);
+`),
+    options: opts("true false", "false false", "true true", "false true"),
+    correct: "a",
+    explanation:
+      "En un método estático, this es la clase por la que se llama: Hija.crear() apunta a Hija, así que new this() construye una Hija; Base.crear() construye una Base, que no es instancia de Hija. La regla de siempre: el objeto antes del punto (aquí, una clase) es this.",
+  },
+  {
+    id: "this-remove-listener-bind",
+    kind: "opcion",
+    concepts: ["js.this", "js.call-apply-bind"],
+    difficulty: "trampa",
+    prompt: "¿Qué ocurre con este listener al desmontar el componente?",
+    code: code("jsx", `
+componentDidMount() {
+  window.addEventListener("keydown", this.onKey.bind(this));
+}
+componentWillUnmount() {
+  window.removeEventListener("keydown", this.onKey.bind(this));
+}
+`),
+    options: opts(
+      "Se elimina: bind devuelve siempre la misma función para el mismo this",
+      "No se elimina: cada bind crea una función nueva, y removeEventListener necesita la misma referencia que se registró",
+      "Se elimina, pero lanza una advertencia en la consola",
+      "No se elimina porque removeEventListener no funciona con métodos de clase",
+    ),
+    correct: "b",
+    explanation:
+      "removeEventListener compara por identidad con la función registrada. Cada llamada a bind fabrica una función distinta, así que la de componentWillUnmount no coincide con la de componentDidMount y el listener sigue activo (con fuga de memoria y un handler que llama a un componente desmontado). Hay que enlazar una vez, en el constructor o con un campo con arrow, y reutilizar esa referencia.",
+  },
 ];
