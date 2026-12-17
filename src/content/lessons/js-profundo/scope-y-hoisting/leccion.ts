@@ -10,7 +10,7 @@ export const scopeYHoisting: LessonDef = {
   summary:
     "Un refactor que rompe la app con \"Cannot access 'X' before initialization\": las habitaciones donde vive cada variable, los casilleros que se instalan antes de ejecutar (hoisting) y el precinto de let y const (TDZ), hasta los imports circulares.",
   concepts: ["js.scope", "js.hoisting-tdz"],
-  minutes: 45,
+  minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
