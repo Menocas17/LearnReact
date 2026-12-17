@@ -10,7 +10,7 @@ export const modulosYErrores: LessonDef = {
   summary:
     "Dos tickets: un Next.js que filtra nombres entre usuarios y un error boundary que no ve el error de Guardar. De la era de los script tags a los módulos ES (evaluación única, live bindings, import()) y de throw a Error.cause: cómo viaja un error y dónde se puede capturar.",
   concepts: ["js.modulos", "js.errores"],
-  minutes: 50,
+  minutes: 85,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
