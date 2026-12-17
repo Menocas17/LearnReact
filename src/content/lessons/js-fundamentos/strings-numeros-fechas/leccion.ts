@@ -21,6 +21,27 @@ export const stringsNumerosFechas: LessonDef = {
       lang: "en",
       focus: "Por qué una fracción como 0.1 no cabe exacta en binario (igual que 1/3 en decimal) y qué se pierde al redondear al número representable más cercano.",
     },
+    {
+      youtubeId: "iWyf7lK4DVQ",
+      title: "Deep Javascript Foundations : Why \"💩\".length == 2?.",
+      channel: "Eulier Gonzalez",
+      lang: "es",
+      focus: "Por qué un emoji puede tener length 2: strings en UTF-16 y la diferencia con los caracteres que ve una persona.",
+    },
+    {
+      youtubeId: "86wurnw5s0Y",
+      title: "JavaScript Date Object Tutorial (2025): Format, Parse & Fix Timezones",
+      channel: "Bugfender",
+      lang: "en",
+      focus: "Formato, parseo y zonas horarias con Date; relaciónalo con las trampas de UTC de la lección.",
+    },
+    {
+      youtubeId: "958Sq016_uc",
+      title: "Manejo de fechas en Javascript",
+      channel: "Rodrigo Gomez",
+      lang: "es",
+      focus: "Repaso en español del objeto Date: crear, leer y formatear fechas.",
+    },
   ],
   sources: [
     { title: "MDN: String", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Global_Objects/String" },

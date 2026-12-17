@@ -13,7 +13,29 @@ export const objetosArraysJson: LessonDef = {
   minutes: 45,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "RsdJpGvelW4",
+      title: "31 Explorando el constructor de objetos : Object keys, Object values y Object entries | Curso JS",
+      channel: "JuanDavid_Dev",
+      lang: "es",
+      focus: "Object.keys, Object.values y Object.entries para recorrer objetos.",
+    },
+    {
+      youtubeId: "t7j5O8JfIWU",
+      title: "JSON (JavaScript Object Notation) ✅ | Métodos parse( ) y stringify( ) 👨‍💻 | Curso JavaScript # 45",
+      channel: "UskoKruM2010",
+      lang: "es",
+      focus: "JSON.parse y JSON.stringify en español; luego revisa en la lección qué valores se pierden al serializar.",
+    },
+    {
+      youtubeId: "OfRGJF3dT0o",
+      title: "Everything you need to know about JSON.stringify() and JSON.parse()",
+      channel: "Codingflag",
+      lang: "en",
+      focus: "Repaso de JSON.stringify y JSON.parse con sus parámetros opcionales.",
+    },
+  ],
   sources: [
     { title: "MDN: Trabajando con objetos", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Guide/Working_with_objects" },
     { title: "MDN: Accesores de propiedad", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Operators/Property_accessors" },
