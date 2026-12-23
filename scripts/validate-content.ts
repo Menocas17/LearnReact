@@ -11,6 +11,7 @@ import { concepts, modules } from "../src/content/curriculum";
 import { diagnosticQuestions, diagnosticSections } from "../src/content/diagnostic";
 import { bugs } from "../src/content/bugs";
 import { lessons, publishedModules } from "../src/content/lessons";
+import { projectGuides } from "../src/content/projects";
 import { lessonIdsWithContent } from "./lib/mdx-registry";
 import type { Question } from "../src/content/types";
 import { checkLessonMdx } from "./lib/check-mdx";
@@ -131,6 +132,26 @@ for (const ex of allExercises) {
     problems.push(`Ejercicio ${ex.id}: el código inicial pasa en el runner del navegador`);
 }
 console.log(`  ${lessons.length} lecciones, ${bugs.length} bugs, ${exerciseIds.size} ejercicios verificados (Vitest y runner del navegador)`);
+
+// 4b. Guías de proyecto ---------------------------------------------------------
+section("Proyectos");
+{
+  const allProjects = new Map(modules.flatMap((m) => m.projects.map((p) => [p.id, p] as const)));
+  const conceptIds = new Set(modules.flatMap((m) => m.concepts.map((c) => c.id)));
+  for (const g of projectGuides) {
+    if (!allProjects.has(g.projectId)) problems.push(`Guía ${g.projectId}: el proyecto no existe en el currículo`);
+    const total = g.rubric.reduce((n, c) => n + c.points, 0);
+    if (total !== 100) problems.push(`Guía ${g.projectId}: la rúbrica suma ${total} puntos, no 100`);
+    if (g.passScore <= 0 || g.passScore > 100) problems.push(`Guía ${g.projectId}: passScore fuera de rango`);
+    if (new Set(g.rubric.map((c) => c.id)).size !== g.rubric.length)
+      problems.push(`Guía ${g.projectId}: hay criterios con el mismo id`);
+    for (const c of g.rubric) {
+      for (const k of c.concepts)
+        if (!conceptIds.has(k)) problems.push(`Guía ${g.projectId}: ${c.id} cita el concepto inexistente ${k}`);
+    }
+  }
+  console.log(`  ${projectGuides.length} guías de proyecto`);
+}
 
 // 5. Cobertura de módulos publicados -------------------------------------------
 section("Cobertura");
