@@ -1,0 +1,460 @@
+## Tres tickets de la misma página
+
+El blog tiene una sección de comentarios escrita "a mano", sin framework, con un script de
+2019 que nadie quiere tocar. Esta semana llegan tres tickets sobre ella.
+
+```js
+const lista = document.querySelector("#comentarios");
+
+function pintar(comentario) {
+  lista.innerHTML += "<li>" + comentario.autor + ": " + comentario.texto + "</li>";
+}
+
+function borrarMarcados() {
+  const items = document.getElementsByClassName("marcado");
+  for (let i = 0; i < items.length; i++) {
+    items[i].remove();
+  }
+}
+```
+
+> **#521 — "Un comentario ejecuta código en la página".** Seguridad publicó
+> `<img src=x onerror=alert(1)>` como comentario. Al recargar, salió una alerta a todos los
+> lectores. El script solo "mostraba" texto.
+
+> **#522 — "Se pierde lo que escribo".** Mientras alguien escribe su respuesta en el
+> `<textarea>`, llega un comentario nuevo por la actualización automática. El textarea se vacía.
+
+> **#523 — "Borrar los marcados borra la mitad".** Con cuatro comentarios marcados, el botón
+> deja dos.
+
+Los tres vienen de lo mismo: se trata a la página como si fuera **texto**, cuando es una
+**estructura de objetos vivos**. Al final vas a poder responder:
+
+1. ¿Por qué un texto que solo "mostrabas" acabó ejecutando código?
+2. ¿Por qué añadir un `<li>` con `innerHTML +=` vacía un textarea que no tocaste?
+3. ¿Por qué `remove()` en un bucle se salta elementos?
+
+---
+
+## Del HTML a una estructura de objetos
+
+Cuando el navegador recibe un HTML, no lo guarda como texto. Un **parser** lo lee y construye un
+árbol de objetos de JavaScript: el **DOM** (*Document Object Model*, modelo de objetos del
+documento). Cada etiqueta, cada trozo de texto y hasta cada comentario es un **nodo** del árbol.
+
+El nombre y la forma del DOM vienen de los años de las guerras de navegadores, cuando cada uno
+exponía su propia manera de tocar la página con scripts. Con el tiempo se estandarizó, y hoy la
+especificación la mantiene el WHATWG junto con HTML. Lo que importa para ti es la consecuencia:
+**la página que ves no es el archivo HTML, es el DOM**, un modelo en memoria que el navegador pinta.
+
+La imagen de esta lección es **el plano y la maqueta**. El HTML que descargas es el plano; el DOM
+es la maqueta que el navegador construye a partir de él. Lo que se ve en pantalla es la maqueta.
+Cuando tu script cambia algo, **cambia la maqueta**, no el plano: el archivo HTML sigue igual.
+(Por eso "Ver código fuente" y la pestaña Elements de las devtools casi nunca coinciden después de
+que un script ha trabajado.)
+
+```html
+<ul id="comentarios">
+  <li class="comentario">Ana: ¡Buen artículo!</li>
+  <li class="comentario marcado">Luis: Spam</li>
+</ul>
+```
+
+Ese fragmento produce este árbol. Cada caja es un objeto:
+
+```text
+ul#comentarios
+├── (texto: salto de línea y espacios)
+├── li.comentario
+│     └── (texto: "Ana: ¡Buen artículo!")
+├── (texto: salto de línea y espacios)
+├── li.comentario.marcado
+│     └── (texto: "Luis: Spam")
+└── (texto: salto de línea)
+```
+
+Hay tres detalles que sorprenden la primera vez:
+
+- **El texto también es un nodo.** "Ana: ¡Buen artículo!" no es una propiedad del `<li>`: es un nodo
+  de texto hijo suyo.
+- **Los espacios entre etiquetas también son nodos de texto.** El salto de línea y la sangría
+  entre `<ul>` y `<li>` son texto, y el parser los conserva.
+- Todo cuelga de un nodo raíz, `document`, y de ahí `document.documentElement` (`<html>`) y
+  `document.body`.
+
+### Elementos y nodos
+
+Esta distinción explica la mitad de las confusiones. Un **nodo** es cualquier pieza del árbol; un
+**elemento** es un nodo que representa una etiqueta. Por eso hay dos formas de bajar por el árbol:
+
+| | Incluye | Ejemplo en el `<ul>` de arriba |
+|---|---|---|
+| `childNodes` | todos los nodos, texto incluido | 5 nodos |
+| `children` | solo los elementos | 2 elementos |
+
+De la misma manera se sube y se camina de lado: `parentElement`, `firstElementChild`,
+`nextElementSibling`, `previousElementSibling`. Las versiones sin "Element" (`firstChild`,
+`nextSibling`) devuelven también nodos de texto, y con HTML indentado es casi seguro que no es
+lo que quieres.
+
+<AntesDeSeguir>
+
+Con el HTML de arriba (con sus saltos de línea y sangría), ¿cuánto valen `ul.children.length` y
+`ul.firstChild.nodeType`? (`nodeType` es `1` para un elemento, `3` para un nodo de texto.)
+
+<Respuesta>
+
+```text
+2
+3
+```
+
+`children` solo cuenta los dos `<li>`. Pero `firstChild` es el primer nodo de **cualquier**
+tipo, y entre `<ul>` y el primer `<li>` hay un salto de línea con espacios: un nodo de texto
+(`nodeType` 3). Si quisieras el primer `<li>`, usa `firstElementChild`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba que no confundes los dos recorridos:
+
+<Pregunta id="dom-children-vs-childnodes" />
+
+---
+
+## Encontrar un nodo
+
+Para tocar la maqueta primero hay que **encontrar** la pieza. Los métodos que usarás casi siempre:
+
+```js
+document.querySelector("#comentarios");        // el primero que coincida, o null
+document.querySelectorAll(".comentario");      // todos los que coincidan
+document.getElementById("comentarios");        // por id (directo, pero menos flexible)
+elemento.closest(".comentario");               // el ancestro más cercano (o él mismo) que coincida
+elemento.matches(".marcado");                  // ¿este elemento coincide con el selector?
+```
+
+`querySelector` y `querySelectorAll` aceptan **cualquier selector CSS**, y también se pueden
+llamar sobre un elemento (buscan solo dentro de él). `closest` es el único que **sube** por el
+árbol, y lo vas a usar mucho en la lección de delegación.
+
+### Colecciones que parecen arrays, y no lo son
+
+`querySelectorAll` devuelve una `NodeList`; `getElementsByClassName`, una `HTMLCollection`. Las
+dos tienen `length`, se indexan con `[i]` y se recorren con `for...of`, pero **no son arrays**:
+
+- Una `NodeList` tiene `forEach`, pero no `map`, `filter` ni `reduce`.
+- Una `HTMLCollection` no tiene ni `forEach`.
+
+Para usar los métodos de array, convierte primero: `[...items]` o `Array.from(items)`.
+
+```js
+document.querySelectorAll("li").map((li) => li.textContent); // TypeError: ...map is not a function
+[...document.querySelectorAll("li")].map((li) => li.textContent); // bien
+```
+
+<Pregunta id="dom-nodelist-no-es-array" />
+
+Hay una segunda diferencia, mucho más peligrosa, y es la causa del ticket #523.
+
+### Colecciones vivas y colecciones congeladas
+
+Las colecciones de los métodos antiguos (`getElementsByClassName`, `getElementsByTagName`,
+`children`) son **vivas**: no guardan una lista fija, sino que **se recalculan cada vez que las
+lees**. Si el DOM cambia, la colección cambia con él. La `NodeList` de `querySelectorAll`, en
+cambio, es una **foto**: se calcula una vez, en el momento de la llamada.
+
+<AntesDeSeguir>
+
+Hay cuatro comentarios con la clase `marcado`. Mira el bucle del ticket #523:
+
+```js
+const items = document.getElementsByClassName("marcado"); // 4 elementos
+for (let i = 0; i < items.length; i++) {
+  items[i].remove();
+}
+```
+
+¿Cuántos quedan en el DOM, y por qué?
+
+<Respuesta>
+
+Quedan **2**. `items` es una colección viva. En la primera vuelta (`i = 0`) se elimina el primer
+elemento: la colección se encoge a 3 y todo se corre una posición hacia abajo, así que lo que
+antes era `items[1]` ahora es `items[0]`. Con `i = 1` se elimina el que ocupa la segunda posición
+(el que antes era el tercero) y la colección pasa a 2; con `i = 2`, `items.length` ya es 2 y el
+bucle termina. Se eliminaron dos de cuatro: el bucle se salta uno de cada dos porque **la
+estructura cambia mientras la recorres**.
+
+Dos formas de arreglarlo: recorrer una foto (`document.querySelectorAll(".marcado")` o
+`[...items]`) o recorrer la colección al revés, de atrás hacia delante.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La regla práctica: **para recorrer y modificar, usa una foto**. Esta pregunta repasa la
+diferencia entre las dos colecciones:
+
+<Pregunta id="dom-coleccion-viva-vs-foto" />
+
+---
+
+## Cambiar la maqueta
+
+Con el nodo en la mano, se puede modificar de tres maneras: su **contenido**, sus **atributos** y
+su **posición** en el árbol.
+
+### Crear, mover, quitar
+
+```js
+const li = document.createElement("li"); // existe, pero aún no está en la página
+li.textContent = "Ana: ¡Buen artículo!";
+lista.append(li);                        // ahora cuelga de la lista y se ve
+```
+
+`createElement` fabrica un nodo **suelto**. No aparece hasta que lo cuelgas de otro con
+`append`, `prepend`, `before`, `after` o `replaceWith`. Y `remove()` lo descuelga.
+
+Un nodo solo puede tener **un padre**. Por eso colgarlo en un sitio nuevo **lo mueve**: no se
+copia. Reordenar una lista no requiere recrear nada:
+
+```js
+lista.append(lista.firstElementChild); // el primero pasa a ser el último
+```
+
+<AntesDeSeguir>
+
+¿Cuántos `<li>` hay en cada lista después de ejecutar esto?
+
+```js
+const a = document.createElement("ul");
+const b = document.createElement("ul");
+const li = document.createElement("li");
+a.append(li);
+b.append(li);
+console.log(a.children.length, b.children.length);
+```
+
+<Respuesta>
+
+```text
+0 1
+```
+
+El `<li>` es un único objeto. Al colgarlo de `b` se descuelga de `a` automáticamente. Si quisieras
+tener el elemento en los dos sitios, tendrías que crear una copia con `li.cloneNode(true)`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta repasa lo que pasa al "colgar" un nodo que ya estaba colgado:
+
+<Pregunta id="dom-mover-no-copia" />
+
+### Contenido: textContent, innerText, innerHTML
+
+Hay tres maneras de leer o escribir "el texto" de un elemento, y se comportan muy distinto:
+
+- **`textContent`** trata el contenido como **texto puro**. Al escribir, borra los hijos y deja un
+  único nodo de texto con exactamente lo que le diste. Al leer, devuelve el texto de todos los
+  descendientes, ocultos o no.
+- **`innerText`** depende de cómo se **pinta** el elemento (respeta CSS como `display: none`), por
+  lo que obliga al navegador a calcular el layout. Para escribir datos, no lo uses.
+- **`innerHTML`** trata el contenido como **HTML**: al escribir, **parsea** el texto y construye
+  los nodos que describe.
+
+La diferencia no es de gusto. Mira qué pasa con la misma cadena:
+
+```js
+el.textContent = "<b>hola</b>"; // se ve:  <b>hola</b>   (el texto literal, con los signos)
+el.innerHTML   = "<b>hola</b>"; // se ve:  hola          (en negrita; hay un <b> de verdad)
+```
+
+<Pregunta id="dom-textcontent-vs-innerhtml" />
+
+### La respuesta al ticket #521
+
+El script del blog hace `innerHTML += "<li>" + comentario.texto + "</li>"`. Eso significa que el
+texto del comentario **se interpreta como HTML**. Cualquier lector puede escribir un comentario que
+**sea** una etiqueta, y el navegador construirá justo ese elemento:
+
+```html
+<img src=x onerror=alert(1)>
+```
+
+El navegador intenta cargar la imagen `x`, falla y ejecuta el manejador `onerror`. Se llama
+**XSS** (*cross-site scripting*): código de otra persona ejecutándose con los permisos de tu
+página, y por tanto con acceso a sus cookies y a lo que el usuario vea. Una curiosidad que
+confunde a casi todo el mundo: si el comentario fuera `<script>alert(1)</script>`, **no** se
+ejecutaría al asignarlo con `innerHTML` (los navegadores no ejecutan los `<script>` insertados
+así), pero eso no te salva: basta con un manejador de evento en cualquier otro elemento.
+
+<Pregunta id="dom-innerhtml-xss" />
+
+La regla es sencilla: **lo que escribe un usuario nunca debe pasar por `innerHTML`**. El arreglo
+es construir los nodos y poner el texto con `textContent`:
+
+```js
+function pintar(comentario) {
+  const li = document.createElement("li");
+  li.textContent = comentario.autor + ": " + comentario.texto; // texto puro: no se interpreta
+  lista.append(li);
+}
+```
+
+Con esto, el mismo comentario malicioso se ve como el texto literal `<img src=x onerror=alert(1)>`:
+el navegador lo muestra, no lo construye.
+
+<Callout type="clave">
+`textContent` pone **texto**; `innerHTML` pone **marcado**. Si el dato viene de un usuario, de una
+API o de la URL, es texto: `textContent`. React aplica esta regla por ti: lo que pones entre
+llaves en JSX se escapa. El equivalente al agujero de `innerHTML` es `dangerouslySetInnerHTML`
+(el nombre ya es un aviso).
+</Callout>
+
+<Pregunta id="dom-jsx-escapa" />
+
+### La respuesta al ticket #522
+
+El segundo ticket es el otro problema de `innerHTML +=`. Esa línea es en realidad:
+
+```js
+lista.innerHTML = lista.innerHTML + "<li>…</li>";
+```
+
+Lee **todo** el contenido de la lista como un texto HTML, le pega un trozo y lo **vuelve a
+parsear entero**. Los nodos antiguos se **tiran** y se crean otros nuevos con la misma pinta.
+Todo lo que existía solo en la maqueta y no en el HTML se pierde: los **listeners** añadidos con
+`addEventListener`, el estado interno de un `<textarea>` o un `<input>` que contuvieran, el foco, la
+posición del scroll dentro de ellos. En el ticket, el textarea de respuesta estaba dentro de la
+lista.
+
+La alternativa no destruye nada: `lista.append(nuevoLi)` añade un nodo y deja los demás como
+estaban.
+
+<Pregunta id="dom-innerhtml-pierde-estado" />
+
+<Profundiza titulo="Leer y escribir el layout: por qué importa el orden">
+
+Cada vez que tu script **escribe** algo que cambia el aspecto (una clase, un estilo, un nodo), el
+navegador marca el layout como "sucio", pero no lo recalcula al instante: espera a pintar. En
+cambio, si **lees** algo que depende del layout (`offsetHeight`, `getBoundingClientRect()`,
+`innerText`) justo después de escribir, el navegador se ve obligado a recalcularlo en ese mismo
+momento para darte un valor correcto. Si haces eso dentro de un bucle (escribir, leer, escribir,
+leer…), fuerzas un recálculo por vuelta: el famoso *layout thrashing*. La solución es agrupar:
+primero todas las lecturas, luego todas las escrituras. Para añadir muchos nodos de golpe,
+construye todos en un `DocumentFragment` o con `replaceChildren(...nodos)` para insertarlos con una
+sola operación.
+
+</Profundiza>
+
+### Atributos y propiedades
+
+Un último detalle que confunde. Un elemento tiene **atributos** (lo que está escrito en el HTML,
+como `value="a"`) y **propiedades** (los campos del objeto en memoria, como `input.value`).
+Muchas propiedades *reflejan* un atributo, pero no todas lo hacen en las dos direcciones:
+
+```html
+<input id="nombre" value="Ana">
+```
+
+```js
+const input = document.querySelector("#nombre");
+// El usuario borra el texto y escribe "Luis".
+input.value;                  // "Luis"  (propiedad: el valor actual)
+input.getAttribute("value");  // "Ana"   (atributo: el valor inicial del HTML)
+```
+
+Para un campo de formulario, el atributo `value` solo es el valor **inicial**; la propiedad `value`
+es el valor **vivo**. Para leer lo que escribió el usuario, siempre la propiedad. Otras
+conversiones que conviene saber: `class` en HTML es `className` (o mejor, `classList.add`,
+`remove`, `toggle`, `contains`) como propiedad; `data-id="7"` se lee como `elemento.dataset.id`,
+y devuelve siempre un **string**.
+
+<Pregunta id="dom-atributo-vs-propiedad" />
+
+---
+
+## Los tres tickets, resueltos
+
+**#521: ¿por qué se ejecutó código?** Porque `innerHTML` parsea su argumento como HTML, y el
+texto del comentario formaba parte de ese HTML. Un dato del usuario se convirtió en marcado. El
+arreglo: `createElement` y `textContent`.
+
+**#522: ¿por qué se vaciaba el textarea?** Porque `innerHTML +=` no añade un nodo: **reconstruye
+toda la lista** a partir de texto. Los nodos antiguos, textarea incluido, se sustituyen por otros
+nuevos y vacíos. Arreglo: `append` del nodo nuevo.
+
+**#523: ¿por qué se saltaba elementos?** Porque `getElementsByClassName` devuelve una colección
+**viva** y `remove()` la encoge mientras el bucle avanza. Arreglo: recorrer una foto
+(`querySelectorAll`) o un array copiado.
+
+Versión corregida de todo el script:
+
+```js
+const lista = document.querySelector("#comentarios");
+
+function pintar(comentario) {
+  const li = document.createElement("li");
+  li.textContent = `${comentario.autor}: ${comentario.texto}`;
+  lista.append(li);
+}
+
+function borrarMarcados() {
+  document.querySelectorAll(".marcado").forEach((li) => li.remove());
+}
+```
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Usar `innerHTML` con datos que no escribiste tú, por cómodo que sea. Si necesitas HTML dinámico de
+  verdad, usa un sanitizador de confianza, no una expresión regular.
+- Usar `innerHTML +=` para añadir algo: reconstruye todo y pierde listeners y estado.
+- Recorrer una colección **viva** mientras añades o quitas nodos.
+- Esperar métodos de array en una `NodeList` o una `HTMLCollection`.
+- Leer `input.getAttribute("value")` esperando lo que escribió el usuario.
+- Creer que `createElement` pone el nodo en la página: hay que colgarlo.
+</Callout>
+
+---
+
+## Práctica: la sección de comentarios, sin agujeros
+
+Los tests de estos ejercicios corren sobre un **mini DOM** que implementa justo lo que necesitas
+(`document.createElement`, `append`, `remove`, `children`, `querySelectorAll` con selectores
+simples…), porque en un Web Worker no existe `document`. Escribes código como en el navegador:
+el `document` global ya viene instalado en los tests.
+
+Primero el ticket de seguridad: pintar la lista de comentarios sin interpretar nada del usuario.
+
+<Ejercicio id="dom-comentarios-seguros" />
+
+Después, el ticket del borrado a medias, con el mismo bucle que tenía el script original:
+
+<Ejercicio id="dom-quitar-marcados" />
+
+Para reordenar la lista (por ejemplo, alfabéticamente) no hace falta recrear nada, solo mover:
+
+<Ejercicio id="dom-ordenar-lista" />
+
+Y para cerrar, recorrer el árbol a mano: lo que hacen `querySelectorAll` y las devtools por debajo.
+
+<Ejercicio id="dom-recorrer-arbol" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si alguien en tu equipo dice "voy a poner el texto con `innerHTML`, es más rápido de escribir",
+sabes qué contestar: el HTML es el plano, el DOM es la maqueta, y `innerHTML` deja que un texto
+decida **qué piezas** se construyen. También sabes que añadir con `innerHTML +=` tira la maqueta
+entera, y que una colección viva se desordena mientras la recorres y la modificas.
+
+Hay algo que hemos tocado sin explicar del todo: `onerror` es un **evento**, y el navegador ejecuta
+tu código cuando ocurre. Quién avisa a quién, en qué orden y qué pasa cuando varios elementos
+anidados escuchan lo mismo es la siguiente lección: **Eventos y propagación**.

@@ -35,11 +35,13 @@ export class Element {
     this.children = [];
     this.parentNode = null;
     this.listeners = [];
+    this.attrs = {};
     this.value = value;
     this._text = text;
     this._html = null;
   }
   get className() { return this.classList.toString(); }
+  set className(v) { this.classList = new ClassList(); if (v) this.classList.add(...String(v).split(" ")); }
   append(...nodes) {
     for (const n of nodes) {
       n.remove();
@@ -57,6 +59,33 @@ export class Element {
   /** innerHTML guarda el HTML tal cual: interpretaría etiquetas (y scripts) del texto. */
   get innerHTML() { return this._html ?? this.textContent.replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
   set innerHTML(v) { this.textContent = ""; this._html = String(v); }
+  get parentElement() { return this.parentNode; }
+  get firstElementChild() { return this.children[0] ?? null; }
+  get lastElementChild() { return this.children[this.children.length - 1] ?? null; }
+  get childElementCount() { return this.children.length; }
+  get nextElementSibling() {
+    const sib = this.parentNode ? this.parentNode.children : [];
+    return sib[sib.indexOf(this) + 1] ?? null;
+  }
+  get previousElementSibling() {
+    const sib = this.parentNode ? this.parentNode.children : [];
+    return sib[sib.indexOf(this) - 1] ?? null;
+  }
+  prepend(...nodes) {
+    for (const n of nodes) n.remove();
+    nodes.forEach((n) => (n.parentNode = this));
+    this.children = [...nodes, ...this.children];
+    return this;
+  }
+  replaceChildren(...nodes) {
+    this.children.forEach((c) => (c.parentNode = null));
+    this.children = [];
+    this._html = null;
+    this._text = "";
+    return this.append(...nodes);
+  }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
   matches(sel) { return matchesOne(this, sel); }
   closest(sel) {
     for (let n = this; n; n = n.parentNode) if (n.matches(sel)) return n;
@@ -120,4 +149,7 @@ export class Event {
 }
 
 export const h = (tag, props, ...children) => new Element(tag, props).append(...children);
+
+/** document mínimo: createElement. Los tests lo instalan con globalThis.document = document. */
+export const document = { createElement: (tag) => new Element(tag) };
 `;

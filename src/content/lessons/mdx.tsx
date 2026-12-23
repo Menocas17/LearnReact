@@ -18,6 +18,7 @@ import This from "./js-profundo/this/leccion.mdx";
 import PrototiposYClases from "./js-profundo/prototipos-y-clases/leccion.mdx";
 import ObjetosYColecciones from "./js-profundo/objetos-y-colecciones/leccion.mdx";
 import ModulosYErrores from "./js-profundo/modulos-y-errores/leccion.mdx";
+import ElDom from "./dom-y-eventos/el-dom/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -39,6 +40,7 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "js-profundo/prototipos-y-clases": () => <PrototiposYClases />,
   "js-profundo/objetos-y-colecciones": () => <ObjetosYColecciones />,
   "js-profundo/modulos-y-errores": () => <ModulosYErrores />,
+  "dom-y-eventos/el-dom": () => <ElDom />,
   "asincronia/event-loop": () => <EventLoop />,
   "asincronia/promesas": () => <Promesas />,
   "asincronia/async-await": () => <AsyncAwait />,
