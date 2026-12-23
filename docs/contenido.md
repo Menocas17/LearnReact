@@ -29,11 +29,12 @@ ejercicio nuevo.
    otra opción es defendible, la explicación es exacta y el enunciado no es ambiguo.
 4. **Los ejercicios se verifican.** La solución de referencia debe pasar todos los tests y el
    código inicial debe fallar al menos uno. Los tests usan `describe`/`test`/`it`/`expect` y
-   `beforeEach` globales. En el navegador se ejecutan en Node (Nodebox de Sandpack) con el runner
-   propio de `src/lib/sandbox/runner-source.ts` (matchers: `toBe`, `toEqual`, `toStrictEqual`,
+   `beforeEach` globales. En el navegador se ejecutan en un Web Worker con el runner propio de
+   `src/lib/test-runner/` (matchers: `toBe`, `toEqual`, `toStrictEqual`,
    `toBeNull`, `toBeUndefined`, `toBeDefined`, `toBeTruthy`, `toBeFalsy`, `toBeNaN`,
    `toBeGreaterThan`, `toBeLessThan`, `toBeCloseTo`, `toBeInstanceOf`, `toHaveLength`,
-   `toContain`, `toMatch`, `toHaveProperty`, `toMatchObject`, `toThrow` y `.not`); en CI, con
+   `toContain`, `toMatch`, `toHaveProperty`, `toMatchObject`, `toThrow`, `.not`, `.resolves` y
+   `.rejects`); en CI, con
    Vitest. Si un test necesita otro matcher o `vi`/`jest`, añádelo al runner primero. Se puede
    usar JS moderno (`??`, `?.`, BigInt) y `import` sin extensión.
 5. **Cobertura.** Un módulo solo se añade a `publishedModules` cuando cada uno de sus conceptos

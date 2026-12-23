@@ -172,4 +172,127 @@ export const temaInicial = crearTema("claro");
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [resumenPedidos, ordenDeInicializacion];
+
+const desgloseIva: ExerciseDef = {
+  id: "scope-desglose-iva",
+  title: "Un const que se lee a sí mismo",
+  concepts: ["js.scope", "js.hoisting-tdz"],
+  instructions:
+    "desglose(precio) debe devolver { neto, iva, total } aplicando el IVA del módulo (21 %). Ahora lanza un ReferenceError siempre, porque la const de dentro de la función tapa a la del módulo en todo su scope. Arréglalo sin cambiar el valor de IVA ni la firma, dando a la variable local un nombre que no tape a la otra.",
+  starter: {
+    "/iva.js": `const IVA = 21;
+
+export function desglose(precio) {
+  const IVA = IVA / 100;
+  const iva = precio * IVA;
+  return { neto: precio, iva, total: precio + iva };
+}
+`,
+  },
+  tests: {
+    "/iva.test.js": `import { desglose } from "./iva";
+
+describe("desglose", () => {
+  test("aplica el 21 %", () => {
+    const r = desglose(200);
+    expect(r.neto).toBe(200);
+    expect(r.iva).toBeCloseTo(42);
+    expect(r.total).toBeCloseTo(242);
+  });
+
+  test("con precio 0 todo es 0", () => {
+    expect(desglose(0)).toEqual({ neto: 0, iva: 0, total: 0 });
+  });
+});
+`,
+  },
+  solution: {
+    "/iva.js": `const IVA = 21;
+
+export function desglose(precio) {
+  const tasa = IVA / 100;
+  const iva = precio * tasa;
+  return { neto: precio, iva, total: precio + iva };
+}
+`,
+  },
+  hints: [
+    "const IVA = IVA / 100 declara un casillero IVA local en toda la función; el IVA de la derecha es ese mismo, todavía en su TDZ.",
+    "El casillero de dentro tapa al de fuera desde la primera línea del scope. Dale otro nombre (por ejemplo tasa) y deja que IVA se refiera al del módulo.",
+  ],
+};
+
+const configPerezosa: ExerciseDef = {
+  id: "scope-config-perezosa",
+  title: "Configuración que se calcula al primer uso",
+  concepts: ["js.hoisting-tdz", "js.scope", "js.closures"],
+  instructions:
+    "Este módulo calcula config al importarse y lee defaults, que se declara más abajo, así que revienta al cargarlo. Hazlo perezoso: getConfig() construye la configuración la primera vez que se llama (llamando a construirConfig una sola vez) y las siguientes veces devuelve la misma. contarCargas() devuelve cuántas veces se ha construido (0 antes de la primera llamada). Mantén los exports.",
+  starter: {
+    "/config.js": `let cargas = 0;
+const config = construirConfig();
+
+export function getConfig() {
+  return config;
+}
+
+export function contarCargas() {
+  return cargas;
+}
+
+const defaults = { retries: 3, timeout: 1000 };
+
+function construirConfig() {
+  cargas++;
+  return { ...defaults, modo: "dev" };
+}
+`,
+  },
+  tests: {
+    "/config.test.js": `import { getConfig, contarCargas } from "./config";
+
+describe("config perezosa", () => {
+  test("al importar no se construye nada", () => {
+    expect(contarCargas()).toBe(0);
+  });
+
+  test("la primera llamada construye la configuración", () => {
+    expect(getConfig()).toEqual({ retries: 3, timeout: 1000, modo: "dev" });
+    expect(contarCargas()).toBe(1);
+  });
+
+  test("las siguientes llamadas devuelven la misma sin reconstruir", () => {
+    expect(getConfig()).toBe(getConfig());
+    expect(contarCargas()).toBe(1);
+  });
+});
+`,
+  },
+  solution: {
+    "/config.js": `const defaults = { retries: 3, timeout: 1000 };
+let cargas = 0;
+let config = null;
+
+function construirConfig() {
+  cargas++;
+  return { ...defaults, modo: "dev" };
+}
+
+export function getConfig() {
+  if (config === null) config = construirConfig();
+  return config;
+}
+
+export function contarCargas() {
+  return cargas;
+}
+`,
+  },
+  hints: [
+    "El error nace en el nivel superior: config se calcula al cargar el módulo, antes de que defaults salga de la TDZ.",
+    "Mueve la llamada a construirConfig dentro de getConfig, que se ejecuta mucho después de que el módulo terminó de evaluarse.",
+    "Guarda el resultado en un let inicializado a null y construye solo si sigue siendo null.",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [resumenPedidos, ordenDeInicializacion, desgloseIva, configPerezosa];

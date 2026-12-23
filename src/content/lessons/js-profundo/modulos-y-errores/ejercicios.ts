@@ -273,4 +273,466 @@ export function safe(fn) {
   ],
 };
 
-export const ejercicios: readonly ExerciseDef[] = [registro, validacion];
+export const barrel: ExerciseDef = {
+  id: "modulos-barrel-reexports",
+  title: "Un archivo índice con re-exports",
+  concepts: ["js.modulos"],
+  instructions:
+    "El proyecto tiene tres módulos: /Button.js (export named Button), /Modal.js (export default Modal) y /forms.js (varios exports named: Input, Select). Completa /index.js para que, desde él, se pueda importar todo: Button, Modal (como named export, aunque en su archivo sea default), Input y Select. Usa re-exports (export … from), sin importar y volver a exportar a mano, y exporta también una constante VERSION = \"1.0\" propia del índice.",
+  starter: {
+    "/Button.js": `export function Button() {
+  return "button";
+}
+`,
+    "/Modal.js": `export default function Modal() {
+  return "modal";
+}
+`,
+    "/forms.js": `export function Input() {
+  return "input";
+}
+
+export function Select() {
+  return "select";
+}
+`,
+    "/index.js": `// Tu código aquí
+`,
+  },
+  tests: {
+    "/index.test.js": `import * as ui from "./index";
+import { Button } from "./index";
+import ModalDirecto from "./Modal";
+import { Button as ButtonDirecto } from "./Button";
+
+describe("índice de componentes", () => {
+  test("re-exporta el named export", () => {
+    expect(Button()).toBe("button");
+    expect(ui.Button).toBe(ButtonDirecto);
+  });
+
+  test("re-exporta el default como named export Modal", () => {
+    expect(typeof ui.Modal).toBe("function");
+    expect(ui.Modal()).toBe("modal");
+    expect(ui.Modal).toBe(ModalDirecto);
+  });
+
+  test("re-exporta todo lo de forms", () => {
+    expect(ui.Input()).toBe("input");
+    expect(ui.Select()).toBe("select");
+  });
+
+  test("tiene su propio VERSION", () => {
+    expect(ui.VERSION).toBe("1.0");
+  });
+
+  test("expone exactamente los nombres esperados", () => {
+    expect(Object.keys(ui).sort()).toEqual(["Button", "Input", "Modal", "Select", "VERSION"]);
+  });
+});
+`,
+  },
+  solution: {
+    "/Button.js": `export function Button() {
+  return "button";
+}
+`,
+    "/Modal.js": `export default function Modal() {
+  return "modal";
+}
+`,
+    "/forms.js": `export function Input() {
+  return "input";
+}
+
+export function Select() {
+  return "select";
+}
+`,
+    "/index.js": `export { Button } from "./Button";
+export { default as Modal } from "./Modal";
+export * from "./forms";
+export const VERSION = "1.0";
+`,
+  },
+  hints: [
+    "export { Button } from \"./Button\" re-exporta sin crear una variable local.",
+    "El default de un módulo tiene el nombre \"default\": export { default as Modal } from \"./Modal\".",
+    "export * from \"./forms\" re-exporta todos los named exports (pero no el default).",
+  ],
+};
+
+export const loadOnce: ExerciseDef = {
+  id: "modulos-load-once",
+  title: "Cargar un módulo bajo demanda, una sola vez",
+  concepts: ["js.modulos", "js.closures"],
+  instructions:
+    "Implementa loadOnce(importer), donde importer es una función async que carga algo (en la vida real, () => import(\"./pesado.js\")). loadOnce devuelve una función load() que llama a importer solo la primera vez y devuelve siempre la misma promesa, aunque se llame varias veces a la vez. Si la carga falla, la promesa rechazada no se queda guardada: la siguiente llamada a load() debe volver a intentarlo.",
+  starter: {
+    "/load.js": `export function loadOnce(importer) {
+  // Tu código aquí
+}
+`,
+  },
+  tests: {
+    "/load.test.js": `import { loadOnce } from "./load";
+
+describe("loadOnce", () => {
+  test("llama a importer una sola vez", async () => {
+    let calls = 0;
+    const load = loadOnce(async () => {
+      calls++;
+      return { nombre: "pesado" };
+    });
+    const a = await load();
+    const b = await load();
+    expect(a).toBe(b);
+    expect(calls).toBe(1);
+  });
+
+  test("llamadas simultáneas comparten la misma promesa", async () => {
+    let calls = 0;
+    const load = loadOnce(
+      () =>
+        new Promise((resolve) => {
+          calls++;
+          setTimeout(() => resolve("listo"), 20);
+        }),
+    );
+    const [x, y] = await Promise.all([load(), load()]);
+    expect(x).toBe("listo");
+    expect(y).toBe("listo");
+    expect(calls).toBe(1);
+  });
+
+  test("si falla, rechaza", async () => {
+    const load = loadOnce(async () => {
+      throw new Error("sin red");
+    });
+    let error;
+    try {
+      await load();
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toBe("sin red");
+  });
+
+  test("tras un fallo, la siguiente llamada reintenta", async () => {
+    let calls = 0;
+    const load = loadOnce(async () => {
+      calls++;
+      if (calls === 1) throw new Error("falla la primera vez");
+      return "ok";
+    });
+    await load().catch(() => {});
+    expect(await load()).toBe("ok");
+    expect(calls).toBe(2);
+  });
+
+  test("cada loadOnce tiene su propia caché", async () => {
+    const a = loadOnce(async () => "a");
+    const b = loadOnce(async () => "b");
+    expect(await a()).toBe("a");
+    expect(await b()).toBe("b");
+  });
+});
+`,
+  },
+  solution: {
+    "/load.js": `export function loadOnce(importer) {
+  let promise = null;
+  return function load() {
+    if (!promise) {
+      promise = Promise.resolve()
+        .then(importer)
+        .catch((error) => {
+          promise = null;
+          throw error;
+        });
+    }
+    return promise;
+  };
+}
+`,
+  },
+  hints: [
+    "Guarda la promesa, no el resultado: así las llamadas simultáneas (antes de que termine) también la comparten.",
+    "Cuando la promesa se rechaza, vuelve a poner la variable en null antes de relanzar el error.",
+    "No uses async en load: devolvería una promesa nueva cada vez y no sería la misma referencia.",
+  ],
+};
+
+export const retry: ExerciseDef = {
+  id: "errores-retry",
+  title: "Reintentar con cause",
+  concepts: ["js.errores", "async.async-await"],
+  instructions:
+    "Implementa async retry(fn, { times = 3 } = {}): llama a fn() hasta times veces y devuelve el primer resultado que no lance. Si las times llamadas fallan, lanza un Error con el mensaje \"Falló tras N intentos\" (N = times), con cause igual al último error y una propiedad attempts con el número de intentos. Si times no es un entero >= 1, lanza un RangeError sin llamar a fn.",
+  starter: {
+    "/retry.js": `export async function retry(fn, { times = 3 } = {}) {
+  // Tu código aquí
+}
+`,
+  },
+  tests: {
+    "/retry.test.js": `import { retry } from "./retry";
+
+describe("retry", () => {
+  test("devuelve el resultado si no falla", async () => {
+    let calls = 0;
+    const result = await retry(async () => {
+      calls++;
+      return "ok";
+    });
+    expect(result).toBe("ok");
+    expect(calls).toBe(1);
+  });
+
+  test("reintenta hasta que funcione", async () => {
+    let calls = 0;
+    const result = await retry(async () => {
+      calls++;
+      if (calls < 3) throw new Error("falla " + calls);
+      return "por fin";
+    });
+    expect(result).toBe("por fin");
+    expect(calls).toBe(3);
+  });
+
+  test("acepta funciones síncronas que lanzan", async () => {
+    let calls = 0;
+    const result = await retry(() => {
+      calls++;
+      if (calls === 1) throw new Error("sync");
+      return 42;
+    });
+    expect(result).toBe(42);
+  });
+
+  test("al agotar los intentos lanza con cause y attempts", async () => {
+    let calls = 0;
+    let error;
+    try {
+      await retry(
+        async () => {
+          calls++;
+          throw new Error("error " + calls);
+        },
+        { times: 4 },
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(calls).toBe(4);
+    expect(error instanceof Error).toBe(true);
+    expect(error.message).toBe("Falló tras 4 intentos");
+    expect(error.cause.message).toBe("error 4");
+    expect(error.attempts).toBe(4);
+  });
+
+  test("times: 1 no reintenta", async () => {
+    let calls = 0;
+    await retry(
+      async () => {
+        calls++;
+        throw new Error("x");
+      },
+      { times: 1 },
+    ).catch(() => {});
+    expect(calls).toBe(1);
+  });
+
+  test("times inválido lanza RangeError sin llamar a fn", async () => {
+    let calls = 0;
+    const fn = async () => {
+      calls++;
+    };
+    for (const times of [0, -1, 1.5, NaN]) {
+      let error;
+      try {
+        await retry(fn, { times });
+      } catch (e) {
+        error = e;
+      }
+      expect(error instanceof RangeError).toBe(true);
+    }
+    expect(calls).toBe(0);
+  });
+});
+`,
+  },
+  solution: {
+    "/retry.js": `export async function retry(fn, { times = 3 } = {}) {
+  if (!Number.isInteger(times) || times < 1) {
+    throw new RangeError("times debe ser un entero >= 1");
+  }
+  let lastError;
+  for (let attempt = 1; attempt <= times; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  const error = new Error("Falló tras " + times + " intentos", { cause: lastError });
+  error.attempts = times;
+  throw error;
+}
+`,
+  },
+  hints: [
+    "Un bucle for con try/catch dentro: si fn() funciona, return; si lanza, guarda el error y sigue.",
+    "return await fn() es necesario aquí: sin await, el rechazo escaparía del try/catch.",
+    "new Error(mensaje, { cause }) guarda el error original; attempts puedes asignarlo después como propiedad.",
+  ],
+};
+
+export const withResource: ExerciseDef = {
+  id: "errores-finally-recurso",
+  title: "Liberar siempre con finally",
+  concepts: ["js.errores"],
+  instructions:
+    "Implementa async withResource(open, use): abre un recurso con open(), se lo pasa a use(recurso) y devuelve su resultado. El recurso (que tiene un método close()) debe cerrarse siempre, tanto si use termina bien como si lanza. Si use lanza, ese error original debe propagarse (aunque close() también falle); si use funciona pero close() lanza, se propaga el error de close(). Si open() falla no hay nada que cerrar.",
+  starter: {
+    "/resource.js": `export async function withResource(open, use) {
+  // Tu código aquí
+}
+`,
+  },
+  tests: {
+    "/resource.test.js": `import { withResource } from "./resource";
+
+function makeResource(log, { failClose = false } = {}) {
+  return {
+    name: "recurso",
+    close() {
+      log.push("close");
+      if (failClose) throw new Error("close falló");
+    },
+  };
+}
+
+describe("withResource", () => {
+  test("devuelve el resultado de use y cierra", async () => {
+    const log = [];
+    const result = await withResource(
+      async () => makeResource(log),
+      async (r) => {
+        log.push("use " + r.name);
+        return 42;
+      },
+    );
+    expect(result).toBe(42);
+    expect(log).toEqual(["use recurso", "close"]);
+  });
+
+  test("cierra aunque use lance, y propaga ese error", async () => {
+    const log = [];
+    let error;
+    try {
+      await withResource(
+        async () => makeResource(log),
+        async () => {
+          throw new Error("use falló");
+        },
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toBe("use falló");
+    expect(log).toEqual(["close"]);
+  });
+
+  test("si use y close fallan, gana el error de use", async () => {
+    const log = [];
+    let error;
+    try {
+      await withResource(
+        async () => makeResource(log, { failClose: true }),
+        async () => {
+          throw new Error("use falló");
+        },
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toBe("use falló");
+    expect(log).toEqual(["close"]);
+  });
+
+  test("si solo close falla, se propaga el error de close", async () => {
+    const log = [];
+    let error;
+    try {
+      await withResource(
+        async () => makeResource(log, { failClose: true }),
+        async () => "ok",
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toBe("close falló");
+  });
+
+  test("si open falla, no se llama a use ni a close", async () => {
+    const log = [];
+    let error;
+    try {
+      await withResource(
+        async () => {
+          throw new Error("open falló");
+        },
+        async () => log.push("use"),
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toBe("open falló");
+    expect(log).toEqual([]);
+  });
+
+  test("espera a que use termine antes de cerrar", async () => {
+    const log = [];
+    await withResource(
+      async () => makeResource(log),
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        log.push("use terminó");
+      },
+    );
+    expect(log).toEqual(["use terminó", "close"]);
+  });
+});
+`,
+  },
+  solution: {
+    "/resource.js": `export async function withResource(open, use) {
+  const resource = await open();
+  let failed = false;
+  let failure;
+  let result;
+  try {
+    result = await use(resource);
+  } catch (error) {
+    failed = true;
+    failure = error;
+  }
+  try {
+    await resource.close();
+  } catch (closeError) {
+    if (!failed) throw closeError;
+  }
+  if (failed) throw failure;
+  return result;
+}
+`,
+  },
+  hints: [
+    "open() va fuera del try: si falla, no hay recurso que cerrar.",
+    "try { return await use(r) } finally { await r.close() } cierra siempre, pero si close lanza en el finally, tapa el error de use. Piensa cómo evitarlo.",
+    "Una opción: capturar el error de use en una variable, cerrar en su propio try/catch, y relanzar el original después.",
+  ],
+};
+
+export const ejercicios: readonly ExerciseDef[] = [registro, barrel, loadOnce, validacion, retry, withResource];

@@ -210,6 +210,22 @@ Esta pregunta lo pone a prueba junto con la aplicación parcial:
 
 <Pregunta id="this-bind-no-se-reenlaza" />
 
+`bind` tiene una segunda utilidad que ya apareció al pasar: además de pegar la tele, puede fijar
+los **primeros argumentos** (*aplicación parcial*). La función resultante recuerda ambos:
+
+<Pregunta id="this-bind-parcial" />
+
+Y hay una forma de apuntar sin `bind` que mucha gente desconoce. Los métodos de array que reciben
+una callback (`forEach`, `map`, `filter`, `some`…) aceptan un segundo argumento, `thisArg`, que
+se usa como `this` de la callback cuando es una `function` normal:
+
+<Pregunta id="this-foreach-thisarg" />
+
+Una consecuencia práctica de que `call` y `apply` funcionen con cualquier objeto: puedes
+**prestar** métodos de `Array.prototype` a objetos tipo array (con `length` y claves numéricas),
+como el viejo `arguments`, un `NodeList` o un string. `Array.prototype.map.call(arrayLike, fn)`
+hace lo que haría `arrayLike.map(fn)` si existiera. En el ejercicio del final lo practicarás.
+
 ### Pulsar con new: fabricar una tele
 
 Queda una forma de llamar: `new`. Con `new Persona("Ana")`, el control **fabrica una tele
@@ -277,6 +293,20 @@ emiten llamadas como `(0, modulo.fn)()`: así la función importada no recibe el
 
 </Profundiza>
 
+### Qué devuelve `new` y qué es `this` en una clase
+
+Dos detalles de `new` que conviene saber antes de pasar a las arrows. El primero: `new` devuelve
+la tele que fabricó, **salvo** que el constructor devuelva explícitamente otro **objeto**. Un
+primitivo se ignora.
+
+<Pregunta id="this-new-retorna-objeto" />
+
+El segundo: en un método **estático** no hay instancia, pero `this` sigue la misma regla (el
+objeto antes del punto). Ese objeto es la propia clase, y por eso `new this()` en una fábrica
+estática respeta las subclases:
+
+<Pregunta id="this-static-clase" />
+
 ### La arrow function: un botón sin emisor
 
 La última fila es distinta. Una arrow function **no tiene emisor propio**: no apunta a nada por
@@ -322,6 +352,12 @@ es justo lo que hacía el viejo `var self = this`. Esta pregunta compara las dos
 un `map`:
 
 <Pregunta id="this-arrow-en-callback" />
+
+Del lado contrario está el error más habitual con arrows: usarlas como **método** de un objeto
+literal. Las llaves de un objeto no crean scope, así que el `this` de esa arrow es el de **fuera**
+del objeto:
+
+<Pregunta id="this-arrow-metodo-literal" />
 
 Eso explica los campos de clase. En `handleGuardar = () => { … }`, el inicializador se
 evalúa **al construir cada instancia**, con `this` igual a esa instancia. La arrow lo captura y
@@ -370,6 +406,12 @@ llama con `this` igual al elemento donde **registraste** el listener, que es
 ser un hijo). Esta pregunta pone a prueba esa diferencia y lo que hace una arrow ahí:
 
 <Pregunta id="this-listener-currenttarget" />
+
+`bind` también aparece en el otro extremo de la vida de un listener: al quitarlo. Es una de las
+fugas más comunes de los componentes de clase, y es la razón por la que el ticket de arriba
+decía que enlazar "una sola vez" no es un capricho:
+
+<Pregunta id="this-remove-listener-bind" />
 
 En código moderno es más claro no usar `this` aquí y leer `event.currentTarget`: funciona igual
 con arrow functions y no depende de cómo se escribió el listener. En React, el `onClick` de un
@@ -424,6 +466,12 @@ en `window`.
 Esta pregunta pone a prueba que el mismo archivo se comporta distinto según cómo se cargue:
 
 <Pregunta id="this-script-vs-modulo" />
+
+Hay un efecto del modo estricto que se nota con `call` y `apply`: en modo sloppy, JavaScript
+**convierte** el `this` que pasas (un primitivo se envuelve en un objeto, `null` y `undefined` se
+sustituyen por el objeto global); en modo estricto lo deja como está.
+
+<Pregunta id="this-call-primitivo" />
 
 El modo estricto cambia más cosas, y las dos más importantes van en la misma dirección:
 convierten errores silenciosos en excepciones.
@@ -523,10 +571,32 @@ usa la clase:
 
 <Ejercicio id="this-carrito-callbacks" />
 
+La API de consultas del panel se escribe con una cadena de métodos, `.where().orderBy().limit()`.
+Funciona porque cada método devuelve `this`: el objeto antes del punto. Este ejercicio pone a
+prueba esa regla en una clase:
+
+<Ejercicio id="this-query-builder" />
+
 Y para quitarle la magia a la cinta adhesiva, constrúyela tú. Este ejercicio pone a prueba que
 entiendes por qué una función enlazada no se puede re-enlazar:
 
 <Ejercicio id="this-my-bind" />
+
+Los métodos de `Array.prototype` no son solo de los arrays. Este ejercicio te hace **prestarlos** a
+objetos tipo array con `call` y `apply`:
+
+<Ejercicio id="this-prestar-metodos" />
+
+`bind` fija `this` y argumentos a la vez. A veces solo quieres lo segundo, y que `this` lo decida
+quien llame. Este ejercicio pone a prueba la diferencia entre una arrow y una `function` al
+devolver funciones:
+
+<Ejercicio id="this-partial-conserva-this" />
+
+Por último, un clásico: el emisor de eventos que hay detrás de casi todas las librerías de
+notificaciones. Los handlers deben ejecutarse con `this` igual al emisor, como hace Node:
+
+<Ejercicio id="this-event-emitter" />
 
 ---
 

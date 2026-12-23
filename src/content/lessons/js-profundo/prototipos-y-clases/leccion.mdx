@@ -177,6 +177,18 @@ sabe `toString`. `Object.keys` devuelve solo las propias (y enumerables).
 objeto tiene que **encontrar** en su cadena: falla con un empleado sin jefe (`Object.create(null)`)
 o con uno que tape `hasOwnProperty`. `Object.hasOwn` funciona siempre.
 
+Un recorrido que sí mira al jefe es `for...in`: itera las propiedades **enumerables** de todo el
+objeto, también las heredadas. Por eso, desde que hay `Object.keys`, `Object.values` y
+`Object.entries` (que solo ven las propias), casi nadie lo usa para objetos con prototipo.
+
+<Pregunta id="prototipos-for-in-heredadas" />
+
+Y si nunca quisieras jefe, existe el empleado autónomo: `Object.create(null)`. Es lo que se usaba
+para diccionarios antes de `Map`, porque no hereda nada que pueda chocar con tus claves
+(`"toString"`, `"constructor"`). Pero también pierde los métodos que damos por hechos:
+
+<Pregunta id="prototipos-object-create-null" />
+
 ---
 
 ## Leer sube, escribir no
@@ -330,6 +342,12 @@ El punto débil de esta forma es que `Dog` sigue siendo una función normal, y n
 llamarla sin `new`. En código no estricto, `this` era el objeto global y `Dog("Toby")` escribía
 `name` en el objeto global, en silencio; en modo estricto, `this` es `undefined` y lanza `TypeError`.
 
+Otra consecuencia de que el jefe se **enlace** y no se copie: modificar `Dog.prototype` afecta a
+todos los perros, incluso los que ya existían. Pero **sustituir** `Dog.prototype` por otro objeto
+no reenlaza a los perros que ya tienen jefe:
+
+<Pregunta id="prototipos-reasignar-prototype" />
+
 ---
 
 ## class: el mismo departamento, con un formulario mejor
@@ -396,6 +414,10 @@ En class components verás `handleClick = () => { … }` justo por esto: un camp
 `this` de la instancia y no se pierde al pasarlo como `onClick`. El precio es una función nueva
 por instancia, anotada en cada libreta en vez de una sola en el jefe.
 
+Antes de seguir, comprueba que no te quedan mitos sobre qué es `class`:
+
+<Pregunta id="clases-es-azucar" />
+
 ### Privados, static, getters y setters
 
 ```js
@@ -428,6 +450,18 @@ class Cuenta {
 Esta pregunta junta las tres cosas en una clase `Usuario`:
 
 <Pregunta id="clases-privados-static-getter" />
+
+Un detalle de los privados que desconcierta: son privados de la **clase**, no de la instancia.
+Cualquier código dentro del cuerpo de la clase puede leer `#x` en cualquier objeto de esa clase,
+incluido otro distinto de `this`. Es lo que permite comparar dos instancias, y es otra pregunta
+para predecir:
+
+<Pregunta id="clases-privados-misma-clase" />
+
+Y otra sorpresa más: `class Foo {}` **no** se eleva como una `function`. Se comporta como `let`:
+existe, pero está en la zona temporal muerta hasta su línea.
+
+<Pregunta id="clases-no-se-elevan" />
 
 ---
 
@@ -527,6 +561,20 @@ es `Dog`, y `new this(…)` fabrica un perro. `toby` no ve `crear`: su cadena pa
 </Respuesta>
 
 </AntesDeSeguir>
+
+### super en cadena y el orden de inicialización
+
+`super.metodo()` no mira "el padre del objeto", sino el prototipo de la **clase donde está escrito
+el método**. Por eso una cadena de tres clases que sobrescriben el mismo método funciona
+sin recursión infinita:
+
+<Pregunta id="clases-super-en-cadena" />
+
+El orden en que se ejecutan campos y constructores también sigue una regla simple: en una clase
+**base** los campos se inicializan antes del constructor; en una **derivada**, `this` no existe
+hasta que `super()` termina, así que sus campos se inicializan justo después de `super()`.
+
+<Pregunta id="clases-orden-campos-constructor" />
 
 ### Qué pregunta instanceof
 
@@ -632,16 +680,41 @@ vive una sola vez en `ErrorBoundary.prototype`.
 
 ## Práctica
 
-El ticket #815 deja una tarea pendiente: el boundary distingue un 404, pero la capa de `fetch`
-lanza errores genéricos. Te toca la jerarquía completa, con `cause`, un getter y una fábrica
-`static`. Este ejercicio pone a prueba `extends`, `super` y dónde vive cada miembro:
+Primero, un par de ejercicios para tener la cadena de prototipos en la mano. Este recorre la
+cadena y responde "¿quién sabe esta propiedad?", como hace el motor:
 
-<Ejercicio id="prototipos-y-clases-errores-http" />
+<Ejercicio id="prototipos-recorrer-cadena" />
 
-Después, para convencer al autor del PR de que no hay magia, la misma herencia **sin** `class`,
-solo con `Object.create`. Este ejercicio pone a prueba que los métodos se heredan, no se copian:
+Para convencer al autor del PR de que no hay magia, la misma herencia **sin** `class`, solo con
+`Object.create`. Este ejercicio pone a prueba que los métodos se heredan, no se copian:
 
 <Ejercicio id="prototipos-y-clases-sin-class" />
+
+Y ahora quita la magia de `new`: reconstruye lo que hace paso a paso, incluido el caso del
+constructor que devuelve un objeto.
+
+<Ejercicio id="prototipos-my-new" />
+
+Con la cadena clara, pasa a `class`. Una pila con estado privado, un getter, un método estático y
+un iterador pone a prueba cada rincón de la sintaxis:
+
+<Ejercicio id="clases-pila-privada" />
+
+La herencia de verdad: una jerarquía con una clase abstracta, `super` y una subclase de una
+subclase. Este ejercicio pone a prueba `new.target`, `super()` y `instanceof`:
+
+<Ejercicio id="clases-herencia-formas" />
+
+Una técnica avanzada que aparece en muchas librerías: los mixins, que añaden comportamiento a una
+clase extendiéndola desde una función.
+
+<Ejercicio id="clases-mixin" />
+
+Por último, el ticket: el boundary distingue un 404, pero la capa de `fetch` lanza errores
+genéricos. Te toca la jerarquía completa, con `cause`, un getter y una fábrica `static`. Este
+ejercicio pone a prueba `extends`, `super` y dónde vive cada miembro:
+
+<Ejercicio id="prototipos-y-clases-errores-http" />
 
 ---
 
