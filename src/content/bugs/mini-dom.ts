@@ -84,6 +84,10 @@ export class Element {
     this._text = "";
     return this.append(...nodes);
   }
+  contains(node) {
+    for (let n = node; n; n = n.parentNode) if (n === this) return true;
+    return false;
+  }
   setAttribute(name, value) { this.attrs[name] = String(value); }
   getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
   matches(sel) { return matchesOne(this, sel); }

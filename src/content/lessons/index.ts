@@ -19,6 +19,7 @@ import { prototiposYClases } from "./js-profundo/prototipos-y-clases/leccion";
 import { objetosYColecciones } from "./js-profundo/objetos-y-colecciones/leccion";
 import { modulosYErrores } from "./js-profundo/modulos-y-errores/leccion";
 import { elDom } from "./dom-y-eventos/el-dom/leccion";
+import { eventosYPropagacion } from "./dom-y-eventos/eventos-y-propagacion/leccion";
 
 /**
  * Registro de lecciones. Cada lección vive en
@@ -40,6 +41,7 @@ export const lessons: readonly LessonDef[] = [
   objetosYColecciones,
   modulosYErrores,
   elDom,
+  eventosYPropagacion,
   eventLoop,
   promesas,
   asyncAwait,
