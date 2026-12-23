@@ -13,7 +13,36 @@ export const cortocircuitoYControl: LessonDef = {
   minutes: 45,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "OWLpfeusKQA",
+      title: "JavaScript Logical Operators: &&, ||, ?? & Short-Circuiting Explained",
+      channel: "Coding With JS",
+      lang: "en",
+      focus: "Cómo && y || devuelven uno de sus operandos (no un booleano), el cortocircuito y el paso a ??; compáralo con la traza de la lección.",
+    },
+    {
+      youtubeId: "xzlQDXH4jSU",
+      title: "Diferencia entre el operador OR Logico y Nullish coalescing",
+      channel: "Cristian Cabrera",
+      lang: "es",
+      focus: "La diferencia entre || y ?? al poner valores por defecto: qué pasa con 0, \"\" y false.",
+    },
+    {
+      youtubeId: "UYjZ0MDUkn0",
+      title: "Nullish Coalescing Operator (??) 🆕 ¡NUEVO operador lógico de JavaScript!",
+      channel: "midulive",
+      lang: "es",
+      focus: "Presentación del operador ?? en español; encaja con la sección de valores por defecto.",
+    },
+    {
+      youtubeId: "As9a4qx-OTM",
+      title: "NO uses IF anidados. Haz esto",
+      channel: "diegoveloper",
+      lang: "es",
+      focus: "Cláusulas de guarda: evitar if anidados devolviendo antes; es el patrón de la sección de control de flujo.",
+    },
+  ],
   sources: [
     { title: "MDN: AND lógico (&&)", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Operators/Logical_AND" },
     { title: "MDN: OR lógico (||)", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Operators/Logical_OR" },

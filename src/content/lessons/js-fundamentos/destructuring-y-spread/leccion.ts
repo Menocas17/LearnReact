@@ -28,6 +28,13 @@ export const destructuringYSpread: LessonDef = {
       lang: "en",
       focus: "Resumen ultrarrápido de objetos, arrays y parámetros; útil como repaso después de leer la lección.",
     },
+    {
+      youtubeId: "WLuEXwQiqac",
+      title: "The Best Way to Deep Copy Objects in JavaScript  - Structured Clone in 2 Minutes",
+      channel: "dcode",
+      lang: "en",
+      focus: "structuredClone: la copia profunda que spread y rest no hacen; úsalo como contraste con la copia superficial.",
+    },
   ],
   sources: [
     { title: "MDN: Desestructuración", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Operators/Destructuring" },

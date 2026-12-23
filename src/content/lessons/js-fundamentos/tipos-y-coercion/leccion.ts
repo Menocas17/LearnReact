@@ -28,6 +28,13 @@ export const tiposYCoercion: LessonDef = {
       lang: "en",
       focus: "La diferencia entre conversión explícita (Number, String, Boolean) e implícita, y qué operador dispara cada una.",
     },
+    {
+      youtubeId: "dux1Uv2eLfw",
+      title: "undefined, null y NaN | Curso JavaScript (9/164)",
+      channel: "jonmircha",
+      lang: "es",
+      focus: "La diferencia entre undefined, null y NaN, que en esta lección aparecen al convertir valores y leer propiedades que no existen.",
+    },
   ],
   sources: [
     { title: "MDN: Tipos y estructuras de datos en JavaScript", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Data_structures" },

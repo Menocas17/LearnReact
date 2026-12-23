@@ -28,6 +28,20 @@ export const metodosDeArray: LessonDef = {
       lang: "en",
       focus: "Recorrido por métodos menos conocidos; para cada uno, fíjate en si devuelve un array nuevo o muta el original.",
     },
+    {
+      youtubeId: "Urwzk6ILvPQ",
+      title: "Array Iteration: 8 Methods - map, filter, reduce, some, every, find, findIndex, forEach",
+      channel: "freeCodeCamp.org",
+      lang: "en",
+      focus: "Mapa de los métodos de iteración (map, filter, reduce, some, every, find, findIndex, forEach) para elegir el adecuado.",
+    },
+    {
+      youtubeId: "TJKAGh9jzx4",
+      title: "¡Aprende los nuevos métodos de Array para JavaScript!",
+      channel: "midulive",
+      lang: "es",
+      focus: "Métodos nuevos de Array (toSorted y similares) que no mutan el original.",
+    },
   ],
   sources: [
     { title: "MDN: Array", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Global_Objects/Array" },
