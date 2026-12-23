@@ -200,4 +200,175 @@ function Formulario() {
     explanation:
       "Un handler de eventos se ejecuta fuera del render, así que los error boundaries no lo ven (tampoco ven código asíncrono como un setTimeout o el resultado de un fetch). Ahí usas try/catch y guardas el error en el estado para mostrarlo; si quieres que lo pinte el boundary, puedes relanzarlo durante el render (por ejemplo: if (error) throw error).",
   },
+  {
+    id: "modulos-default-vs-named",
+    kind: "opcion",
+    concepts: ["js.modulos"],
+    difficulty: "base",
+    prompt: "Un archivo tiene `export default function restar() {}` y `export const PI = 3.14`. ¿Qué import es válido?",
+    options: opts(
+      "import calcular, { PI } from \"./math.js\"; (el default se importa sin llaves y con el nombre que quieras)",
+      "import { restar, PI } from \"./math.js\"; (el default se importa por su nombre original)",
+      "import { default, PI } from \"./math.js\"; (así se importa el default, sin alias)",
+      "import PI, { restar } from \"./math.js\"; (el primero siempre es el named export principal)",
+    ),
+    correct: "a",
+    explanation:
+      "El default export no tiene nombre propio en la importación: lo eliges tú, y va sin llaves. Los named exports van entre llaves con su nombre exacto. La opción con `{ default, PI }` es un SyntaxError (default es palabra reservada: habría que escribir `{ default as restar }`), y el nombre original de la función no se exporta si solo es el default.",
+  },
+  {
+    id: "modulos-top-level-await",
+    kind: "opcion",
+    concepts: ["js.modulos"],
+    difficulty: "trampa",
+    prompt: "`datos.js` hace `export const config = await fetch(\"/config.json\").then((r) => r.json());` en el nivel superior. `main.js` importa `config`. ¿Qué pasa?",
+    options: opts(
+      "main.js no empieza a ejecutarse hasta que datos.js termine de resolver su await",
+      "main.js se ejecuta de inmediato y config vale undefined hasta que llegue la respuesta",
+      "Es un SyntaxError: await solo se puede usar dentro de funciones async",
+      "main.js se ejecuta de inmediato y config es una Promise pendiente",
+    ),
+    correct: "a",
+    explanation:
+      "Los módulos ES admiten await en el nivel superior (top-level await). El módulo que lo usa se queda pendiente de evaluación y todos los que lo importan esperan a que termine, así que main.js ve config ya resuelto. El precio es que ese await retrasa el arranque de todo lo que depende del módulo.",
+  },
+  {
+    id: "modulos-imports-estaticos",
+    kind: "opcion",
+    concepts: ["js.modulos"],
+    difficulty: "base",
+    prompt: "¿Por qué los bundlers pueden eliminar código no usado (tree shaking) con módulos ES y no con CommonJS?",
+    options: opts(
+      "Porque import y export son declaraciones estáticas: se pueden analizar sin ejecutar nada y saber qué se usa de cada módulo",
+      "Porque ESM es más rápido de ejecutar que CommonJS",
+      "Porque require no está permitido en navegadores",
+      "Porque los módulos ES siempre exportan un único valor",
+    ),
+    correct: "a",
+    explanation:
+      "import y export van en el nivel superior y con rutas literales, así que las dependencias y los nombres usados se conocen antes de ejecutar. require es una llamada a función normal: puede estar dentro de un if o recibir una ruta calculada, y no se puede saber estáticamente qué se usará.",
+  },
+  {
+    id: "modulos-ciclo-resultado",
+    kind: "opcion",
+    concepts: ["js.modulos"],
+    difficulty: "trampa",
+    prompt: "`a.js` importa `b.js` y `b.js` importa `a.js`. En el nivel superior de `b.js` se lee un `const` exportado por `a.js`. Se ejecuta `a.js` primero. ¿Qué ocurre?",
+    options: opts(
+      "b.js se evalúa antes de que a.js termine: leer ese const en el nivel superior de b.js lanza ReferenceError (está en su zona temporal muerta)",
+      "Node detecta el ciclo y lanza un error antes de ejecutar nada",
+      "Los dos módulos se evalúan a la vez y el valor se resuelve cuando esté disponible",
+      "b.js ve el valor correcto porque los imports de ESM se elevan completos",
+    ),
+    correct: "a",
+    explanation:
+      "Los ciclos no son un error: el motor evalúa b.js primero (porque a.js lo importa) y, como a.js todavía no ha llegado a su const, el binding existe pero no está inicializado. Usarlo en el nivel superior de b.js lanza ReferenceError; usarlo después, dentro de una función llamada más tarde, funciona. La solución habitual es mover lo compartido a un tercer módulo.",
+  },
+  {
+    id: "errores-finally-return",
+    kind: "predecir",
+    concepts: ["js.errores"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+function f() {
+  try {
+    return "try";
+  } finally {
+    console.log("finally");
+  }
+}
+function g() {
+  try {
+    throw new Error("x");
+  } catch (e) {
+    return "catch";
+  } finally {
+    return "finally";
+  }
+}
+console.log(f());
+console.log(g());
+`),
+    options: opts("finally\ntry\nfinally", "try\nfinally\ncatch", "finally\ntry\ncatch", "try\nfinally\nfinally"),
+    correct: "a",
+    explanation:
+      "finally se ejecuta siempre, incluso después de un return: en f() se imprime \"finally\" antes de que la función devuelva \"try\". Pero un return dentro de finally gana al return del catch (y también se traga cualquier error pendiente): g() devuelve \"finally\". Por eso no se debe usar return en un finally.",
+  },
+  {
+    id: "errores-subclase-name",
+    kind: "predecir",
+    concepts: ["js.errores", "js.clases"],
+    difficulty: "base",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+class ValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ValidationError";
+  }
+}
+const e = new ValidationError("edad inválida");
+console.log(e instanceof ValidationError, e instanceof Error);
+console.log(String(e));
+console.log(Object.prototype.toString.call(e));
+`),
+    options: opts(
+      "true true\nValidationError: edad inválida\n[object Error]",
+      "true false\nError: edad inválida\n[object Object]",
+      "true true\nError: edad inválida\n[object Error]",
+      "true true\nValidationError: edad inválida\n[object ValidationError]",
+    ),
+    correct: "a",
+    explanation:
+      "Una subclase de Error es instancia de las dos clases. String(e) usa name y message: como se ha cambiado name, sale \"ValidationError: edad inválida\". Object.prototype.toString.call(e) sigue siendo \"[object Error]\" porque la etiqueta interna del objeto la fija el constructor nativo Error, no name.",
+  },
+  {
+    id: "errores-promesa-recupera",
+    kind: "predecir",
+    concepts: ["js.errores", "async.promesas"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+Promise.reject(new Error("x"))
+  .catch((e) => "recuperado:" + e.message)
+  .then((v) => {
+    console.log(v);
+    throw new Error("otro");
+  })
+  .catch((e) => console.log(e.message))
+  .finally(() => console.log("fin"));
+`),
+    options: opts(
+      "recuperado:x\notro\nfin",
+      "x\nrecuperado:x\notro\nfin",
+      "recuperado:x\nfin\notro",
+      "recuperado:x\notro",
+    ),
+    correct: "a",
+    explanation:
+      "Un catch que devuelve un valor lo convierte en el resultado normal de la promesa: el siguiente then lo recibe. Ese then lanza otro error, que salta al siguiente catch. finally se ejecuta al final de la cadena, tanto si hubo error como si no.",
+  },
+  {
+    id: "errores-all-vs-allsettled",
+    kind: "predecir",
+    concepts: ["js.errores", "async.combinadores"],
+    difficulty: "trampa",
+    prompt: "¿Qué imprime?",
+    code: code("js", `
+const a = new Promise((_, reject) => setTimeout(() => reject(new Error("A")), 20));
+const b = new Promise((_, reject) => setTimeout(() => reject(new Error("B")), 10));
+Promise.all([a, b]).catch((e) => console.log(e.message));
+Promise.allSettled([a, b]).then((r) => console.log(r.map((x) => x.status).join(",")));
+`),
+    options: opts(
+      "B\nrejected,rejected",
+      "A\nrejected,rejected",
+      "B\nA,B",
+      "rejected,rejected\nB",
+    ),
+    correct: "a",
+    explanation:
+      "Promise.all rechaza en cuanto una promesa rechaza, con el error de esa: B es la primera en fallar (10 ms), así que e.message es \"B\" y el rechazo posterior de A se ignora sin avisos. Promise.allSettled no rechaza nunca: espera a todas y devuelve el estado de cada una, aquí ambas \"rejected\" (a los 20 ms).",
+  },
 ];

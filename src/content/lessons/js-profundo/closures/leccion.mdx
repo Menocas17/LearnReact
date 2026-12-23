@@ -194,6 +194,43 @@ siguiente lección verás qué habitaciones crea cada bloque.
 Un closure lee el valor **actual** de la variable que capturó. La pregunta importante siempre es: ¿qué variable capturó?
 </Callout>
 
+### Una habitación, varias llaves
+
+Hasta ahora cada habitación tenía una sola llave. Pero una llamada a `createCounter` puede devolver
+**varias** funciones, y todas se llevan la llave de **la misma** habitación. Es lo que permite
+que `subir` y `leer` hablen entre sí sin que nadie más pueda ver la variable: el estado vive en
+la habitación y las funciones son las únicas puertas de entrada.
+
+<Pregunta id="closures-comparten-entorno" />
+
+Dos detalles que te pueden sorprender. Primero, los **parámetros** también son variables de la
+habitación, así que un closure ve cómo se reasignan, igual que cualquier otra variable. Segundo,
+"capturar" no copia nada, ni siquiera cuando la reasignación ocurre después de crear la función:
+
+<Pregunta id="closures-parametro-reasignado" />
+
+### Tres maneras de dar a cada vuelta su variable
+
+Ya viste que `let` en un `for` crea una variable por iteración. Antes de `let` y de las funciones
+flecha había que fabricar la habitación a mano, y el patrón sigue apareciendo en código antiguo:
+una función que se **llama al instante** (IIFE) y recibe el valor como parámetro. Cada llamada
+construye una habitación nueva con su propio parámetro.
+
+<Pregunta id="closures-iife-bucle" />
+
+Y hay una tercera salida que no usa closures: pasar el valor **como argumento**. `setTimeout`
+acepta argumentos extra para la callback; se copian en el momento de programar el timeout.
+Compáralo con una callback que lee la variable compartida:
+
+<Pregunta id="closures-timeout-argumento" />
+
+<Callout type="nota">
+`let` en el bucle, una IIFE o un argumento extra resuelven el mismo problema desde ángulos
+distintos: que cada callback tenga **su** variable (o su copia del valor). En código nuevo, usa
+`let` (o `.map`, que ya llama a la función una vez por elemento); reconocer las otras dos te
+permite leer código viejo y entender por qué funcionaba.
+</Callout>
+
 ---
 
 ## Cada render, una habitación nueva
@@ -264,6 +301,11 @@ intervalo tenga la llave.
 
 <Pregunta id="closures-fix-interval" />
 
+Antes de dar por cerrado el ticket, comprueba la otra salida. Declarar `count` en las dependencias
+también funciona, pero el efecto se vuelve a ejecutar tras cada cambio:
+
+<Pregunta id="closures-efecto-dependencias" />
+
 Con `setCount((c) => c + 1)` el callback ya no lee `count`: React le pasa el valor más reciente.
 El closure sigue siendo "viejo", pero ya no importa porque no depende de nada que cambie. La otra
 salida es declarar `count` en las dependencias, y el intervalo se recrea en cada cambio.
@@ -280,24 +322,62 @@ Los closures están detrás de mucho de lo que usas:
   variables que solo ven sus funciones. Es lo que construirás en el proyecto de este módulo. Los
   callbacks que devuelven los custom hooks, en cambio, cierran sobre el estado de su render.
 
+Dos de esos patrones merecen un vistazo con código. La **memoización** es una caché escondida en
+la habitación de la función que devuelves: sobrevive entre llamadas porque la llave la mantiene
+viva, y es invisible para quien llama.
+
+<Pregunta id="closures-memoize-llamadas" />
+
+Y el **estado privado** no es lo mismo que una propiedad "que nadie debería tocar". Una propiedad
+de un objeto es pública aunque la llames `_n`; una variable de la habitación es inalcanzable:
+
+<Pregunta id="closures-privado-vs-propiedad" />
+
 <Callout type="cuidado">
 Un closure mantiene vivo todo lo que referencia. Si guardas un closure en un sitio de larga duración (un listener global, una caché) que captura objetos grandes, esos objetos no se liberan. Por eso los efectos limpian sus listeners.
 </Callout>
+
+Esto no es teoría: es la fuga de memoria más común en componentes que registran listeners. Esta
+pregunta te pide razonar sobre quién mantiene vivo qué:
+
+<Pregunta id="closures-fuga-listener" />
 
 ---
 
 ## Práctica: después del ticket
 
-Con el contador arreglado llega otro encargo: la librería de analítica se inicializa desde
-varios componentes y debe arrancar una sola vez. Te hace falta un `once` que recuerde, en su
-propia habitación, si ya se ejecutó y qué devolvió:
+Con el contador arreglado llegan más encargos, cada uno con un patrón distinto de closure.
+
+Primero, la librería de analítica se inicializa desde varios componentes y debe arrancar una sola
+vez. Te hace falta un `once` que recuerde, en su propia habitación, si ya se ejecutó y qué devolvió:
 
 <Ejercicio id="closures-once" />
 
-Y la sala de espera quiere un contador con botón de deshacer, con el estado escondido donde nadie
+Después, una revisión de código encuentra un bug clásico: una lista de botones "Borrar" donde
+todos borran el último elemento. Reconoce el patrón de la sección de los bucles y arréglalo:
+
+<Ejercicio id="closures-handlers-bucle" />
+
+Un cálculo caro se repite con los mismos argumentos en cada render. Guarda los resultados en una
+caché privada, con cuidado con los resultados que parecen "vacíos":
+
+<Ejercicio id="closures-memoize" />
+
+El buscador lanza una petición por cada tecla. Hace falta esperar a que el usuario haga una pausa,
+y que cada llamada reinicie la espera. El temporizador pendiente es justo el tipo de cosa que
+vive en una habitación:
+
+<Ejercicio id="closures-debounce" />
+
+La sala de espera quiere un contador con botón de deshacer, con el estado escondido donde nadie
 pueda tocarlo. Este ejercicio pone a prueba el estado privado y el historial en un closure:
 
 <Ejercicio id="closures-contador" />
+
+Y el último encargo une todo: una **store** mínima como las de Zustand, con estado privado,
+suscripciones y una función para cancelarlas. Es la base del proyecto de este módulo:
+
+<Ejercicio id="closures-mini-store" />
 
 ---
 

@@ -10,7 +10,7 @@ export const modulosYErrores: LessonDef = {
   summary:
     "Dos tickets: un Next.js que filtra nombres entre usuarios y un error boundary que no ve el error de Guardar. De la era de los script tags a los módulos ES (evaluación única, live bindings, import()) y de throw a Error.cause: cómo viaja un error y dónde se puede capturar.",
   concepts: ["js.modulos", "js.errores"],
-  minutes: 50,
+  minutes: 85,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
@@ -20,6 +20,20 @@ export const modulosYErrores: LessonDef = {
       channel: "Fazt Code",
       lang: "es",
       focus: "La sintaxis de named y default exports en archivos reales; la lección cubre lo que el video no: evaluación única y live bindings.",
+    },
+    {
+      youtubeId: "NwoAZF66_Go",
+      title: "JavaScript Error handling in 9 minutes! ⚠",
+      channel: "Bro Code",
+      lang: "en",
+      focus: "Repaso corto de try, catch y finally.",
+    },
+    {
+      youtubeId: "cFTFtuEQ-10",
+      title: "try, catch, finally, throw - error handling in JavaScript",
+      channel: "freeCodeCamp.org",
+      lang: "en",
+      focus: "Manejo de errores con try, catch, finally y throw; complementa la parte de errores de la lección.",
     },
   ],
   sources: [
@@ -44,5 +58,5 @@ export const modulosYErrores: LessonDef = {
       url: "https://es.react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary",
     },
   ],
-  reviewed: { date: "2026-10-12", versions: { react: "19.3", next: "16.4", node: "22" } },
+  reviewed: { date: "2026-12-17", versions: { react: "19.3", next: "16.4", node: "22" } },
 };

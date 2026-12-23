@@ -10,7 +10,7 @@ export const objetosYColecciones: LessonDef = {
   summary:
     "Por qué un objeto hizo de diccionario durante años y dónde falla (orden de claves, claves de papel, propiedades heredadas), qué arreglan Map, Set y WeakMap, y cómo funcionan iteradores y generadores.",
   concepts: ["js.objetos-avanzado", "js.map-set", "js.iteradores-generadores"],
-  minutes: 50,
+  minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
   videos: [
@@ -28,6 +28,27 @@ export const objetosYColecciones: LessonDef = {
       lang: "en",
       focus: "Cómo cada next() reanuda el generador justo después del último yield y lo pausa en el siguiente.",
     },
+    {
+      youtubeId: "imLC6oVh6bQ",
+      title: "JavaScript Set vs Map vs WeakSet vs WeakMap",
+      channel: "Typing Turtle",
+      lang: "en",
+      focus: "Comparativa de las cuatro colecciones; refuerza la tabla de cuándo usar cada una.",
+    },
+    {
+      youtubeId: "lBeXTI-fUmY",
+      title: "JavaScript tutorial: let's play with iterators and generators!",
+      channel: "Olena Kutsenko",
+      lang: "en",
+      focus: "Iteradores y generadores con ejemplos; enlaza con el protocolo de iteración de la lección.",
+    },
+    {
+      youtubeId: "TJpkYvSREtM",
+      title: "JavaScript Generators Tutorial",
+      channel: "techsith",
+      lang: "en",
+      focus: "Un tutorial centrado en generadores y yield.",
+    },
   ],
   sources: [
     { title: "MDN: Object.entries()", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Global_Objects/Object/entries" },
@@ -43,5 +64,5 @@ export const objetosYColecciones: LessonDef = {
     { title: "MDN: Protocolos de iteración", url: "https://developer.mozilla.org/es/docs/Web/JavaScript/Reference/Iteration_protocols" },
     { title: "Redux: Normalizar la forma del estado", url: "https://redux.js.org/usage/structuring-reducers/normalizing-state-shape" },
   ],
-  reviewed: { date: "2026-10-12", versions: { node: "22" } },
+  reviewed: { date: "2026-12-17", versions: { node: "22" } },
 };

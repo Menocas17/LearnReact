@@ -194,6 +194,16 @@ Esta pregunta pone a prueba justo esa frontera entre mutar la caja y reescribir 
 
 <Pregunta id="referencias-parametro-reasignado" />
 
+Un caso relacionado: `const` fija el casillero, no la caja. Es la confusión más repetida entre
+"constante" e "inmutable":
+
+<Pregunta id="referencias-const-no-congela" />
+
+Y un clásico de la misma causa: crear una cuadrícula con `fill` y que todas las filas sean la
+misma caja:
+
+<Pregunta id="referencias-fill-compartido" />
+
 ---
 
 ## Comparar fichas, no cajas
@@ -217,6 +227,10 @@ de contenido incorporada; si la necesitas, la escribes tú (o comparas campos co
 Esta pregunta comprueba que distingues identidad de contenido:
 
 <Pregunta id="referencias-igualdad-objetos" />
+
+Si necesitas comparar contenido, la escribes tú, y es un buen ejercicio de recursión:
+
+<Ejercicio id="referencias-igualdad-profunda" />
 
 React no usa `===`, sino `Object.is`, que es igual salvo en dos casos de números:
 `Object.is(NaN, NaN)` es `true` (con `===`, `NaN` no es igual ni a sí mismo) y `Object.is(0, -0)`
@@ -384,6 +398,11 @@ una propiedad de la copia:
 
 <Pregunta id="inmutabilidad-spread-anidado" />
 
+`map` cae en la misma trampa si devuelve el elemento tal cual: crea un array nuevo, pero con las
+mismas fichas dentro.
+
+<Pregunta id="inmutabilidad-map-copia-superficial" />
+
 ### structuredClone y sus límites
 
 `structuredClone(valor)` hace una copia profunda usando el algoritmo de clonado estructurado (el
@@ -452,6 +471,11 @@ casi nunca necesitas una copia profunda: copiar todo es caro y **rompe las refer
 no cambió**: cada caja clonada es una ficha nueva, y `memo` o un efecto creerán que todo cambió.
 Lo que necesitas es copiar **solo el camino** hasta lo que cambia.
 
+Cada herramienta tiene sus límites. Esta pregunta compara `structuredClone` con el viaje por JSON
+con una fecha de por medio:
+
+<Pregunta id="inmutabilidad-structuredclone-limites" />
+
 ### Precintar una caja: Object.freeze es superficial
 
 ¿Y si precintas las cajas? `Object.freeze(obj)` (existe desde ES5) impide añadir, quitar o reasignar propiedades **de ese
@@ -514,6 +538,12 @@ ordena como strings: `"10"` va antes que `"9"`. Para números, `(a, b) => a - b`
 Esta pregunta combina un método que muta con uno que no:
 
 <Pregunta id="inmutabilidad-sort-muta" />
+
+Desde ES2023 hay alternativas que no abren la caja: `toSorted`, `toReversed`, `toSpliced` y
+`with`. Son las versiones de `sort`, `reverse`, `splice` y la asignación por índice que devuelven
+un array nuevo:
+
+<Pregunta id="inmutabilidad-metodos-que-no-mutan" />
 
 ---
 
@@ -601,6 +631,16 @@ Errores comunes:
 
 ---
 
+Lo que consigues al copiar solo el camino es **compartir estructura**: lo que no cambió sigue
+siendo la misma ficha, y por eso los `memo` y las dependencias de React pueden saltarse el trabajo.
+
+<Pregunta id="inmutabilidad-comparte-estructura" />
+
+Y `Object.is`, la comparación que usa React, tiene dos diferencias con `===` que conviene
+tener a mano:
+
+<Pregunta id="referencias-object-is-casos" />
+
 ## El ticket, resuelto
 
 Vuelve al #457 con el almacén en la cabeza.
@@ -638,6 +678,21 @@ un array nuevo, y que ante una acción desconocida devuelves la misma ficha. Los
 las tareas en profundidad, así que cualquier caja que abras lanzará un error.
 
 <Ejercicio id="inmutabilidad-reducer-tareas" />
+
+Un patrón que vas a repetir mil veces: actualizar un elemento de una lista por su id sin tocar
+los demás. Los tests comprueban que los demás conservan su referencia:
+
+<Ejercicio id="inmutabilidad-actualizar-por-id" />
+
+Generaliza ahora la idea de "copiar solo el camino" en una sola función, como hacen las
+librerías de estado (Immer y Redux Toolkit lo automatizan):
+
+<Ejercicio id="inmutabilidad-set-in" />
+
+Y para terminar, la herramienta de desarrollo que detecta mutaciones accidentales, con cuidado
+con los ciclos:
+
+<Ejercicio id="inmutabilidad-deep-freeze" />
 
 ---
 
