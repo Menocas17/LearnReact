@@ -1,0 +1,512 @@
+## El formulario que pierde lo escrito y el tema que rompe la app
+
+Tienes un formulario de contacto en la web de la empresa y una preferencia de tema (claro u
+oscuro) que se recuerda entre visitas. El formulario lo escribiste así:
+
+```js
+boton.addEventListener("click", () => {
+  fetch("/api/contacto", {
+    method: "POST",
+    body: JSON.stringify({ nombre: nombre.value, mensaje: mensaje.value }),
+  });
+});
+```
+
+Y la preferencia, así:
+
+```js
+const prefs = JSON.parse(localStorage.getItem("prefs"));
+document.body.className = prefs.tema;
+```
+
+Esta semana llegan tres tickets.
+
+> **#701 — "Al darle a Enviar la página se recarga y pierdo lo que escribí".** Pasa cuando se
+> usa Enter dentro de un campo. Y a veces el mensaje llega al servidor y la página se recarga
+> igualmente.
+
+Lo arreglas con un `submit`. Una semana después:
+
+> **#702 — "Llegan mensajes que solo tienen espacios y nombres con espacios delante".** Un
+> usuario envió el nombre `"   "` y soporte no sabe quién escribió. Además el campo de interés
+> (varios checkboxes) solo registra la última casilla marcada.
+
+Y el último, el más serio:
+
+> **#703 — "La web entera se queda en blanco".** Un usuario abre la web y no pasa de la pantalla
+> blanca. Error en la consola: `Cannot read properties of null (reading 'tema')`. Otro usuario,
+> tras la última actualización, ve la app sin tema y con los ajustes en blanco. Solo se arregla borrando los
+> datos del sitio.
+
+Los tres tickets nacen de lo mismo: se confía en lo que llega de **fuera del código** (lo que
+escribe el usuario, lo que había guardado) sin comprobarlo. Al final vas a poder responder:
+
+1. ¿Por qué se recarga la página y por qué `click` no es el evento correcto?
+2. ¿Cómo se leen los valores de un formulario sin perder los repetidos, y qué hay que limpiar?
+3. ¿Por qué `localStorage` rompió la app y cómo se lee un dato guardado sin que pueda hacerlo?
+
+---
+
+## Cómo nacieron los formularios y por qué recargan
+
+Los formularios existen en HTML desde HTML 2.0, a mediados de los años 90, mucho antes de que
+las páginas ejecutaran JavaScript. Su modelo es sencillo: el navegador recoge los campos, los
+envía al servidor con una petición (`GET` o `POST`) y **carga la respuesta como una página
+nueva**. Un formulario sin JavaScript es una pequeña máquina completa. Esa es la razón por la que
+sigue funcionando hoy sin una sola línea de código y la razón del primer problema: el
+comportamiento por defecto de enviar un formulario es **navegar**.
+
+El almacenamiento también tiene historia. La única forma de recordar algo entre visitas eran las
+**cookies**, creadas para que el servidor reconociera al visitante. Tienen una consecuencia que
+molesta si solo quieres guardar el tema: el navegador las envía **con cada petición** al
+servidor. El Web Storage (`localStorage` y `sessionStorage`) se añadió después como un lugar
+sencillo de clave-valor para el código del navegador, que **no** viaja con las peticiones.
+
+Tenlo presente: un formulario es una máquina que **recoge datos y navega**, y el almacenamiento
+es un **cajón de strings**. Casi todos los errores de esta lección salen de olvidar una de las dos
+frases.
+
+---
+
+## Enviar un formulario: el evento submit
+
+La imagen de esta lección continúa la de la portería: un formulario es **el buzón del edificio**.
+El usuario deja un sobre en el buzón (campos con nombre), y el comportamiento por defecto es que
+el conserje lo lleve a otra dirección y te mande a una página distinta. Tu trabajo es decidir si
+dejas que el conserje lo haga o si lo gestionas tú.
+
+El evento que dispara un envío es **`submit`**, y se dispara en el `form`, no en el botón. Se
+dispara cuando el usuario pulsa el botón de enviar **o** pulsa Enter dentro de un campo, y solo
+después de que la validación nativa haya pasado. Por eso el `click` del botón del ticket #701 no
+es el sitio: es una vía parcial, y no evita la navegación.
+
+```js
+form.addEventListener("submit", (evento) => {
+  evento.preventDefault(); // no navegues: lo gestiono yo
+  enviarMensaje();
+});
+```
+
+`preventDefault()` es el que ya conoces de la lección anterior: cancela la acción por defecto
+(aquí, enviar y navegar). Funciona porque `submit` es **cancelable**.
+
+<Pregunta id="formularios-submit-vs-click" />
+
+<Callout type="nota">
+Llamar a `form.submit()` desde código envía el formulario **sin disparar** el evento `submit` ni
+pasar por la validación. Para enviarlo desde código como si lo hubiera hecho el usuario existe
+`form.requestSubmit()`, que sí dispara el evento y valida.
+</Callout>
+
+---
+
+## Leer los valores: FormData
+
+Lo habitual es leer cada campo con `.value`, como en el ticket. Funciona, pero se vuelve tedioso
+con diez campos y se olvida de los casos raros (checkboxes, selects múltiples). **`FormData`**
+nació para enviar formularios por JavaScript y hace el trabajo: le pasas el `form` y construye la
+lista de datos **igual que lo haría el navegador al enviarlo**.
+
+```js
+form.addEventListener("submit", (evento) => {
+  evento.preventDefault();
+  const datos = new FormData(evento.currentTarget);
+  console.log(datos.get("nombre"));        // un valor (o null si no existe)
+  console.log(datos.getAll("interes"));    // todos los valores de ese nombre
+});
+```
+
+Hay tres reglas sobre **qué entra** en `FormData`, y las tres sorprenden:
+
+1. **Solo entran los campos con atributo `name`.** Un input sin `name` no se envía nunca; es el
+   primer sospechoso cuando "el campo no llega".
+2. **Los campos `disabled` no entran.** Los `readonly` sí: el usuario no puede editarlos, pero se
+   envían.
+3. **Un checkbox o un radio solo entra si está marcado**, y entra con su `value` (si no tiene,
+   con el texto `"on"`). Un checkbox sin marcar es como si no existiera.
+
+<Pregunta id="formularios-disabled-readonly-formdata" />
+
+### Varios valores con el mismo nombre
+
+Un grupo de checkboxes con `name="interes"` produce **varias entradas con el mismo nombre**.
+`FormData` las admite; los objetos normales, no (una clave solo puede tener un valor). Ahí está el
+bug del ticket #702.
+
+<AntesDeSeguir>
+
+Un usuario marca tres casillas con `name="interes"`. ¿Qué tiene `datos.get("interes")` y qué tiene
+`Object.fromEntries(datos).interes`?
+
+<Respuesta>
+
+`get` devuelve el valor de la **primera** entrada con ese nombre. `Object.fromEntries` recorre
+todas las entradas en orden y cada una sobrescribe a la anterior, así que se queda la **última**.
+Los dos pierden información. Para conservarlo todo hay que usar `getAll("interes")`, que
+devuelve un array, o construir tú el objeto agrupando los repetidos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Compruébalo con código real (Node 22 tiene `FormData` global, con la misma interfaz):
+
+<Pregunta id="formularios-formdata-repetidos" />
+
+Y la diferencia entre `set` y `append`, otra fuente de errores:
+
+<Pregunta id="formularios-formdata-set-append" />
+
+Cuando todos los nombres son únicos, `Object.fromEntries(new FormData(form))` es un atajo muy
+cómodo. En cuanto un nombre se puede repetir, hay que agrupar. Eso es lo que harás en el primer
+ejercicio.
+
+---
+
+## Limpiar y validar: nunca te fíes del cliente
+
+La otra mitad del ticket #702: nombres con espacios y mensajes que solo son espacios. Todo lo que
+escribe el usuario es **texto sin garantías**.
+
+### La validación nativa
+
+HTML trae un sistema de validación sin JavaScript: los atributos `required`, `type="email"`,
+`min`, `max`, `minlength`, `maxlength` y `pattern`. Con ellos, el navegador **bloquea el envío** y
+enseña un aviso, y por eso el evento `submit` solo se dispara si todo es válido (a menos que el
+formulario tenga el atributo `novalidate`).
+
+Desde JavaScript, la API es pequeña:
+
+- `campo.checkValidity()` devuelve `true` o `false` sin enseñar nada.
+- `campo.reportValidity()` hace lo mismo y además **muestra el aviso** del navegador.
+- `campo.setCustomValidity("texto")` marca el campo como inválido con tu mensaje; con `""` lo
+  vuelve a dejar válido. Es la forma de reutilizar el mismo aviso para reglas propias.
+- `campo.validity` es un objeto con las razones (`valueMissing`, `typeMismatch`, `tooShort`…).
+
+Todas existen también en el `form` entero.
+
+### Pero la nativa no basta
+
+Tiene dos límites que hay que conocer:
+
+1. **Es una comodidad, no una defensa.** El usuario puede saltarse el navegador (quitar el
+   atributo en las herramientas del navegador, o enviar la petición con otro programa). Toda
+   regla que importa se vuelve a **comprobar en el servidor**.
+2. **Es literal.** `required` comprueba que el valor no sea la cadena vacía, y tres espacios no
+   lo son:
+
+<Pregunta id="formularios-validacion-required-espacios" />
+
+Por eso, el valor que sale de un campo de texto se **recorta con `trim()`** antes de comprobar
+nada, y después se decide si lo que queda sirve. Esa limpieza es tuya.
+
+<AntesDeSeguir>
+
+¿Qué hace `"  Ana  ".trim()` y qué diferencia hay con `"  Ana  ".replaceAll(" ", "")`?
+
+<Respuesta>
+
+`trim()` quita los espacios (y saltos de línea) del **principio y del final**, y deja `"Ana"`. Los
+espacios del interior se conservan: `"Ana María".trim()` sigue siendo `"Ana María"`. Quitar todos
+los espacios con `replaceAll` estropearía los nombres compuestos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## input y change: cuándo avisa cada evento
+
+Para reaccionar mientras el usuario escribe, hay dos eventos que se parecen y no hacen lo mismo:
+
+- **`input`** se dispara **cada vez que cambia el valor**: cada letra, cada pegado, cada borrado.
+  Es el evento para un contador de caracteres, un buscador que filtra mientras escribes o un
+  campo "controlado" en React.
+- **`change`** se dispara cuando el usuario **confirma** el valor. En un campo de texto, eso es
+  normalmente al perder el foco y solo si el valor es distinto del que tenía al empezar. En un
+  checkbox, un radio o un select, se dispara **al instante**, en cuanto cambia la selección.
+
+<Pregunta id="formularios-input-vs-change" />
+
+Los dos burbujean, igual que viste en la lección anterior. Así que **un solo escucha de `input` en
+el `form`** se entera de lo que se escribe en cualquiera de sus campos, y `evento.target.name`
+dice cuál fue. Es delegación de eventos aplicada a un formulario, y es lo que hace posible escribir
+un manejador común para todos los campos.
+
+### Y en React
+
+React tiene dos formas de enlazar un formulario con el estado, y cada una se apoya en lo que
+acabas de ver:
+
+- **Controlado**: `<input value={nombre} onChange={(e) => setNombre(e.target.value)} />`. El
+  estado de React es la única fuente de verdad y el input solo lo muestra. React usa su `onChange`
+  para escuchar el evento **`input`** del navegador, por eso se dispara en cada tecla (no al perder
+  el foco, como el `change` nativo). Es lo que necesitas para validar mientras se escribe.
+- **No controlado**: el input guarda su propio valor y lees `new FormData(e.currentTarget)` en el
+  `onSubmit`. Menos código y menos renders cuando solo importa el valor final. En React 19, además,
+  puedes pasar una función a `action` del `form` y recibirás el `FormData` directamente.
+
+No es una cuestión de modas: si necesitas el valor **en cada tecla** (validar, deshabilitar un
+botón, previsualizar), controlado; si solo necesitas el conjunto **al enviar**, no controlado.
+En ambos casos el `preventDefault` y la limpieza con `trim` siguen siendo tuyos.
+
+<Profundiza titulo="El ciclo de validación con setCustomValidity y el evento invalid">
+
+Cuando una validación falla, el navegador dispara un evento `invalid` en cada campo inválido
+(no burbujea, así que hay que escucharlo en el propio campo o con captura). Si cambias el mensaje
+con `setCustomValidity`, recuerda **vaciarlo** cuando el valor deje de ser inválido: mientras
+quede un mensaje personalizado, el campo se considera inválido y el formulario no se enviará, sin
+que haya ningún aviso visible que explique por qué. El patrón habitual es llamar a
+`setCustomValidity("")` al principio del escucha de `input` y volver a ponerlo solo si la regla
+propia falla.
+
+Para estilos, CSS tiene las pseudoclases `:valid` e `:invalid`. Úsalas con cuidado: un campo vacío
+con `required` ya es `:invalid` desde el principio, antes de que el usuario toque nada.
+
+</Profundiza>
+
+---
+
+## Guardar cosas en el navegador
+
+Pasa a la mitad de almacenamiento. El navegador ofrece tres lugares principales para guardar datos
+pequeños, con propiedades distintas:
+
+| | `localStorage` | `sessionStorage` | Cookies |
+|---|---|---|---|
+| Duración | Hasta que se borra | Hasta cerrar la pestaña | La que indique `Expires` o `Max-Age` |
+| Alcance | Mismo origen, todas las pestañas | Mismo origen, **solo esa pestaña** | Según `Domain` y `Path` |
+| Tamaño | Del orden de varios MB por origen (hoy, unos 5 MB en los navegadores principales; no está garantizado) | Similar | Del orden de 4 KB por cookie |
+| ¿Viaja al servidor? | No | No | **Sí, en cada petición** que coincida |
+| ¿Legible desde JS? | Sí | Sí | Sí, salvo `HttpOnly` |
+
+<Pregunta id="formularios-token-en-localstorage" />
+
+La regla práctica: preferencias de interfaz y borradores sin importancia, en `localStorage`; algo
+que solo debe vivir mientras dure la visita, en `sessionStorage`; todo lo que el **servidor**
+necesita reconocer (la sesión), en una cookie con `HttpOnly`, `Secure` y `SameSite`.
+
+### Solo guarda strings
+
+La interfaz tiene cuatro operaciones que usarás casi siempre: `getItem(clave)`,
+`setItem(clave, valor)`, `removeItem(clave)` y `clear()`. Y una regla que causa la mitad de los
+errores: **solo se guardan strings**. Lo que no lo es se convierte con `String()`.
+
+<Pregunta id="formularios-storage-solo-strings" />
+
+<AntesDeSeguir>
+
+Con un `localStorage` real: ¿qué devuelve la última línea?
+
+```js
+localStorage.setItem("visitas", 5);
+const visitas = localStorage.getItem("visitas");
+console.log(visitas + 1);
+```
+
+<Respuesta>
+
+Imprime `"51"`: `setItem` convirtió el número en el string `"5"` y `getItem` devuelve un string. Con
+el `+`, un string y un número se concatenan. Para volver a tener un número hay que convertirlo al
+leer: `Number(localStorage.getItem("visitas"))`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Para objetos, el camino es `JSON.stringify` al guardar y `JSON.parse` al leer. Y ese camino tiene
+dos trampas, las dos del ticket #703.
+
+### Primera trampa: leer sin comprobar
+
+La primera lectura del ticket era `JSON.parse(localStorage.getItem("prefs"))`. Para un visitante
+nuevo, `getItem` devuelve `null`; `JSON.parse(null)` no lanza error (convierte `null` en el texto
+`"null"`) y devuelve `null`. De ahí el `Cannot read properties of null (reading 'tema')`:
+
+<Pregunta id="formularios-json-parse-null-y-corrupto" />
+
+Y el segundo usuario, tras la actualización, tenía guardado **otro formato**: lo que escribía la
+versión anterior de la app. El `JSON.parse` no fallaba, pero el resultado ya no tenía la forma que
+el código esperaba. Hay tres formas de que una lectura falle:
+
+1. **No hay nada** (`null`).
+2. **El texto no es JSON válido** (alguien lo editó a mano, una versión vieja lo guardó mal, se
+   cortó al escribir): `JSON.parse` lanza `SyntaxError`.
+3. **Es JSON válido pero con otra forma** (otra versión de la app, otra librería que usa la misma
+   clave).
+
+<AntesDeSeguir>
+
+La app espera `{ tema: "oscuro" }`, pero la versión antigua guardó un string suelto. ¿Qué vale
+`JSON.parse('"oscuro"').tema`?
+
+<Respuesta>
+
+`undefined`. `'"oscuro"'` es JSON válido (un string), así que `JSON.parse` no lanza. Pero un string
+no tiene propiedad `tema`, y acceder a ella da `undefined` sin error. El fallo aparece mucho
+después, lejos de la causa. Por eso una lectura segura **comprueba la forma** antes de usar
+el dato.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La receta, que es la del ejercicio siguiente:
+
+1. Envuelve la lectura en `try/catch`: `getItem` puede lanzar (algunos navegadores bloquean el
+   almacenamiento con ciertos ajustes de privacidad) y `JSON.parse` lanza con JSON inválido.
+2. **Valida la forma** del resultado: ¿es un objeto? ¿está el campo? ¿el valor es uno de los
+   permitidos?
+3. **Versiona** lo que guardas (`{ v: 2, tema }`): cuando cambie la forma, subes la versión y los
+   datos viejos se descartan (o se migran) en lugar de romper.
+4. Si algo falla, devuelve un **valor por defecto**. Un tema perdido es una molestia; una app en
+   blanco es un incidente.
+
+Escribir también puede fallar: al superar la cuota, `setItem` lanza una excepción, y algunos
+navegadores en modo privado restringen el almacenamiento. Una app que guarda preferencias no debe
+caerse por no poder guardarlas.
+
+### Segunda trampa: lo que JSON se come
+
+`JSON.stringify` solo entiende un subconjunto de JavaScript. Todo lo demás se pierde o se
+transforma, y tampoco se arregla al leer:
+
+<Pregunta id="formularios-json-pierde-tipos" />
+
+Una `Date` vuelve como string, un `Set` o un `Map` como un objeto vacío, y `undefined` desaparece.
+Si guardas fechas, reconstrúyelas al leer (`new Date(texto)`), y valida igual que el resto.
+
+---
+
+## Entre pestañas, entre servidor y navegador
+
+### El evento storage
+
+`localStorage` es compartido por todas las pestañas del mismo origen. Si el usuario cambia el
+tema en una pestaña, las otras podrían enterarse: el navegador dispara en ellas el evento
+**`storage`** sobre `window`. Dos detalles que se olvidan:
+
+- **No se dispara en la pestaña que hizo el cambio**, solo en las demás del mismo origen.
+- El evento trae `key` (qué clave cambió, o `null` si fue un `clear()`), `oldValue` y `newValue`.
+
+```js
+window.addEventListener("storage", (evento) => {
+  if (evento.key === "prefs") aplicarTema(evento.newValue);
+});
+```
+
+Es la forma sencilla de mantener sincronizadas las pestañas (por ejemplo, cerrar sesión en todas).
+En la práctica lo harás con una ventana de pruebas.
+
+### En el servidor no hay localStorage
+
+En Next.js (y en cualquier framework con renderizado en servidor), los componentes se ejecutan
+**dos veces**: primero en el servidor para generar el HTML inicial, y luego en el navegador, que
+"hidrata" ese HTML. Un Client Component también hace el primer paso en el servidor. Y en el
+servidor no hay `window`, ni `document`, ni `localStorage`:
+
+<Pregunta id="formularios-ssr-localstorage" />
+
+Hay un segundo problema más sutil. Aunque protegieras la lectura con `typeof window !== "undefined"`,
+el servidor pintaría el tema por defecto y el navegador el guardado, y React detectaría que el
+HTML no coincide con lo que renderiza (un error de hidratación). La solución habitual: renderizar
+**primero lo mismo** en servidor y cliente, y aplicar la preferencia **después de montar** (en un
+`useEffect`), o usar `useSyncExternalStore`, que permite dar un valor para el servidor y otro para
+el navegador. Para el tema, también se suele guardar en una cookie, que el servidor sí puede leer
+y así pintar el tema correcto desde el primer byte.
+
+<Profundiza titulo="Más allá de localStorage: IndexedDB y la Cache API">
+
+`localStorage` es **síncrono**: cada lectura y escritura bloquea el hilo principal mientras dura,
+y por eso no es sitio para datos grandes ni para guardados frecuentes. Para volúmenes grandes o
+datos estructurados, el navegador ofrece **IndexedDB**, una base de datos asíncrona que guarda
+objetos de JavaScript sin necesidad de pasarlos a texto (admite fechas, `Map`, `Set` y otros
+tipos que JSON pierde). Su API es verbosa, así que casi siempre se usa a través de una librería.
+Para respuestas de red cacheadas, está la Cache API, pensada para los service workers.
+
+</Profundiza>
+
+---
+
+## Los tres tickets, resueltos
+
+**¿Por qué se recarga la página y por qué `click` no es el evento correcto?** Porque enviar un
+formulario es navegar: el comportamiento por defecto del `form` es mandar los datos y cargar la
+respuesta como página nueva. El evento que lo dispara es `submit`, en el `form`, tanto al pulsar
+el botón como al pulsar Enter, y dentro hay que llamar a `preventDefault()`.
+
+**¿Cómo se leen los valores sin perder los repetidos y qué hay que limpiar?** Con `FormData`
+(solo entran los campos con `name`, no los `disabled`, y los checkboxes solo si están marcados),
+agrupando los nombres repetidos con `getAll` en lugar de `Object.fromEntries`, que se queda con
+el último. Y recortando cada texto con `trim()`: la validación nativa no rechaza los espacios, y de
+todos modos se repite en el servidor.
+
+**¿Por qué `localStorage` rompió la app y cómo se lee sin que pueda hacerlo?** Porque lo guardado
+es texto que no controlas: puede no existir, estar corrupto o tener la forma de otra versión. Se
+lee con `try/catch`, validando la forma, con una versión en el dato y un valor por defecto. Y
+nunca se guarda ahí lo que un atacante no debe leer.
+
+<Callout type="clave">
+Un formulario **recoge y navega**; `submit` más `preventDefault` te dejan gestionar el envío, y
+`FormData` lo lee como lo haría el navegador. El almacenamiento es un **cajón de strings** que
+puede fallar al escribir y puede traer cualquier cosa al leer: todo dato que viene de fuera del
+código se **valida** antes de confiar en él.
+</Callout>
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Escuchar `click` en el botón en lugar de `submit` en el formulario.
+- Olvidar el atributo `name`, o esperar que entren los `disabled` en `FormData`.
+- Usar `Object.fromEntries` con nombres repetidos (checkboxes, selects múltiples).
+- No recortar el texto y confiar en `required` para rechazar los espacios.
+- Guardar objetos sin `JSON.stringify` (acabas con `"[object Object]"`).
+- Leer con `JSON.parse` sin `try/catch` ni comprobar la forma, o sin valor por defecto.
+- Guardar tokens o secretos en `localStorage`: cualquier script de la página, incluido uno
+  inyectado, puede leerlos.
+- Leer `localStorage` durante el render de un componente que se ejecuta en el servidor.
+</Callout>
+
+---
+
+## Práctica: el contacto, el tema y las pestañas
+
+Los cuatro ejercicios siguen la historia. Primero el ticket #702: agrupar los valores repetidos de
+`FormData` sin perder nada y limpiar los textos.
+
+<Ejercicio id="formularios-leer-formdata" />
+
+Ahora el #701 completo: un manejador de `submit` que cancela la navegación, recorta, valida y solo
+entonces envía.
+
+<Ejercicio id="formularios-manejador-submit" />
+
+Después el #703: la lectura y la escritura de la preferencia, a prueba de claves inexistentes,
+JSON corrupto, formas antiguas y almacenamiento que lanza errores.
+
+<Ejercicio id="formularios-preferencias-seguras" />
+
+Y para cerrar, el evento `storage`, que mantiene el tema igual en todas las pestañas abiertas.
+
+<Ejercicio id="formularios-evento-storage" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si en una revisión de código ves `JSON.parse(localStorage.getItem(...))` sin más, sabes qué
+preguntar: ¿qué pasa si no existe, si está corrupto, si cambió la forma, si el almacenamiento
+falla? Sabes por qué un formulario recarga la página, por qué `submit` y no `click`, qué campos
+entran en `FormData` y cuáles no, y por qué lo que escribe el usuario se recorta y se valida
+(también en el servidor). También sabes qué guardar en cada almacén, y qué no guardar nunca en
+`localStorage`.
+
+Hasta aquí, cada pieza ha sido un escucha que lee o modifica el DOM a mano: leer un campo,
+escribir un mensaje de error, cambiar la clase del tema. Funciona mientras la pantalla sea
+pequeña. Cuando depende de mucho estado (un formulario con errores, un tema, una lista filtrada),
+esas modificaciones sueltas se desincronizan, y de ahí vienen los bugs de "la pantalla dice una
+cosa y los datos otra". Las siguientes lecciones del módulo atacan esa raíz: cómo escuchar en un
+solo sitio en vez de en cada elemento, cómo observar el DOM sin sondearlo, y cómo hacer que **el
+estado mande y la pantalla se dibuje a partir de él**, que es la idea sobre la que se construye
+React.

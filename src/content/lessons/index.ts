@@ -20,6 +20,10 @@ import { objetosYColecciones } from "./js-profundo/objetos-y-colecciones/leccion
 import { modulosYErrores } from "./js-profundo/modulos-y-errores/leccion";
 import { elDom } from "./dom-y-eventos/el-dom/leccion";
 import { eventosYPropagacion } from "./dom-y-eventos/eventos-y-propagacion/leccion";
+import { observers } from "./dom-y-eventos/observers/leccion";
+import { formulariosYAlmacenamiento } from "./dom-y-eventos/formularios-y-almacenamiento/leccion";
+import { delegacionDeEventos } from "./dom-y-eventos/delegacion-de-eventos/leccion";
+import { uiDesdeElEstado } from "./dom-y-eventos/ui-desde-el-estado/leccion";
 
 /**
  * Registro de lecciones. Cada lección vive en
@@ -42,6 +46,10 @@ export const lessons: readonly LessonDef[] = [
   modulosYErrores,
   elDom,
   eventosYPropagacion,
+  observers,
+  formulariosYAlmacenamiento,
+  delegacionDeEventos,
+  uiDesdeElEstado,
   eventLoop,
   promesas,
   asyncAwait,
@@ -54,7 +62,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m02", "m03", "m05"];
+export const publishedModules: readonly string[] = ["m02", "m03", "m04", "m05"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);

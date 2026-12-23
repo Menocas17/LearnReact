@@ -51,7 +51,7 @@ especificación la mantiene el WHATWG junto con HTML. Lo que importa para ti es 
 La imagen de esta lección es **el plano y la maqueta**. El HTML que descargas es el plano; el DOM
 es la maqueta que el navegador construye a partir de él. Lo que se ve en pantalla es la maqueta.
 Cuando tu script cambia algo, **cambia la maqueta**, no el plano: el archivo HTML sigue igual.
-(Por eso "Ver código fuente" y la pestaña Elements de las devtools casi nunca coinciden después de
+(Por eso "Ver código fuente" y la pestaña Elements de las devtools pueden diferir mucho después de
 que un script ha trabajado.)
 
 ```html
@@ -288,7 +288,7 @@ texto del comentario **se interpreta como HTML**. Cualquier lector puede escribi
 
 El navegador intenta cargar la imagen `x`, falla y ejecuta el manejador `onerror`. Se llama
 **XSS** (*cross-site scripting*): código de otra persona ejecutándose con los permisos de tu
-página, y por tanto con acceso a sus cookies y a lo que el usuario vea. Una curiosidad que
+página, y por tanto con acceso a las cookies que no sean HttpOnly y a lo que el usuario vea. Una curiosidad que
 confunde a casi todo el mundo: si el comentario fuera `<script>alert(1)</script>`, **no** se
 ejecutaría al asignarlo con `innerHTML` (los navegadores no ejecutan los `<script>` insertados
 así), pero eso no te salva: basta con un manejador de evento en cualquier otro elemento.

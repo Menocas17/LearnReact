@@ -109,7 +109,7 @@ b.innerHTML = "<b>hola</b>";
     ),
     correct: "b",
     explanation:
-      "Los <script> insertados mediante innerHTML no se ejecutan (el navegador los ignora), pero un manejador de evento como onerror en un <img> sí: la imagen falla al cargar y se ejecuta el código. Por eso no basta con \"quitar los script\": hay que usar textContent con datos que no son tuyos.",
+      "Los <script> insertados mediante innerHTML no se ejecutan (el navegador los inserta, pero no los ejecuta), pero un manejador de evento como onerror en un <img> sí: la imagen falla al cargar y se ejecuta el código. Por eso no basta con \"quitar los script\": hay que usar textContent con datos que no son tuyos.",
   },
   {
     id: "dom-jsx-escapa",

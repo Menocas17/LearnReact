@@ -20,6 +20,10 @@ import ObjetosYColecciones from "./js-profundo/objetos-y-colecciones/leccion.mdx
 import ModulosYErrores from "./js-profundo/modulos-y-errores/leccion.mdx";
 import ElDom from "./dom-y-eventos/el-dom/leccion.mdx";
 import EventosYPropagacion from "./dom-y-eventos/eventos-y-propagacion/leccion.mdx";
+import Observers from "./dom-y-eventos/observers/leccion.mdx";
+import FormulariosYAlmacenamiento from "./dom-y-eventos/formularios-y-almacenamiento/leccion.mdx";
+import DelegacionDeEventos from "./dom-y-eventos/delegacion-de-eventos/leccion.mdx";
+import UiDesdeElEstado from "./dom-y-eventos/ui-desde-el-estado/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -43,6 +47,10 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "js-profundo/modulos-y-errores": () => <ModulosYErrores />,
   "dom-y-eventos/el-dom": () => <ElDom />,
   "dom-y-eventos/eventos-y-propagacion": () => <EventosYPropagacion />,
+  "dom-y-eventos/observers": () => <Observers />,
+  "dom-y-eventos/formularios-y-almacenamiento": () => <FormulariosYAlmacenamiento />,
+  "dom-y-eventos/delegacion-de-eventos": () => <DelegacionDeEventos />,
+  "dom-y-eventos/ui-desde-el-estado": () => <UiDesdeElEstado />,
   "asincronia/event-loop": () => <EventLoop />,
   "asincronia/promesas": () => <Promesas />,
   "asincronia/async-await": () => <AsyncAwait />,
