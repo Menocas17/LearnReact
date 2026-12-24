@@ -84,6 +84,11 @@ test("varios archivos con imports", async () => {
     expect(calls).toEqual([]);
   });
 
+  test("un import relativo inexistente da un error claro", async () => {
+    const r = await runWithBrowserRunner({ "/a.test.ts": `import { x } from "./nada"; test("x", () => x);` });
+    expect(r.error).toContain('no existe el archivo importado "./nada"');
+  });
+
   test("sin env, un ejercicio TS da un error claro", async () => {
     const { runTestFiles } = await import("./core");
     const r = await runTestFiles(

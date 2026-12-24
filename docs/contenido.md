@@ -90,6 +90,89 @@ referencia. Modelo de referencia: `src/content/lessons/asincronia/event-loop/lec
 - Citas con `>` para reglas memorables o el texto de un ticket; `---` para separar actos.
 - Dentro de un componente, deja líneas en blanco alrededor del Markdown que contiene.
 
+## Ejercicios TypeScript y React
+
+Un ejercicio es JavaScript puro por defecto. Para los módulos de TypeScript (m07, m08) y React
+(m10-m13) basta con usar las extensiones `.ts`, `.tsx` o `.jsx` en `starter`, `solution` y `tests`
+(y, opcionalmente, `language: "ts" | "tsx"` en el `ExerciseDef`, solo informativo). El mismo
+runner (`src/lib/test-runner/core.ts`) se ejecuta en el Web Worker del navegador y en el validador
+(`pnpm validate:content`), así que el veredicto es el mismo; los ejercicios con TS/TSX no pasan por
+Vitest (solo JS puro lo hace).
+
+**Cómo se ejecuta.** Los `.ts/.tsx/.jsx` se transpilan con sucrase (borra tipos y compila JSX, JSX
+automático) y se cargan como módulos; los `.js` se ejecutan tal cual. Los tests son archivos
+`*.test.ts` / `*.test.tsx` con los globals `describe/test/it/expect/beforeEach/afterEach`. Los imports
+relativos admiten `./x`, `./x.js` o `./x.ts`. No se admiten otros módulos que los de la lista
+siguiente; `namespace` con fusión y `const enum` entre archivos no están soportados por sucrase.
+
+| Import en el código o los tests | Qué es |
+| --- | --- |
+| `react`, `react/jsx-runtime` | React 19 del proyecto (misma instancia para todo el ejercicio) |
+| `react-dom/server` | `renderToStaticMarkup`, `renderToString`: componentes sin interacción |
+| `react-dom/client`, `react-dom` | para quien quiera montar a mano |
+| `learnreact/dom` | mini DOM (linkedom) + `act`: `render`, `renderHook` |
+
+**API de tests (A: TS con tipos borrados).** Solo es TypeScript normal; los tests ejecutan el
+código resultante.
+
+**API de tests (B: comprobación de tipos).** Compilador real de TypeScript (strict, ES2022, sin
+`@types`) sobre un sistema de archivos virtual. Todas son asíncronas (se esperan con `await`; si se
+olvida el `await`, el test falla igualmente):
+
+- `await expectNoTypeErrors(código | ficheros, { dom?, strict? })`
+- `await expectTypeError(código | ficheros, 2322)` (pasa si hay un error con ese código TS)
+- `await diagnostics(código | ficheros)` → `[{ code, message, line, file }]`
+- `studentFiles()` → los archivos del alumno (sin tests) para pasarlos a lo anterior. `código` es
+  un string (archivo `/main.ts`) y `ficheros` un `{ "/a.ts": "…" }`.
+- `dom: true` añade `lib.dom` (window, document…). Los `.tsx` no se pueden comprobar con tipos
+  (no hay `@types/react` en el sandbox): para React usa pruebas de ejecución.
+
+**API de tests (C: React).**
+
+```tsx
+import { renderToStaticMarkup } from "react-dom/server";
+import { render, renderHook } from "learnreact/dom";
+import { Counter } from "./counter";
+
+test("render inicial", () => {
+  expect(renderToStaticMarkup(<Counter initial={5} />)).toBe("<button>Contador: 5</button>");
+});
+test("interacción", async () => {
+  const view = await render(<Counter />); // { container, text(), html(), query(sel), click(sel), type(sel, v), rerender, unmount }
+  await view.click("button");
+  expect(view.text()).toBe("Contador: 1");
+});
+test("hook", async () => {
+  const { result, act } = await renderHook(() => useToggle());
+  await act(() => result.current[1]());
+  expect(result.current[0]).toBe(true);
+});
+```
+
+Prefiere `renderToStaticMarkup` (sin estado, rápido y sin DOM) y `learnreact/dom` solo cuando el
+ejercicio necesite clics, escribir o efectos.
+
+**Decisión y coste (gzip, build de producción).** Todo se importa de forma perezosa dentro del
+Worker; una página o un ejercicio JS no descarga nada de esto (comprobado en la pestaña Network).
+
+| Pieza | Cuándo se carga | gzip |
+| --- | --- | --- |
+| sucrase (transpilador) | ejercicio con .ts/.tsx/.jsx | ~45 KB |
+| react-dom/server | el código importa `react-dom/server` | ~61 KB |
+| react-dom/client + linkedom | el código importa `learnreact/dom` | ~215 KB |
+| typescript (compilador) + lib ES2022 (`/ts-libs/es2022`) | el test usa `diagnostics`/`expectTypeError`/`expectNoTypeErrors` | ~970 KB + ~51 KB |
+| lib.dom (`/ts-libs/dom`) | opción `dom: true` | ~270 KB |
+
+Se descartó transpilar con `typescript` (`transpileModule`, 1 MB solo para borrar tipos), esbuild-wasm
+(~3 MB) y Babel (más pesado que sucrase); el compilador solo se carga cuando hace falta comprobar
+tipos. React no se descarga de la red: va empaquetado desde la dependencia del proyecto. Tiempos
+medidos con Chromium (dev, servidor caliente): JS puro ~150 ms, TS sin tipos ~220 ms, con
+comprobación de tipos ~830 ms la primera vez y ~400 ms las siguientes, React con `learnreact/dom`
+~880 ms la primera y ~270 ms después.
+
+Los ejemplos reales de cada modalidad están en `src/content/lessons/_ejemplos/ejercicios.ts` (no
+publicados; los ejecutan `src/lib/test-runner/core.test.ts` y el validador). Cópialos como plantilla.
+
 ## Flujo para un módulo nuevo
 
 1. Revisar el estado del alumno (mapa de conceptos) para adaptar la profundidad.
