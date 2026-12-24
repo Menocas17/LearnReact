@@ -53,6 +53,22 @@ import FormulariosYAccesibilidad from "./html-css-accesibilidad/formularios-y-ac
 import CascadaYBoxModel from "./html-css-accesibilidad/cascada-y-box-model/leccion.mdx";
 import FlexboxYGrid from "./html-css-accesibilidad/flexbox-y-grid/leccion.mdx";
 import ResponsiveYVariables from "./html-css-accesibilidad/responsive-y-variables/leccion.mdx";
+import ModeloMentalYJsx from "./react-fundamentos/modelo-mental-y-jsx/leccion.mdx";
+import ComponentesYProps from "./react-fundamentos/componentes-y-props/leccion.mdx";
+import RenderizadoCondicionalYListas from "./react-fundamentos/renderizado-condicional-y-listas/leccion.mdx";
+import EventosYUsestate from "./react-fundamentos/eventos-y-usestate/leccion.mdx";
+import EstadoInmutableYPureza from "./react-fundamentos/estado-inmutable-y-pureza/leccion.mdx";
+import FormulariosControlados from "./react-fundamentos/formularios-controlados/leccion.mdx";
+import LevantarYEstructurarElEstado from "./react-fundamentos/levantar-y-estructurar-el-estado/leccion.mdx";
+import RenderYCommit from "./react-a-fondo/render-y-commit/leccion.mdx";
+import ReconciliacionYStrictmode from "./react-a-fondo/reconciliacion-y-strictmode/leccion.mdx";
+import UseeffectYClosuresObsoletas from "./react-a-fondo/useeffect-y-closures-obsoletas/leccion.mdx";
+import NoNecesitasUnEfectoYFetch from "./react-a-fondo/no-necesitas-un-efecto-y-fetch/leccion.mdx";
+import RefsYLayoutEffect from "./react-a-fondo/refs-y-layout-effect/leccion.mdx";
+import ReducersYContext from "./react-a-fondo/reducers-y-context/leccion.mdx";
+import CustomHooksYReglasDeHooks from "./react-a-fondo/custom-hooks-y-reglas-de-hooks/leccion.mdx";
+import ErrorBoundariesYPortals from "./react-a-fondo/error-boundaries-y-portals/leccion.mdx";
+import StoresExternosYMemoizacion from "./react-a-fondo/stores-externos-y-memoizacion/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -100,6 +116,22 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "tooling-profesional/vitest-y-depuracion": () => <VitestYDepuracion />,
   "tooling-profesional/dependencias-y-variables-de-entorno": () => <DependenciasYVariablesDeEntorno />,
   "tooling-profesional/ci-con-github-actions": () => <CiConGithubActions />,
+  "react-fundamentos/modelo-mental-y-jsx": () => <ModeloMentalYJsx />,
+  "react-fundamentos/componentes-y-props": () => <ComponentesYProps />,
+  "react-fundamentos/renderizado-condicional-y-listas": () => <RenderizadoCondicionalYListas />,
+  "react-fundamentos/eventos-y-usestate": () => <EventosYUsestate />,
+  "react-fundamentos/estado-inmutable-y-pureza": () => <EstadoInmutableYPureza />,
+  "react-fundamentos/formularios-controlados": () => <FormulariosControlados />,
+  "react-fundamentos/levantar-y-estructurar-el-estado": () => <LevantarYEstructurarElEstado />,
+  "react-a-fondo/render-y-commit": () => <RenderYCommit />,
+  "react-a-fondo/reconciliacion-y-strictmode": () => <ReconciliacionYStrictmode />,
+  "react-a-fondo/useeffect-y-closures-obsoletas": () => <UseeffectYClosuresObsoletas />,
+  "react-a-fondo/no-necesitas-un-efecto-y-fetch": () => <NoNecesitasUnEfectoYFetch />,
+  "react-a-fondo/refs-y-layout-effect": () => <RefsYLayoutEffect />,
+  "react-a-fondo/reducers-y-context": () => <ReducersYContext />,
+  "react-a-fondo/custom-hooks-y-reglas-de-hooks": () => <CustomHooksYReglasDeHooks />,
+  "react-a-fondo/error-boundaries-y-portals": () => <ErrorBoundariesYPortals />,
+  "react-a-fondo/stores-externos-y-memoizacion": () => <StoresExternosYMemoizacion />,
   "web-y-herramientas/http-y-el-navegador": () => <HttpYElNavegador />,
   "web-y-herramientas/devtools-y-terminal": () => <DevtoolsYTerminal />,
   "web-y-herramientas/git-y-github": () => <GitYGithub />,

@@ -57,6 +57,22 @@ import { viteEslintYPrettier } from "./tooling-profesional/vite-eslint-y-prettie
 import { vitestYDepuracion } from "./tooling-profesional/vitest-y-depuracion/leccion";
 import { dependenciasYVariablesDeEntorno } from "./tooling-profesional/dependencias-y-variables-de-entorno/leccion";
 import { ciConGithubActions } from "./tooling-profesional/ci-con-github-actions/leccion";
+import { modeloMentalYJsx } from "./react-fundamentos/modelo-mental-y-jsx/leccion";
+import { componentesYProps } from "./react-fundamentos/componentes-y-props/leccion";
+import { renderizadoCondicionalYListas } from "./react-fundamentos/renderizado-condicional-y-listas/leccion";
+import { eventosYUsestate } from "./react-fundamentos/eventos-y-usestate/leccion";
+import { estadoInmutableYPureza } from "./react-fundamentos/estado-inmutable-y-pureza/leccion";
+import { formulariosControlados } from "./react-fundamentos/formularios-controlados/leccion";
+import { levantarYEstructurarElEstado } from "./react-fundamentos/levantar-y-estructurar-el-estado/leccion";
+import { renderYCommit } from "./react-a-fondo/render-y-commit/leccion";
+import { reconciliacionYStrictmode } from "./react-a-fondo/reconciliacion-y-strictmode/leccion";
+import { useeffectYClosuresObsoletas } from "./react-a-fondo/useeffect-y-closures-obsoletas/leccion";
+import { noNecesitasUnEfectoYFetch } from "./react-a-fondo/no-necesitas-un-efecto-y-fetch/leccion";
+import { refsYLayoutEffect } from "./react-a-fondo/refs-y-layout-effect/leccion";
+import { reducersYContext } from "./react-a-fondo/reducers-y-context/leccion";
+import { customHooksYReglasDeHooks } from "./react-a-fondo/custom-hooks-y-reglas-de-hooks/leccion";
+import { errorBoundariesYPortals } from "./react-a-fondo/error-boundaries-y-portals/leccion";
+import { storesExternosYMemoizacion } from "./react-a-fondo/stores-externos-y-memoizacion/leccion";
 
 export const lessons: readonly LessonDef[] = [
   tiposYCoercion,
@@ -113,6 +129,22 @@ export const lessons: readonly LessonDef[] = [
   vitestYDepuracion,
   dependenciasYVariablesDeEntorno,
   ciConGithubActions,
+  modeloMentalYJsx,
+  componentesYProps,
+  renderizadoCondicionalYListas,
+  eventosYUsestate,
+  estadoInmutableYPureza,
+  formulariosControlados,
+  levantarYEstructurarElEstado,
+  renderYCommit,
+  reconciliacionYStrictmode,
+  useeffectYClosuresObsoletas,
+  noNecesitasUnEfectoYFetch,
+  refsYLayoutEffect,
+  reducersYContext,
+  customHooksYReglasDeHooks,
+  errorBoundariesYPortals,
+  storesExternosYMemoizacion,
 ];
 
 /**
@@ -120,7 +152,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09"];
+export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);

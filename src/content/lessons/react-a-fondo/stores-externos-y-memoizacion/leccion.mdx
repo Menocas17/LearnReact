@@ -1,0 +1,395 @@
+## Una campana congelada y una lista que va a trompicones
+
+Dos tickets caen en el mismo sprint:
+
+> **#901 — "La campana de notificaciones no se actualiza".** La campana del encabezado muestra 3.
+> Entran dos notificaciones nuevas por el canal en tiempo real y sigue mostrando 3. Si abres el menú
+> o cambias de pestaña, salta a 5.
+
+> **#902 — "La lista de tareas va a trompicones".** En el tablero hay cientos de filas. Cada vez que
+> alguien pulsa "Notas" (un contador del panel) o marca una tarea, la lista entera parece repintarse.
+> Un compañero ya "puso `useCallback` en todo" y no mejoró nada.
+
+La campana lee un store que vive fuera de React:
+
+```tsx
+import { notificaciones } from "./notificaciones"; // un objeto con getState() y subscribe()
+
+function Campana() {
+  return <span>{notificaciones.getState().sin_leer}</span>;
+}
+```
+
+Y la lista tiene este aspecto:
+
+```tsx
+function Lista({ tareas }: { tareas: Tarea[] }) {
+  const [hechas, setHechas] = useState<number[]>([]);
+  const [notas, setNotas] = useState(0);
+  const alternar = useCallback((id: number) => { /* usa hechas */ }, [hechas]);
+  return tareas.map((t) => <Fila key={t.id} tarea={t} onToggle={alternar} />);
+}
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué la campana se queda con el valor viejo, y cómo lee React un store que no es suyo?
+2. ¿Qué es el "tearing", y qué exige `useSyncExternalStore` al store para evitarlo?
+3. ¿Cuándo vuelve a renderizar un componente que está en `memo`, y qué hace que `memo` no sirva de nada?
+4. ¿Por qué el `useCallback` del compañero no mejoró nada, y cómo se comprueba?
+
+---
+
+## Trasfondo: dos APIs, dos épocas
+
+`React.memo` llegó en React 16.6 (23 de octubre de 2018). El anuncio la presenta como el equivalente,
+para componentes de función, de lo que `PureComponent` y `shouldComponentUpdate` hacían para las
+clases: un componente que "solo se vuelve a renderizar si cambian las props".
+
+`useSyncExternalStore` llegó con React 18 (el anuncio es del 29 de marzo de 2022) y su descripción
+oficial es muy concreta: un hook "que permite a los stores externos soportar lecturas concurrentes
+forzando que sus actualizaciones sean síncronas", que elimina la necesidad de `useEffect` en las
+suscripciones a datos externos y que está pensado para bibliotecas (el anuncio dice que está pensado
+"para ser usado por librerías, no por código de aplicación").
+
+## La libreta de React
+
+Las dos mitades de la lección comparten una sola imagen. **React lleva una libreta** donde apunta lo
+último que vio y, cuando tiene que decidir si algo cambió, **compara con `Object.is`**: misma carpeta
+física, igual; carpeta distinta, aunque tenga el mismo contenido, distinta.
+
+- En la primera parte, la libreta guarda la última **foto** (snapshot) del store externo. Si la foto
+  nueva es la misma carpeta, no hay nada que repintar.
+- En la segunda, la libreta guarda las últimas **props** de cada componente en `memo`.
+
+Casi todos los fallos de la lección son fallos de identidad: dos cosas iguales a la vista, pero
+carpetas distintas para `Object.is`. La imagen tiene un límite: la libreta responde a "¿cambió?",
+no a "¿cuánto cuesta renderizar?" (eso se mide, como verás).
+
+---
+
+## Leer un store que no es de React
+
+### Por qué la campana se queda congelada
+
+React vuelve a renderizar un componente cuando cambia su estado, sus props o un contexto. Un objeto
+externo no es ninguna de las tres cosas: puede cambiar sin que React se entere. Un componente que lo
+lee en el cuerpo del render muestra una foto que envejece en cuanto alguien escribe en el store.
+
+<Pregunta id="uses-lectura-directa" />
+
+### La solución a medias: copiar en un estado
+
+El parche habitual es suscribirse en un efecto y copiar el valor en `useState`. react.dev lo muestra,
+con la etiqueta "Not ideal", en su guía "You might not need an Effect": un `useEffect` que llama a
+`setState` desde los oyentes y se desuscribe en la limpieza. Funciona, pero React tiene un hook
+pensado para esto, que la documentación llama "less error-prone" que sincronizar a mano datos mutables
+con el estado de React.
+
+```tsx
+const valor = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot?);
+```
+
+- `subscribe(callback)`: se suscribe al store y devuelve la función que cancela la suscripción. Cuando
+  el store cambia, debe llamar a `callback`; eso hace que React vuelva a llamar a `getSnapshot` y, si
+  hace falta, a renderizar.
+- `getSnapshot()`: devuelve la foto actual del dato que necesita el componente.
+- `getServerSnapshot()` (opcional): la foto inicial, usada **solo** al renderizar en el servidor y
+  al hidratar. Debe ser la misma en servidor y cliente.
+
+<Callout type="nota">
+
+La propia documentación recomienda, cuando se pueda, usar `useState` y `useReducer`: dice que
+`useSyncExternalStore` es útil sobre todo para integrarse con código que no es de React (bibliotecas de
+estado externas, APIs del navegador como `navigator.onLine`).
+
+</Callout>
+
+### Las dos reglas de la foto
+
+Una foto fiable cumple dos condiciones, que son la libreta en acción:
+
+1. **Si el store no cambió, `getSnapshot` devuelve la misma carpeta** (el mismo valor según `Object.is`).
+   Si devuelve un objeto nuevo en cada llamada, React cree que cambió siempre.
+2. **La foto debe ser inmutable.** Si el store muta un objeto, la carpeta es la misma y React no ve
+   el cambio. La documentación lo pide así: devuelve un snapshot nuevo cuando el dato cambie y el
+   último, guardado, mientras no cambie.
+
+<AntesDeSeguir>
+
+Un store con `estado = { n: 0 }`. Guardas `foto = getSnapshot()`, después el store hace `estado.n += 1`
+(mutando). ¿Cuánto vale `Object.is(foto, getSnapshot())`? ¿Y `foto.n`?
+
+<Respuesta>
+
+`true` y `1`. El objeto es el mismo: `foto` no es una copia, apunta al mismo objeto mutado. React, que
+compara por identidad, concluiría que "no hay cambios" aunque el contenido sí cambió. Para que React
+vea el cambio, el store debe **reemplazar** el estado por un objeto nuevo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="uses-inmutable" />
+
+<Pregunta id="uses-snapshot-nuevo" />
+
+### Suscribirse bien
+
+`subscribe` también se compara por identidad: si pasas una función distinta en un re-render, React
+cancela la suscripción anterior y se suscribe con la nueva. Una flecha escrita dentro del componente
+es una función distinta en cada render. La solución que da la documentación: declarar `subscribe`
+fuera del componente, o memoizarla con `useCallback` si depende de props.
+
+<Pregunta id="uses-subscribe-inline" />
+
+Para leer solo una parte del store, `getSnapshot` puede devolver un valor derivado (un "selector"):
+React compara el valor seleccionado, no todo el estado.
+
+<Pregunta id="uses-selector-primitivo" />
+
+### En el servidor
+
+El tercer argumento solo importa con renderizado en servidor e hidratación. Si el componente se
+renderiza en el servidor y se omite, la documentación avisa de que se lanza un error: en las pruebas
+de esta lección, `renderToString` lanzó "Missing getServerSnapshot, which is required for
+server-rendered content".
+
+<Pregunta id="uses-servidor" />
+
+### El «tearing»
+
+Queda el porqué del hook. El grupo de trabajo de React 18 define el **tearing** como una
+inconsistencia visual: una interfaz que muestra varios valores para el mismo estado. Con un renderizado
+síncrono no puede pasar (React no suelta el control hasta acabar). El renderizado concurrente **sí
+cede el control** a mitad de camino y, durante la pausa, un clic puede cambiar el store; los
+componentes pintados antes y después de la pausa muestran valores distintos.
+
+<Pregunta id="uses-tearing" />
+
+React no reproduce esto en tu máquina con un store de 3 componentes, pero la regla de diseño es
+clara: un dato externo mutable debe leerse con `useSyncExternalStore`, que cuida de que todo lo que
+esté en pantalla refleje la misma versión del store. La doc lo detalla en una advertencia:
+si el store muta durante una actualización no bloqueante (una transición), React vuelve a llamar a
+`getSnapshot` justo antes de aplicar los cambios al DOM y, si el valor difiere, **reinicia** la
+actualización de forma bloqueante.
+
+<Profundiza titulo="Lo que la documentación desaconseja">
+
+Una consecuencia de que las actualizaciones del store sean síncronas: no pueden marcarse como
+transiciones. Por eso react.dev desaconseja **suspender** el renderizado en función de un valor que
+viene de `useSyncExternalStore` (por ejemplo, llamar a `use(fetchItem(idSeleccionado))` con un id del
+store, o renderizar un componente `lazy` según ese valor): una mutación del store dispararía el
+`Suspense` más cercano y sustituiría lo ya pintado por un indicador de carga.
+
+</Profundiza>
+
+<Callout type="clave">
+
+`useSyncExternalStore(subscribe, getSnapshot)` exige tres cosas al store: avisar con `subscribe`
+(declarada fuera del render), devolver snapshots **inmutables** y devolver la **misma** foto mientras
+no cambie. Es una herramienta de integración: para estado propio, `useState`/`useReducer`.
+
+</Callout>
+
+---
+
+## Memoizar: cuándo sirve y cuándo no
+
+### Primero, qué es un re-render
+
+Re-renderizar es llamar otra vez a la función del componente para calcular lo que debería verse.
+No es lo mismo que actualizar el DOM: según react.dev, "React solo cambia los nodos del DOM si hay
+diferencias entre renderizados", y no toca el DOM si el resultado es igual al anterior. Un re-render
+inútil cuesta tiempo de CPU (la función se ejecuta), no cambios en la página. Eso solo importa si la
+función es cara o si hay cientos de ellas.
+
+`memo` pregunta a la libreta antes de renderizar: "¿las props son las mismas que la última vez, según
+`Object.is`, una por una?". Si lo son, React usa el resultado anterior.
+
+### Medimos por conteo
+
+En vez de fiarte de la intuición, cuenta. Con React 19.3 montamos una lista de 20 filas, cada una
+sumaba uno a un contador al ejecutarse, y apuntamos cuántas filas se ejecutaron después de cada acción
+(el contador "Notas" es un estado del padre sin relación con las filas):
+
+| Variante | Montar | Pulsar «Notas» | Marcar una tarea |
+|---|---|---|---|
+| Sin `memo` | 20 | 20 | 20 |
+| `memo` + función nueva en cada render | 20 | 20 | 20 |
+| `memo` + `useCallback` con dependencia `[hechas]` | 20 | 0 | 20 |
+| `memo` + `useCallback` con actualización funcional y `[]` | 20 | 0 | 1 |
+
+Lo que miden estas cifras son **ejecuciones del render** en un entorno de pruebas (React real, con
+un DOM de pruebas); no son milisegundos ni afirmaciones sobre un navegador real. Para tiempos,
+react.dev recomienda `console.time` alrededor del cálculo (a partir de "1ms" empieza a importar),
+pruebas con la CPU ralentizada y medir con una build de producción; y el Profiler de React DevTools
+para encontrar qué componente merece la pena memoizar.
+
+Las cuatro filas cuentan una historia:
+
+- Sin `memo` no hay nada que comparar: cada render del padre ejecuta todas las filas.
+- Con `memo`, pero una función nueva en cada render, la libreta ve una carpeta distinta cada vez.
+  `memo` no ayuda.
+- Con `useCallback` y `[hechas]`, la función es estable mientras no cambie `hechas`, así que
+  «Notas» ya no toca las filas. Pero marcar una tarea cambia `hechas`, cambia la función y todas las
+  filas se renderizan: es el ticket #902 con `useCallback` "por todas partes".
+- Con la forma funcional (`setHechas((actuales) => …)`) la función no lee `hechas`, vale `[]` y solo
+  se renderiza la fila que cambió.
+
+<Pregunta id="memo-objeto-inline" />
+
+<Pregunta id="memo-callback" />
+
+### Qué hace cada herramienta
+
+- **`memo(Componente)`**: se salta el render si las props son iguales (`Object.is` una a una).
+- **`useMemo(calcular, deps)`**: guarda el **resultado** de un cálculo entre renders.
+- **`useCallback(fn, deps)`**: guarda **la función** (equivale a `useMemo(() => fn, deps)`). No evita
+  crearla: la función se crea en cada render y React devuelve la guardada si las dependencias no
+  cambiaron.
+
+react.dev describe cuándo valen la pena: `useMemo` cuando el cálculo es claramente lento y sus
+dependencias cambian poco, cuando el valor se pasa a un componente en `memo`, o cuando es dependencia
+de otro hook; `useCallback` cuando la función se pasa a un componente en `memo` o es dependencia de
+otro hook; y `memo` cuando el componente se renderiza a menudo con las mismas props y su render es
+caro. En el resto de casos no aporta. Su balance: memoizar de más no suele hacer daño, pero ensucia
+el código y puede no servir de nada: **un solo valor que siempre es nuevo rompe la memoización de
+todo el componente**.
+
+<AntesDeSeguir>
+
+`Fila` está en `memo` y no tiene props de tipo función. El padre pasa `datos={{ id: 1 }}` (un literal
+nuevo en cada render). ¿Cómo lo arreglas sin tocar `Fila`?
+
+<Respuesta>
+
+Pasando valores primitivos (`id={1}`), declarando el objeto fuera del componente si es constante, o
+memoizándolo con `useMemo(() => ({ id: 1 }), [])`. En su apartado de cómo minimizar los cambios de
+props, react.dev muestra la primera como mejor opción que memoizar el objeto: mejor `id={1}` que
+`useMemo`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Dos cosas que memo no corta
+
+`memo` solo compara props. Un componente memoizado **se vuelve a renderizar** cuando cambia su propio
+estado o un contexto que usa.
+
+<Pregunta id="memo-contexto" />
+
+### Muchas veces no hace falta memo
+
+Antes de memoizar, react.dev propone cinco principios que reducen la necesidad: aceptar JSX como
+`children`, mantener el estado lo más local posible, mantener el renderizado puro, evitar efectos
+innecesarios que actualizan estado y quitar dependencias innecesarias de los efectos. El primero
+tiene una medida simple. Un contenedor que recibe sus hijos como `children` no los vuelve a ejecutar
+cuando cambia su propio estado: el elemento ya venía creado desde fuera.
+
+<AntesDeSeguir>
+
+`Panel` tiene un estado local (un contador) y renderiza `children`, que contiene un componente
+`Pesado`. Otra versión del panel, en cambio, crea `Pesado` dentro de su propio JSX. Pulsas el contador
+una vez en cada una. ¿Cuántas veces se ejecuta `Pesado` en cada versión?
+
+<Respuesta>
+
+Con `children`: **1** (solo el montaje). Dentro del JSX del panel: **2** (montaje y la pulsación).
+Comprobado con React 19.3. Mover el estado "hacia abajo" o los componentes caros "hacia afuera" da
+el mismo efecto que un `memo`, sin comparar nada.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### useMemo no es una garantía
+
+react.dev es tajante: solo debes confiar en `useMemo` como optimización de rendimiento; si tu código
+no funciona sin él, hay que arreglar primero el problema de fondo. React puede descartar el valor
+guardado (la documentación da como ejemplos editar el archivo del componente en desarrollo o suspender
+durante el montaje inicial). Además, en `StrictMode` React ejecuta tu función de cálculo **dos veces**
+para detectar impurezas (solo en desarrollo). Lo comprobamos: un `useMemo` dentro de `StrictMode` se
+ejecutó 2 veces al montar (y 1 sin él). Una función de cálculo debe ser pura y no crear efectos.
+
+### Memoización y compilador
+
+React Compiler, una herramienta de compilación que react.dev documenta como estable, memoiza
+automáticamente componentes y hooks y por eso reduce la necesidad de `memo`, `useMemo` y `useCallback`
+manuales. Sigue siendo opcional y exige código que respete las reglas de React; tiene su propia
+lección más adelante en el curso. Mientras tanto, entender la identidad en la libreta es lo que te
+permite saber qué hace el compilador por ti.
+
+<Pregunta id="memo-deps-modelo" />
+
+<Callout type="clave">
+
+Memoizar es un trato: pagas una comparación en cada render a cambio de saltarte un render caro. Solo
+compensa si las props de verdad **no cambian** (identidad estable), si el render es **caro** y si
+lo has **medido**. Antes de memoizar, mueve el estado hacia abajo o pasa `children`.
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+1. **Campana congelada.** Leía un store externo en el render: nadie avisaba a React. Con
+   `useSyncExternalStore(subscribe, getSnapshot)` y un store que reemplaza su estado (snapshots
+   inmutables y estables), la campana pasa de 3 a 5 al llegar las notificaciones.
+2. **Tearing.** Un store mutable leído con `useEffect` y `useState` puede mostrar valores distintos en
+   la misma pantalla durante un renderizado concurrente. El hook fuerza lecturas coherentes.
+3. **Cuándo renderiza un componente memoizado.** Cuando alguna prop cambia de identidad, cuando
+   cambia su estado y cuando cambia un contexto que usa. `memo` no sirve si una prop es siempre nueva.
+4. **El `useCallback` del compañero.** Tenía `[hechas]` en las dependencias, así que cada marca creaba
+   una función nueva y todas las filas se renderizaban; y ni siquiera hay `memo` en `Fila`. Se mide
+   contando renders: con `memo` en `Fila`, la forma funcional de `setHechas` y `[]`, la marca solo
+   renderiza la fila pulsada.
+
+```tsx
+const Fila = memo(function Fila({ tarea, hecha, onToggle }: FilaProps) { /* … */ });
+
+const alternar = useCallback(
+  (id: number) => setHechas((actuales) => alternarId(actuales, id)),
+  [],
+);
+```
+
+---
+
+## Práctica
+
+Empieza por la campana (#901): un store propio y su hook con `useSyncExternalStore`.
+
+<Ejercicio id="uses-ejercicio-store" />
+
+El mismo store, ahora con tipos: el tipo del estado debe llegar hasta `getState` y `setState`.
+
+<Ejercicio id="uses-ejercicio-tipos-store" />
+
+La lista del ticket #902: la meta se mide por conteo de renders.
+
+<Ejercicio id="memo-ejercicio-lista" />
+
+Y para cerrar, el modelo de la libreta: comparación con `Object.is` en `memo` y en `useMemo`. Es una
+simplificación con funciones normales, sin React.
+
+<Ejercicio id="memo-ejercicio-modelo" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes que React solo renderiza cuando cambia su estado, sus props o un contexto, y que un store
+externo necesita `subscribe` para avisar y un `getSnapshot` que devuelva fotos inmutables y estables
+(el mismo valor mientras no cambie, distinto cuando cambie). Sabes que `subscribe` va fuera del
+componente, que `getServerSnapshot` es obligatorio en el servidor y que el hook existe para evitar el
+tearing. Del lado de `memo`, sabes que compara props con `Object.is` una a una, que una función u
+objeto nuevos en cada render la anulan, que `useCallback` y `useMemo` solo aportan si alguien compara
+su resultado (un hijo en `memo` o la lista de dependencias de otro hook), que `memo` no corta el
+estado propio ni el contexto, y que antes de memoizar se mide y se prueba mover el estado.
+
+Te falta una pieza que ya viste de pasada: dos renders de `useMemo` en `StrictMode` y un efecto que se
+ejecuta dos veces. Qué comprueba **exactamente** el modo estricto, y por qué lo que parece un doble
+efecto es una prueba de pureza, es el siguiente concepto: **StrictMode**.

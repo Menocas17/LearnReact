@@ -1,0 +1,364 @@
+## El cronómetro que se queda en uno
+
+Jueves por la tarde. Dos tickets nuevos en el tablero de DevBoard:
+
+> **#1021 — "El cronómetro de la sesión se queda en 0:01".** En la vista de soporte hay un
+> contador que debería subir cada segundo mientras la sesión está abierta. Marca 1 y ahí se queda.
+
+> **#1022 — "El autoguardado guarda texto viejo".** El editor guarda automáticamente cada pocos
+> segundos, pero a veces guarda lo que escribí hace medio minuto y pierdo los últimos párrafos.
+
+El cronómetro tiene un aspecto totalmente inocente:
+
+```tsx
+function Cronometro() {
+  const [segundos, setSegundos] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setSegundos(segundos + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return <p>Sesión abierta: {segundos} s</p>;
+}
+```
+
+Un compañero ya lo intentó. Su commit se llama "fix cronómetro" y añade, justo encima de `[]`,
+un comentario: `// eslint-disable-next-line react-hooks/exhaustive-deps`. Lo único que ha
+cambiado es que el linter se calla. El cronómetro sigue en 1.
+
+Tienes cuatro preguntas que responder, y no son solo de este componente:
+
+1. ¿**Cuándo** ejecuta React un efecto, y qué hace falta para que se vuelva a ejecutar?
+2. ¿Por qué el callback del intervalo "ve" siempre el mismo `segundos`?
+3. ¿Por qué el linter protesta, y por qué callarlo es lo peor que puedes hacer?
+4. ¿Cómo se arregla, y qué cuesta cada arreglo?
+
+---
+
+## Un poco de historia: de los métodos del ciclo de vida a la sincronización
+
+Los efectos llegaron con los Hooks, estables desde React 16.8 (febrero de 2019). Antes, la lógica
+con efectos secundarios vivía en métodos de las clases con nombres de momentos del ciclo de vida:
+`componentDidMount`, `componentDidUpdate`, `componentWillUnmount`. Un `useEffect` se parece a
+ellos a primera vista, y esa semejanza es la fuente de más confusiones.
+
+La documentación actual de React insiste en dejar de pensar así. Un efecto describe una **sincronización**
+con algo externo (una conexión, una suscripción, el título de la pestaña), y esa sincronización
+solo hace dos cosas: **empezar** y, más tarde, **parar**. Según la documentación, debes fijarte en
+un único ciclo de empezar y parar cada vez: da igual si el componente se está montando,
+actualizando o desmontando. Todo lo que sigue sale de esa frase.
+
+---
+
+## Cada render es una fotografía
+
+Para esta lección usa un modelo mental: un **álbum de fotos**.
+
+**Cada render es una fotografía.** React llama a tu componente y obtiene un estado concreto, unas
+props concretas y un JSX concreto. Según la documentación, ese JSX es "una instantánea de la
+interfaz" calculada con el estado en el momento del render. Y la clave:
+
+> Cada función que creas durante un render (un manejador de clic, un callback de `setTimeout`, la
+> función de un efecto) **lleva esa fotografía en el bolsillo.**
+
+Cuando llega el siguiente render, React saca una foto nueva, pero las funciones viejas no cambian
+de bolsillo: siguen llevando la antigua. Es una *closure* de JavaScript haciendo lo que hacen todas
+las closures: recordar las variables del sitio donde nacieron. Si no recuerdas las closures, es
+buen momento para repasarlas, porque aquí son el 90 % del problema.
+
+<AntesDeSeguir>
+
+`n` vale 0. El usuario hace clic una vez. Un rato después se ejecuta el callback del `setTimeout`.
+¿Qué número recibe `avisar` y qué se ve en pantalla?
+
+```tsx
+function Boton() {
+  const [n, setN] = useState(0);
+
+  return (
+    <button
+      onClick={() => {
+        setN(n + 5);
+        setTimeout(() => avisar(n), 3000);
+      }}
+    >
+      n={n}
+    </button>
+  );
+}
+```
+
+<Respuesta>
+
+`avisar(0)` y en pantalla `n=5`.
+
+El manejador es de la foto en la que `n` valía 0. `setN(n + 5)` no modifica esa variable `n`:
+pide a React un render nuevo, con otra foto. El `setTimeout` salió del bolsillo de la foto vieja,
+así que ve 0 incluso cuando ya se pinta 5. Es el ejemplo que usa la documentación en «State as a
+Snapshot», y lo comprobamos ejecutando React.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="stale-timeout-en-manejador" />
+
+Hasta aquí no hay nada roto: un manejador de eventos debe ver el estado del render en el que el
+usuario interactuó. El problema empieza cuando una función con una foto vieja vive **mucho más
+tiempo** que su render. Y eso es, por definición, lo que hace un efecto.
+
+---
+
+## El efecto: un trabajador con la foto en la mano
+
+Imagina que la función de un efecto es un **trabajador al que das una foto y una tarea**: «con lo
+que ves en esta foto, sincroniza algo con el mundo exterior». El trabajador sale a trabajar y
+sigue trabajando con esa foto hasta que alguien lo releve.
+
+Según la documentación de `useEffect`:
+
+- React ejecuta tu función de efecto **después del commit**: cuando el render ya se ha
+  confirmado y el DOM está actualizado. Eso es lo que verás al leer el DOM dentro de un efecto.
+- Los efectos **solo se ejecutan en el cliente**: no corren al renderizar en el servidor.
+- Tras cada commit **con dependencias cambiadas**, React primero ejecuta la **limpieza** del
+  efecto anterior (con los valores viejos) y luego el efecto nuevo (con los nuevos).
+- Al desmontar, ejecuta una última vez la limpieza.
+
+<Pregunta id="efecto-despues-del-commit" />
+
+<AntesDeSeguir>
+
+¿Qué se imprime al montar con `sala="a"` y al re-renderizar después con `sala="b"`?
+
+```tsx
+function Sala({ sala }) {
+  console.log("render " + sala);
+  useEffect(() => {
+    console.log("conecta " + sala);
+    return () => console.log("desconecta " + sala);
+  }, [sala]);
+  return <p>{sala}</p>;
+}
+```
+
+<Respuesta>
+
+```
+render a
+conecta a
+render b
+desconecta a
+conecta b
+```
+
+Cada render ocurre primero. La limpieza del segundo efecto no es la de `b`: es la de `a`, la
+función que devolvió el efecto de la foto anterior, y se ejecuta con los valores de esa foto
+(`sala` vale `a` ahí dentro) justo antes de empezar el nuevo. Es el relevo del trabajador:
+el que se va entrega su tarea terminada antes de que empiece el siguiente.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Las dependencias: cuándo se cambia de trabajador
+
+Si cada render llamara a un trabajador nuevo, abrirías y cerrarías una conexión por cada pulsación
+de tecla. Las **dependencias** son la forma de decirle a React cuándo cambiar al trabajador: solo si
+alguno de los valores que el efecto lee ha cambiado.
+
+- Sin array: el efecto corre tras **cada** commit.
+- `[]`: solo tras el commit inicial (en desarrollo con StrictMode, con el ciclo extra de la
+  lección anterior).
+- `[a, b]`: tras el commit inicial y cada vez que `a` o `b` sean distintos a la vez anterior.
+
+«Distintos» significa `Object.is`: identidad, no contenido. Un número o un string iguales son el
+mismo valor; dos objetos con el mismo contenido son dos objetos distintos. (Y por la misma razón
+`NaN` se considera igual a `NaN`, y `0` distinto de `-0`.)
+
+<Pregunta id="efecto-predecir-ciclo" />
+
+<Pregunta id="efecto-dependencia-objeto-nuevo" />
+
+La regla que más se entiende mal, según la documentación sobre el ciclo de vida de los efectos
+reactivos: **no eliges tus dependencias**. Las dependencias son todos los valores reactivos que lees dentro del
+efecto. Un valor es reactivo si se calcula durante el render: props, estado y cualquier variable
+declarada en el cuerpo del componente. Lo que está fuera del componente (una constante de módulo)
+no cambia y no hace falta. Para eso existe el linter: no es un capricho de estilo, sino un
+comprobador de que el trabajador no mira nada que no le hayas avisado.
+
+También hay valores que no pueden ser dependencias. Los mutables (`ref.current`, globales como
+`location.pathname`) cambian fuera del flujo de render: aunque los pongas en el array, React no
+sabe cuándo han cambiado.
+
+<Pregunta id="efecto-ref-no-es-dependencia" />
+
+### La limpieza: cómo parar a quien se va
+
+La limpieza es la mitad del contrato. Si el efecto empieza algo, la limpieza lo para. Si no lo
+paras, el trabajador viejo sigue en marcha con su foto vieja, y es lo que explica los
+**resultados que llegan tarde**:
+
+<Pregunta id="efecto-limpieza-respuesta-vieja" />
+
+Por último, un efecto no es el sitio para todo lo que «tiene que ejecutarse»: es para lo que hay
+que hacer **porque el componente se mostró**. Las acciones que provoca una interacción concreta
+(enviar un pedido, guardar un formulario) van en el manejador del evento:
+
+<Pregunta id="efecto-vs-evento" />
+
+<Callout type="clave">
+
+**Un efecto = una sincronización con un sistema externo que empieza y para.** Se ejecuta tras el
+commit, en el cliente; sus dependencias son todos los valores reactivos que lee, comparados con
+`Object.is`; su limpieza revierte exactamente lo que empezó y se ejecuta antes del efecto
+siguiente con los valores del anterior, y al desmontar.
+
+</Callout>
+
+<Ejercicio id="react-useeffect-titulo-con-limpieza" />
+
+<Ejercicio id="react-useeffect-comparar-dependencias" />
+
+---
+
+## El cronómetro, por fin
+
+Ya tienes las piezas para el ticket #1021. Mira la foto en la que nace el efecto: es el primer
+render, `segundos` vale 0. El efecto tiene `[]` como dependencias, así que el trabajador que sale
+con esa foto nunca es relevado. Su callback dice, en cada tick, `setSegundos(0 + 1)`.
+
+Un primer tick cambia el estado a 1. El render siguiente tiene otra foto (`segundos` = 1)... pero
+el callback del intervalo sigue siendo el de la primera. Los siguientes ticks hacen `setSegundos(1)`,
+que no cambia nada.
+
+<Pregunta id="stale-predecir-foto" />
+
+<Pregunta id="stale-intervalo-vacio" />
+
+Y ahora entiendes por qué callar al linter es lo peor que puedes hacer. El linter no te
+molestaba: te estaba diciendo, literalmente, "este efecto lee `segundos` y no se lo has dicho al
+trabajador". Con el comentario el aviso desaparece, pero el cronómetro sigue roto.
+
+### Tres arreglos, con su precio
+
+**1. Poner la dependencia.** `[segundos]` hace que el efecto se vuelva a ejecutar cada vez que
+cambia `segundos`: relevo del trabajador en cada tick, con la foto nueva. Funciona. El coste:
+se destruye y se recrea el intervalo en cada tick (lo medimos: 4 llamadas a `setInterval` en 3
+ticks). Para un cronómetro es un derroche; para una conexión o una suscripción, sería abrir y
+cerrar en cada cambio.
+
+**2. Pedir el siguiente valor, no usar el viejo.** Si lo único que hace falta es «el valor siguiente
+a partir del que haya», no hace falta leer `segundos`: React te lo da con una función
+actualizadora, `setSegundos((s) => s + 1)`. Ahora el efecto no lee ningún valor reactivo, `[]`
+es correcto y el intervalo vive toda la vida del componente. La documentación de `useEffect`
+muestra exactamente este arreglo.
+
+<AntesDeSeguir>
+
+Con `setSegundos(segundos + 1)` y `[segundos]`, ¿cuántas llamadas a `setInterval` se hacen en
+total (montaje incluido) al dejar pasar 3 ticks? ¿Y con `setSegundos((s) => s + 1)` y `[]`?
+
+<Respuesta>
+
+**4 y 1.** Con `[segundos]`: una al montar y una más por cada tick (cada tick cambia `segundos`,
+se limpia el intervalo y se crea otro). Con el updater y `[]`: una sola. Lo comprobamos
+ejecutando React con temporizadores falsos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="stale-arreglo-updater" />
+
+**3. Leer lo último sin reaccionar a ello.** A veces el efecto debe leer un valor, pero cambiarlo
+no debe reiniciar la sincronización. Es el ticket #1022: el autoguardado debe guardar el último
+texto, pero no tiene sentido recrear el intervalo en cada tecla (si escribes seguido, el temporizador
+se reiniciaría una y otra vez y nunca guardaría).
+
+Para eso React ofrece los *Effect Events* con `useEffectEvent`. Según la documentación, un
+Effect Event es la parte no reactiva de tu efecto: se comporta como un manejador de eventos, siempre
+ve los últimos valores de props y estado y no hay que ponerlo en las dependencias. Se anunció en el
+blog de React 19.2 (y el hook existe en la versión 19.3 que usa este curso). Tiene reglas: solo se
+llama desde dentro de efectos, no se pasa a otros componentes ni hooks, y no sirve para esconder
+dependencias que en realidad sí deberían reiniciar el efecto. Una alternativa clásica, que
+también pasa los tests del ejercicio, es guardar el último valor en una `ref` que se actualiza en un
+efecto y leerla desde el callback.
+
+<Pregunta id="stale-use-effect-event" />
+
+<Callout type="cuidado">
+
+Nunca arregles una closure obsoleta con `eslint-disable` ni dejando fuera una dependencia que el
+efecto lee. El código que callas es el que se estropea. Si añadir la dependencia provoca un
+comportamiento que no quieres (bucles, reconexiones), el arreglo es **cambiar el efecto**: usar la
+función actualizadora, mover el cálculo dentro del efecto o separar la parte no reactiva con un
+Effect Event.
+
+</Callout>
+
+<Profundiza titulo="¿Y las closures obsoletas en un setTimeout dentro de un manejador?">
+
+Un manejador de eventos no es un efecto: no se sincroniza solo, así que no tiene dependencias ni
+se "queda viejo": simplemente ve el estado del render en que se creó, que es lo que quieres que
+vea (el usuario hizo clic en esa pantalla). Si necesitas el valor al día cuando el temporizador
+dispara, pide el valor a partir del anterior con una función actualizadora o guárdalo en una
+ref. Y sí, esto es lo mismo que le pasa a un callback de `setTimeout` o `fetch.then`: todos los
+callbacks asíncronos conservan su foto.
+
+</Profundiza>
+
+---
+
+## Los dos tickets, resueltos
+
+**#1021.** El efecto tenía `[]` pero leía `segundos`: el callback del intervalo era el del primer
+render y escribía siempre `0 + 1`. Ni `[]` con el linter silenciado ni quitar el array lo
+arreglaban bien. El arreglo mínimo es la función actualizadora:
+
+```tsx
+useEffect(() => {
+  const id = setInterval(() => setSegundos((s) => s + 1), 1000);
+  return () => clearInterval(id);
+}, []);
+```
+
+Sin `eslint-disable`, un único intervalo, y con su limpieza (bajo StrictMode, en desarrollo, el
+ciclo extra crea y destruye un intervalo y deja otro: el cronómetro sigue contando bien).
+
+**#1022.** El autoguardado leía `texto` y `onGuardar` en un efecto con `[]`: los de la primera
+foto. Poner `[texto]` recrearía el temporizador en cada tecla. La solución es un Effect Event
+(o una ref con el último valor) que el efecto llama en cada tick.
+
+Con lo que has aprendido, puedes razonar cada arreglo en lugar de aplicarlo de memoria.
+
+---
+
+## Práctica: los dos tickets, en código
+
+Los ejercicios son tus tickets: arregla el cronómetro (con el `paso` que cambia como complicación) y
+el autoguardado. Sus tests cuentan cuántos intervalos se crean y cuántos hay activos, así que una
+solución que «funciona» recreando el temporizador en cada tick no pasa.
+
+<Ejercicio id="react-closures-contador-intervalo" />
+
+<Ejercicio id="react-closures-autoguardado" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si mañana un compañero dice "el efecto usa el valor viejo" o "puse un `eslint-disable` y funcionó",
+ya sabes qué ocurre: cada render es una fotografía, el callback de un efecto lleva la de su render,
+y las dependencias son la lista de cosas que, si cambian, obligan a relevar al trabajador. Sabes
+que el efecto corre tras el commit, que su limpieza revierte lo que empezó (con los valores del
+efecto anterior), que `Object.is` decide si algo cambió, que las refs y las variables globales no
+son dependencias y que hay tres formas de arreglar un valor viejo, cada una con su precio.
+
+Queda una pregunta incómoda: acabamos de usar efectos para cosas como traer un perfil o
+reaccionar a un cambio de estado. ¿De verdad hacen falta? A veces la respuesta es que el efecto
+sobra del todo (calcular en el render, manejar en un evento), y otras que sí hace falta pero con
+cancelación y carreras bien tratadas. Esas son las siguientes lecciones: «No necesitas un efecto»
+y «Fetch en efectos».

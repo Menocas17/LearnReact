@@ -1,0 +1,333 @@
+## Un botón que se pulsa solo
+
+Llega este ticket de la tienda, con prioridad alta:
+
+> **#2318 — "Comprar se ejecuta al abrir la página, y 'Añadir 3 unidades' solo añade 1".**
+> Al entrar en la ficha de un producto, el pedido se envía sin que nadie pulse nada (y a veces
+> aparece dos veces en el registro). Además, el selector de cantidad tiene un botón "+3" que
+> debería sumar tres unidades, pero el contador solo sube de uno en uno.
+
+Abres el componente:
+
+```jsx
+function Cantidad({ producto }) {
+  const [cantidad, setCantidad] = useState(1);
+
+  function sumarTres() {
+    setCantidad(cantidad + 1);
+    setCantidad(cantidad + 1);
+    setCantidad(cantidad + 1);
+    console.log("Cantidad ahora:", cantidad);
+  }
+
+  return (
+    <div>
+      <button onClick={enviarPedido(producto.id, cantidad)}>Comprar</button>
+      <button onClick={sumarTres}>+3</button>
+      <span>{cantidad}</span>
+    </div>
+  );
+}
+```
+
+Fíjate además en el `console.log` de `sumarTres`: imprime el valor **de antes** de las llamadas
+al setter. Ni el registro ni el contador se comportan como se esperaría leyendo el código de arriba
+abajo. Cuatro preguntas que la lección va a responder:
+
+1. ¿Por qué `enviarPedido` se ejecuta sin pulsar nada?
+2. ¿Qué recibe de verdad un handler y qué puedes hacer con el evento?
+3. ¿Por qué tres `setCantidad` seguidos suman uno, y por qué el `console.log` muestra el valor viejo?
+4. ¿Qué es entonces el estado y dónde vive?
+
+---
+
+## Pasar la función, no llamarla
+
+Un evento en React es, para ti, una **prop con un nombre que empieza por `on`**: `onClick`,
+`onChange`, `onSubmit`. Le das una función y React la llama cuando ocurre el evento. Lo que
+cuenta es la palabra *le das*: dentro de las llaves de JSX hay **una expresión de JavaScript**,
+y se evalúa **cuando se renderiza el componente**, no cuando el usuario hace clic.
+
+- `onClick={comprar}`: la expresión es una referencia a la función. React la guarda y la llama
+  en el clic.
+- `onClick={() => comprar(5)}`: la expresión es una flecha nueva; no se ejecuta `comprar` hasta
+  el clic.
+- `onClick={comprar(5)}`: la expresión es una **llamada**. Se ejecuta al renderizar, y lo que
+  `comprar(5)` devuelva (casi siempre `undefined`) es lo que recibe `onClick`.
+
+<AntesDeSeguir>
+
+Dos formas de preparar la prop, una de ellas con una función que devuelve otra función. ¿Qué
+imprime esto?
+
+```js
+function saludar(nombre) {
+  console.log("hola " + nombre);
+  return () => console.log("adiós " + nombre);
+}
+
+const a = { onClick: saludar("Ana") };
+const b = { onClick: () => saludar("Luis") };
+console.log("props creadas");
+b.onClick();
+a.onClick();
+```
+
+<Respuesta>
+
+```
+hola Ana
+props creadas
+hola Luis
+adiós Ana
+```
+
+`saludar("Ana")` se ejecuta al construir `a`, así que «hola Ana» sale antes que «props creadas».
+Lo que queda guardado en `a.onClick` es el valor que devolvió. Esta forma funciona a veces
+(cuando la función devuelve otra función), y por eso es peligrosa: el efecto de «hola Ana» se
+ejecuta en cada render. `b` solo ejecuta `saludar` cuando alguien llama a `b.onClick`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="eus-llamar-vs-pasar" />
+
+El error del ticket es exactamente este. `enviarPedido(producto.id, cantidad)` se llama al
+renderizar la ficha y su resultado se pasa como `onClick`.
+
+<Pregunta id="eus-comprar-al-renderizar" />
+
+La doc de react.dev lo resume como regla: pasa la función, no la llames. Si necesitas argumentos,
+envuélvela: `onClick={() => enviarPedido(producto.id, cantidad)}`.
+
+### Qué recibe un handler
+
+Cuando React llama a tu función le pasa un **objeto de evento de React** (a veces llamado
+«evento sintético»). Sigue el mismo estándar que los eventos del DOM y corrige algunas
+inconsistencias entre navegadores; si necesitas el evento original, está en `e.nativeEvent`.
+
+<AntesDeSeguir>
+
+Un botón con este handler, ¿qué se registra al pulsarlo?
+
+```jsx
+<button onClick={(e) => log(e.type + " " + e.currentTarget.tagName)}>Guardar</button>
+```
+
+<Respuesta>
+
+```
+click BUTTON
+```
+
+`e.type` es el tipo de evento y `e.currentTarget` el elemento al que está unido el handler (aquí
+el `<button>`). Comprobado con React 19 y un DOM de pruebas.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### El clic sube por el árbol
+
+Los eventos burbujean: tras ejecutarse el handler del elemento pulsado, se ejecutan los de sus
+ancestros. Si un `<li>` seleccionable contiene un botón «Añadir», pulsar el botón dispara los dos.
+`e.stopPropagation()` corta la subida; `e.preventDefault()` es otra cosa distinta: evita la
+acción por defecto del navegador (por ejemplo, que un `<form>` recargue la página).
+
+<Pregunta id="eus-propagacion" />
+
+<Callout type="nota">
+
+Los handlers son el lugar correcto para los efectos secundarios (guardar, enviar, registrar): a
+diferencia del cuerpo del componente, no tienen por qué ser puros. Para interacciones, usa
+elementos reales (`<button>`, no `<div onClick>`): ya traen teclado y accesibilidad.
+
+</Callout>
+
+---
+
+## El estado: una película, no una variable
+
+Ahora el contador. Si escribes `let cantidad = 1` dentro del componente y la cambias en el handler,
+no pasa nada en pantalla. La doc da dos razones, y las dos importan:
+
+1. **Las variables locales no persisten entre renders**: cada render ejecuta la función de nuevo,
+   desde cero.
+2. **Cambiar una variable local no avisa a React** de que hay que renderizar.
+
+<Pregunta id="eus-variable-local" />
+
+`useState` arregla las dos cosas: conserva el valor entre renders y, al llamar a su setter, pide
+a React un render nuevo. Devuelve un par `[valor, setValor]`.
+
+Para pensar en esto usaremos una sola imagen: **una película**. Cada **render es un fotograma**:
+una copia del componente donde los valores ya están decididos, con sus botones y sus handlers
+dibujados en ese fotograma. El **estado vive fuera**, en una estantería de React (la doc usa casi
+esa imagen); cuando React va a proyectar un fotograma, le da a tu función **la copia del estado de
+ese momento**. Y la película no avanza sola: solo pasa al siguiente fotograma cuando alguien pide
+uno nuevo, que es lo que hace el setter.
+
+La imagen tiene un límite honesto: React puede **omitir** un fotograma (por ejemplo, si pides
+poner el mismo valor que ya hay, usa `Object.is` para comparar), y puede juntar varias peticiones
+en un solo fotograma, algo que veremos en la lección de batching.
+
+Dos cosas de esta imagen que conviene fijar ya:
+
+- **Cada copia en pantalla es una película distinta.** El estado es local a cada instancia, no a
+  la función ni al sitio del código.
+- **Los hooks se identifican por el orden de llamada**, no por un nombre. Por eso solo se llaman
+  en el nivel superior del componente, nunca dentro de `if` o bucles (React lo detecta y falla con
+  «Rendered more hooks than during the previous render»).
+
+<Pregunta id="eus-dos-instancias" />
+
+### El valor no cambia dentro del fotograma
+
+Esta es la idea clave de la lección. En un fotograma, `cantidad` es **una constante**. Llamar a
+`setCantidad(5)` no cambia `cantidad` en la función que se está ejecutando: **pide un fotograma
+nuevo** donde valdrá 5.
+
+Si ahora vuelves al `sumarTres` del ticket, en el fotograma donde `cantidad` es 1 el handler es
+`setCantidad(1 + 1)` tres veces: el resultado es 2, no 4. Un solo +1.
+
+<AntesDeSeguir>
+
+Cada vuelta de este bucle crea una constante nueva y una función que la recuerda. ¿Qué imprime?
+
+```js
+const fotos = [];
+for (let i = 0; i < 3; i++) {
+  const n = i * 10;
+  fotos.push(() => n);
+}
+console.log(fotos.map((f) => f()).join());
+```
+
+<Respuesta>
+
+```
+0,10,20
+```
+
+Cada función guarda su propia `n`. Es el mismo mecanismo que en los renders: cada vez que React
+llama a tu componente, nace un `cantidad` nuevo y los handlers que crea en esa llamada solo ven
+ese. Los handlers viejos siguen existiendo con los valores viejos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Este modelo, en JavaScript puro, deja ver el mecanismo:
+
+<Pregunta id="eus-foto-por-render" />
+
+<Pregunta id="eus-tres-setcount" />
+
+El segundo síntoma del ticket, el `console.log` con el valor viejo, es la misma historia: justo
+después de llamar al setter, `cantidad` sigue siendo la constante de ese fotograma. Y vale también
+para el código asíncrono: un `setTimeout` creado en el handler ve la `cantidad` de **su**
+fotograma, aunque cuando se dispare la pantalla ya muestre otro valor.
+
+<Pregunta id="eus-log-tras-set" />
+
+<Pregunta id="eus-foto-vieja-timer" />
+
+<Callout type="clave">
+
+Cada render ve su propia foto del estado, y los handlers (y los timers) creados en ese render
+solo conocen esa foto. El setter no modifica la variable: pide el siguiente fotograma.
+
+</Callout>
+
+¿Cómo arreglas el `sumarTres` del ticket? Si lo que quieres es «sumar 3 al valor que ves»,
+calcúlalo una vez: `setCantidad(cantidad + 3)`. La forma funcional del setter,
+`setCantidad(c => c + 1)`, que sirve para encadenar actualizaciones sobre el valor pendiente, se
+estudia en la lección de batching; hoy basta con entender por qué la forma de arriba no
+funcionaba.
+
+### El valor inicial solo cuenta la primera vez
+
+`useState(valorInicial)` usa el argumento únicamente en el primer render. Después lo ignora: si el
+padre pasa un valor distinto, el estado ya creado no cambia (para reiniciarlo se usa otra `key`,
+como viste en la lección anterior).
+
+<Pregunta id="eus-inicial-solo-una-vez" />
+
+Y como el argumento se evalúa en cada render aunque se ignore, conviene no meter ahí trabajo
+caro. Para eso `useState` acepta una **función inicializadora**: se le pasa la función (sin
+llamarla) y React la ejecuta solo al inicializar. Es la misma regla del principio, aplicada al
+estado: pasar frente a llamar.
+
+<Pregunta id="eus-inicializador-perezoso" />
+
+<Profundiza titulo="Cosas que React hace en desarrollo (StrictMode)">
+
+La referencia de `useState` explica que, en StrictMode, React llama dos veces a tu función
+inicializadora y a las funciones actualizadoras (las del tipo `setX(prev => …)`) para detectar
+impurezas, y descarta uno de los resultados. Solo ocurre en desarrollo. Los handlers de eventos, en
+cambio, no se llaman dos veces: no hace falta que sean puros.
+
+</Profundiza>
+
+<Profundiza titulo="Mutar el objeto y pasar el mismo objeto no hace nada">
+
+Si el estado es un objeto y haces `o.x = 10; setO(o);`, React compara con `Object.is`, ve la misma
+referencia y no re-renderiza: la pantalla se queda con el valor anterior (se comprobó con React 19).
+La regla es crear siempre un objeto nuevo. Se trata en la siguiente lección del módulo.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+1. **Pedido que se envía solo**: `onClick={enviarPedido(producto.id, cantidad)}` llama a la función
+   al renderizar. Hay que pasar una función: `onClick={() => enviarPedido(producto.id, cantidad)}`.
+2. **Qué recibe un handler**: un objeto de evento de React, con `type`, `currentTarget`,
+   `stopPropagation()`, `preventDefault()` y `nativeEvent`.
+3. **Tres `setCantidad` que suman uno**: en cada render `cantidad` es una constante; las tres
+   llamadas piden el mismo valor siguiente. Y `console.log` justo después de `setCantidad` muestra
+   el valor del render actual. La solución es calcular una vez: `setCantidad(cantidad + 3)`.
+4. **El estado**: lo guarda React fuera de tu función y se lo entrega a cada render como una foto.
+   Cada instancia del componente tiene el suyo.
+
+```jsx
+function Cantidad({ producto }) {
+  const [cantidad, setCantidad] = useState(1);
+
+  return (
+    <div>
+      <button onClick={() => enviarPedido(producto.id, cantidad)}>Comprar</button>
+      <button onClick={() => setCantidad(cantidad + 3)}>+3</button>
+      <span>{cantidad}</span>
+    </div>
+  );
+}
+```
+
+## Práctica
+
+Tres encargos para el equipo de la tienda. Primero, una lista de productos con la misma clase de
+bug de los handlers, con un clic anidado:
+
+<Ejercicio id="eus-lista-productos-handlers" />
+
+Después, el contador del ticket con sus tres botones:
+
+<Ejercicio id="eus-contador-instantanea" />
+
+Y para terminar, un ejercicio de modelado sin React, que te obliga a escribir el mecanismo de la
+foto con tus propias manos:
+
+<Ejercicio id="eus-pantalla-fotos" />
+
+## Lo que ahora puedes explicar
+
+Puedes decir por qué `onClick={f()}` ejecuta `f` al pintar y `onClick={f}` no, qué recibe un
+handler y cómo detener la propagación. Y puedes explicar el estado: React lo guarda fuera de tu
+función, se lo entrega a cada render como una constante, y el setter no cambia esa constante sino
+que pide un fotograma nuevo, de modo que cada handler (y cada timer) solo ve el valor de su render.
+
+En la siguiente lección verás cómo actualizar objetos y arrays en el estado sin mutarlos, que es
+lo que React necesita para saber que el valor cambió.

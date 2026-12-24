@@ -1,0 +1,424 @@
+## Dos tickets que parecen el mismo
+
+Es martes. En el tablero de la bandeja de soporte hay dos tickets abiertos por la misma persona:
+
+> **#913 — "El borrador se queda pegado entre conversaciones".** En la bandeja, si escribo una
+> respuesta a Ana y cambio a la conversación de Luis, el texto de Ana sigue ahí. Ayer un agente
+> casi se lo envía a la persona equivocada.
+
+> **#914 — "Analítica registra dos visitas por conversación".** En mi entorno local, cada vez que
+> abro una conversación el panel muestra dos eventos `conversacion_abierta`. Propongo quitar
+> `<StrictMode>` del `main.tsx`.
+
+Abres el código. La bandeja es esto:
+
+```tsx
+function Bandeja({ contactos }) {
+  const [activo, setActivo] = useState(contactos[0].id);
+  const contacto = contactos.find((c) => c.id === activo);
+
+  return (
+    <div>
+      <ListaDeContactos contactos={contactos} onElegir={setActivo} />
+      <Conversacion contacto={contacto} />
+    </div>
+  );
+}
+
+function Conversacion({ contacto }) {
+  const [borrador, setBorrador] = useState("");
+
+  useEffect(() => {
+    registrarVisita(contacto.id);
+  }, [contacto.id]);
+
+  return (
+    <section>
+      <h2>{contacto.nombre}</h2>
+      <textarea value={borrador} onChange={(e) => setBorrador(e.target.value)} />
+    </section>
+  );
+}
+```
+
+Nada parece raro. `contacto` cambia, la prop llega, el título cambia a "Luis"… y el borrador de
+Ana sigue ahí. Mientras tanto, en el otro ticket, un componente que se monta una vez parece
+montarse dos. Antes de tocar nada, tres preguntas:
+
+1. ¿Cómo decide React si `Conversacion` es "la misma" conversación o una nueva, y por qué aquí
+   decide mal?
+2. ¿Qué regla arregla el #913 sin añadir ni un efecto?
+3. ¿Qué es lo que hace `<StrictMode>` exactamente, y por qué el #914 **no** se arregla quitándolo?
+
+Las dos respuestas salen de la misma idea: la **identidad** de un componente.
+
+---
+
+## Un poco de historia: comparar árboles sin morir en el intento
+
+Cada vez que cambia el estado, React genera una descripción nueva de la interfaz (un árbol de
+elementos) y tiene que averiguar qué cambió respecto a la anterior para tocar lo mínimo del DOM.
+Comparar dos árboles de forma genérica es caro: la documentación histórica de React sobre la
+*reconciliación* cuenta que los algoritmos genéricos tienen una complejidad del orden de O(n³),
+inviable para una interfaz.
+
+Así que React no compara de forma genérica. Aplica una heurística de coste lineal, O(n), apoyada
+en dos suposiciones que cita esa misma documentación:
+
+- Dos elementos de **tipos distintos** producen árboles distintos.
+- El desarrollador puede indicar con la prop **`key`** qué hijos son estables entre renders.
+
+Todo lo que viene en esta lección es la consecuencia práctica de esas dos frases. Y de paso, un
+detalle importante que repite esa documentación: la reconciliación es un detalle de implementación,
+no una API. Lo que React te garantiza es el comportamiento visible que vamos a ver, no cómo lo
+consigue por dentro.
+
+---
+
+## El vestuario con taquillas
+
+Para el resto de la lección usa un modelo mental: el **vestuario de un gimnasio**.
+
+**Cada componente que React pinta tiene una taquilla, y el estado de ese componente es lo que
+hay dentro.** La taquilla no se identifica por quién la usa, sino por su **etiqueta**: dónde está
+en el árbol (qué padre y qué hueco dentro de ese padre), de qué tipo es y, si la tiene, su `key`.
+
+El encargado (React) trabaja con una regla muy simple. En cada render, para cada elemento que
+vas a pintar, mira su etiqueta:
+
+- Si hay una taquilla con **esa misma etiqueta**, te entrega la de siempre, con tus cosas dentro.
+  Eso es **conservar el estado**.
+- Si no existe, te da una taquilla nueva y vacía (el estado inicial). Y las taquillas cuya
+  etiqueta ya nadie reclama se vacían y se retiran (el componente se **desmonta**, y con él su
+  estado y sus efectos).
+
+Fíjate en lo que **no** forma parte de la etiqueta: las props. Que a la taquilla le llegue otro
+nombre de contacto no la cambia de sitio. Con esto ya puedes contestar la primera pregunta del
+ticket.
+
+<AntesDeSeguir>
+
+¿Qué cuenta muestra el contador después de dos clics y de cambiar `esAna` a `false`?
+
+```tsx
+function Contador({ nombre }) {
+  const [n, setN] = useState(0);
+  return <button onClick={() => setN(n + 1)}>{nombre}: {n}</button>;
+}
+
+function App({ esAna }) {
+  return esAna ? <Contador nombre="Ana" /> : <Contador nombre="Luis" />;
+}
+```
+
+<Respuesta>
+
+Muestra `Luis: 2`.
+
+Hay dos `<Contador />` en el código, en dos ramas distintas del ternario, pero en el árbol de
+render solo hay **un hueco**: el hijo único de `App`. En los dos renders, ese hueco lo ocupa un
+`Contador`, así que la etiqueta es la misma y React entrega la misma taquilla. Lo único que
+cambia es la prop `nombre`. Es la regla de la documentación de React: lo que importa es la
+posición en el árbol de la interfaz, no en el código JSX.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Ahora sí puedes diagnosticar el ticket #913. `Bandeja` renderiza siempre `<Conversacion />` en
+el mismo hueco, con el mismo tipo. Cuando eliges a Luis, solo cambia la prop `contacto`: React ve
+la misma etiqueta y te devuelve la taquilla de Ana con su borrador dentro. No es un bug de React
+ni del `useState`: es exactamente lo que prometen.
+
+<Pregunta id="rec-misma-posicion" />
+
+---
+
+## Qué cambia la etiqueta: el tipo y la posición
+
+Si las props no cambian la etiqueta, ¿qué sí? Dos cosas, y la primera ya la citamos: el **tipo**.
+
+Si en un hueco había un `<div>` y ahora hay un `<section>`, o había un `<Contador />` y ahora hay
+un `<p>`, la etiqueta es otra: React retira la taquilla vieja y **todo lo que colgaba de ella**.
+Eso incluye el subárbol entero. Si envuelves un `Contador` en otro elemento distinto, el contador
+vuelve a cero aunque el `Contador` en sí no haya cambiado.
+
+<Pregunta id="rec-tipo-distinto" />
+
+La segunda cosa es la **posición** dentro del padre. Y aquí hay un detalle que sorprende. Los
+valores que no pintan nada (`false`, `null`, `undefined`) siguen ocupando su hueco:
+
+```tsx
+<div>
+  {hayAviso && <Aviso />} {/* hijo 0: false o <Aviso /> */}
+  <Contador />            {/* hijo 1, siempre */}
+</div>
+```
+
+Por eso el patrón `{condicion && <Algo />}` delante de un componente con estado es seguro: el
+contador siempre es el hijo 1. Es una consecuencia de cómo se numeran los huecos, y la
+documentación de React lo usa para explicar por qué dos `<Counter />` en ramas distintas pueden o
+no compartir estado.
+
+Para fijar las tres reglas (posición, tipo y, enseguida, `key`) tienes un modelo mínimo ejecutable
+en la siguiente pregunta. No es React, pero reproduce el criterio que acabamos de ver.
+
+<Pregunta id="rec-predecir-identidad" />
+
+<Pregunta id="rec-false-ocupa-hueco" />
+
+---
+
+## La tercera pieza de la etiqueta: `key`
+
+Ahora el ticket #913 tiene arreglo. Si quieres que cada contacto tenga **su** conversación, tienes
+que cambiar la etiqueta de `Conversacion` cuando cambia el contacto. La pieza de la etiqueta que
+controlas tú es la `key`:
+
+```tsx
+<Conversacion key={contacto.id} contacto={contacto} />
+```
+
+Según la documentación, una `key` le dice a React que use la propia clave como parte de la
+posición, en lugar del orden dentro del padre. Cuando cambia, no es "el mismo componente con
+otras props": es otro. React desmonta el anterior (descarta su estado, ejecuta la limpieza de sus
+efectos) y monta uno nuevo, también con nodos nuevos del DOM.
+
+<AntesDeSeguir>
+
+Con `key` en cada rama del ternario, ¿qué cuenta muestra ahora?
+
+```tsx
+function App({ esAna }) {
+  return esAna ? (
+    <Contador key="ana" nombre="Ana" />
+  ) : (
+    <Contador key="luis" nombre="Luis" />
+  );
+}
+```
+
+(Dos clics con `esAna` en `true` y luego `esAna` pasa a `false`.)
+
+<Respuesta>
+
+Muestra `Luis: 0`. Es la misma pregunta de antes, pero las keys distintas ("ana" y "luis") hacen
+que la etiqueta del hueco cambie: React retira la taquilla de Ana y entrega una nueva. Sin keys,
+`Luis: 2`; con keys, `Luis: 0`. Es la técnica que recomienda la documentación para reiniciar el
+estado de un subárbol: darle otra key.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rec-key-reset" />
+
+Las keys no son únicas globalmente: solo tienen que distinguir a los hermanos de un mismo
+padre. Y no son una prop: dentro del componente no existe `props.key` (React avisa en desarrollo
+si intentas leerla; si necesitas el id, pásalo con otro nombre).
+
+### Keys en listas: que sigan al dato, no al hueco
+
+La otra gran utilidad de `key` es la que ya conoces de las listas: decirle a React qué elemento es
+cuál cuando la lista cambia. Las reglas de la documentación son dos: las keys deben ser únicas
+entre hermanos y no deben cambiar (no las generes durante el render).
+
+Si no pones key, React usa el índice, que es una posición. Mientras la lista no se reordene ni
+cambie por delante, da igual. Pero cuando el orden cambia, el estado se queda donde estaba:
+
+<Pregunta id="rec-key-indice-reordenar" />
+
+La documentación avisa también de la trampa opuesta: `key={Math.random()}` genera una etiqueta
+distinta en **cada** render, así que nada coincide nunca y todas las taquillas se vacían en cada
+render (se pierde el estado y el DOM se recrea).
+
+### Una trampa de etiqueta: componentes declarados dentro de otros
+
+Hay una forma muy discreta de cambiar la etiqueta en cada render: declarar un componente dentro
+de otro. El tipo de un componente **es** su función; si la declaras dentro de `Panel`, `Panel`
+crea una función distinta en cada render, y para React son tipos distintos en el mismo hueco.
+
+<Pregunta id="rec-componente-anidado" />
+
+<Callout type="clave">
+
+**La identidad de un componente es su posición + su tipo + su key.** Mismo hueco y mismo tipo:
+mismo estado, aunque cambien las props. Otro tipo, otra key o un hueco distinto: estado nuevo, y
+el anterior se descarta con su subárbol. Para reiniciar a propósito, cambia la `key`. Para seguir
+a un dato por una lista, usa su `id` como `key`. Declara los componentes en el nivel superior.
+
+</Callout>
+
+<Profundiza titulo="¿Y si cambio la key de un solo hijo y no del resto?">
+
+La `key` solo afecta a la identidad de ese elemento entre sus hermanos. Cambiar la key de uno
+reinicia a ese y deja al resto como estaban. También funciona sobre un único hijo: la
+documentación usa `<Chat key={to.id} contact={to} />` para reiniciar una conversación entera. Y
+ten en cuenta que una key igual con un tipo distinto no conserva nada: el tipo sigue formando
+parte de la etiqueta.
+
+</Profundiza>
+
+Ya puedes arreglar el #913. Antes de volver al segundo ticket, practica con él en un ejercicio.
+
+<Ejercicio id="react-reconciliacion-borrador-con-key" />
+
+<Ejercicio id="react-reconciliacion-lista-sin-indices" />
+
+---
+
+## El #914: React vuelve a montar tus cosas a propósito
+
+Vamos con la otra mitad del caso. Para ver por qué el panel recibe dos visitas hay que ver qué
+hace `<StrictMode>`. Según la documentación de React, en **desarrollo** y solo dentro de ese
+componente:
+
+- Llama **dos veces** a las funciones que deberían ser puras: el cuerpo de tu componente, las
+  funciones iniciales de `useState`, los *updaters* de `setState`, los callbacks de `useMemo`…
+- Ejecuta **un ciclo extra** de *setup + cleanup* por cada efecto al montarse: setup, cleanup y
+  setup otra vez.
+- Hace lo mismo con los *ref callbacks* y avisa de APIs en desuso.
+
+Y todo esto es **solo en desarrollo**: la documentación es explícita en que no afecta a
+producción.
+
+Siguiendo el modelo del vestuario: StrictMode es una **inspección de seguridad**. Entrega tu
+taquilla, la vacía a medias, te la devuelve y comprueba que sigues funcionando. Si tu código
+solo funcionaba porque nadie le hacía eso, salta ahora, en tu máquina, y no a las 3 de la
+madrugada en producción. (Una precisión que comprobamos ejecutando React: en ese ciclo extra el
+estado y las refs se conservan, no se reinician; lo que se repite es el setup y el cleanup del
+efecto.)
+
+<AntesDeSeguir>
+
+Bajo `<StrictMode>` en desarrollo, el usuario hace un clic. ¿Qué se imprime en total durante el
+clic, dado este componente?
+
+```tsx
+function Contador() {
+  const [n, setN] = useState(0);
+  console.log("render");
+  useEffect(() => {
+    console.log("setup");
+    return () => console.log("cleanup");
+  }, []);
+  return <button onClick={() => setN(n + 1)}>{n}</button>;
+}
+```
+
+<Respuesta>
+
+`render` **dos veces** y nada más. Al actualizar, StrictMode duplica el render, pero el ciclo
+extra de efectos es solo del montaje, y además este efecto tiene `[]`, así que no se vuelve a
+ejecutar. Con dependencias que cambiaran (por ejemplo `[id]`) correría un `cleanup` y un `setup`
+normales, no duplicados. Lo comprobamos ejecutando React 19.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="strict-doble-montaje" />
+
+### Qué detecta
+
+La documentación lista lo que StrictMode ayuda a encontrar: renders impuros (por ejemplo, mutar
+una prop en el cuerpo del componente), efectos sin limpieza (una conexión que nunca se cierra o un
+oyente que nunca se retira), *ref callbacks* sin limpieza y APIs en desuso.
+
+La idea que lo une todo es esta: **tu componente tiene que sobrevivir a que React lo vuelva a
+montar**. No es una manía: es lo que React necesita poder hacer para funciones futuras, y por eso
+la documentación de efectos propone cambiar la pregunta. No es «¿cómo hago que mi efecto corra
+una sola vez?», sino «¿cómo hago que mi efecto funcione después de montarse, desmontarse y
+montarse otra vez?». La respuesta es escribir la limpieza que refleje al setup:
+
+<Pregunta id="strict-predecir-fuga" />
+
+El truco más tentador es el que quita la señal en lugar de arreglar el fallo: un `useRef` que
+impide el segundo setup. La documentación lo desaconseja explícitamente. Y con razón:
+
+<Pregunta id="strict-guard-con-ref" />
+
+El otro gran detector es el doble render. Un render **puro** produce lo mismo si se llama dos
+veces; uno impuro, no:
+
+<Pregunta id="strict-render-impuro" />
+
+Un detalle práctico: con el doble render, tus `console.log` del cuerpo del componente también se
+duplican. La documentación menciona que React DevTools atenúa los de la segunda llamada y ofrece
+un ajuste para suprimirlos. No es un bug: es la señal de que el componente se llama más de una
+vez.
+
+<Profundiza titulo="StrictMode en producción, en partes del árbol y con React 19">
+
+- En producción no se duplica nada: ni renders, ni efectos.
+- Puedes envolver solo una parte de la aplicación. Pero la documentación avisa de que, si
+  StrictMode no está en la raíz, React no repite los efectos en el montaje inicial, porque
+  provocaría que se duplicaran los de los hijos sin los de los padres, algo que no puede pasar
+  en producción. Lo comprobamos: con un hijo dentro de un `StrictMode` (que no estaba en la
+  raíz) y otro fuera, ninguno de los dos repitió el ciclo: cada uno hizo su setup y ya.
+- Desde React 19, en el segundo render `useMemo` y `useCallback` reutilizan lo memoizado del
+  primero (lo cuenta la guía de actualización a React 19).
+- `renderToStaticMarkup`/`renderToString` en el servidor no mostraron doble render en nuestras
+  pruebas con React 19.3. No dependas de eso: la regla es que el render sea puro.
+
+</Profundiza>
+
+---
+
+## Volvamos a los dos tickets
+
+**#913.** `Conversacion` está siempre en el mismo hueco, con el mismo tipo, y las props no
+forman parte de la identidad: React conserva su estado. La solución es darle una identidad por
+contacto:
+
+```tsx
+<Conversacion key={contacto.id} contacto={contacto} />
+```
+
+No hacen falta efectos que "limpien el borrador al cambiar el contacto": esa sincronización de
+estado con `useEffect` es más código, tiene un render con el borrador viejo antes de limpiarse y
+es justo lo que la `key` hace gratis. Cada contacto, una taquilla. (Ojo con el matiz: con esta
+`key`, volver a Ana tampoco recupera su borrador; si quisieras recordar los borradores, tendrías
+que guardarlos arriba, en `Bandeja`.)
+
+**#914.** El panel ve dos `conversacion_abierta` porque el efecto de `Conversacion` se ejecuta en
+el ciclo setup, cleanup, setup. Quitar `<StrictMode>` esconde la señal, no cambia nada en
+producción, donde la documentación afirma que no habrá visitas duplicadas. De hecho, la guía de
+efectos va más allá con este mismo caso de analítica: recomienda dejar el código como está,
+porque no hay diferencia visible para el usuario y, en la práctica, `registrarVisita` no debería
+enviar nada desde máquinas de desarrollo para no sesgar las métricas de producción (además, el
+componente se vuelve a montar cada vez que guardas el archivo, así que en desarrollo registrarás
+visitas de más de todos modos). Si necesitas depurar la analítica de verdad, la propia
+documentación sugiere un entorno de staging, que corre en modo producción.
+
+Lo importante es la distinción: el #914 **no es un bug**; los fallos que sí detecta StrictMode
+(un efecto sin limpieza, un render que muta su prop) los verás ahora tú mismo.
+
+---
+
+## Práctica: dos fallos que StrictMode delata
+
+Ya tienes el diagnóstico del equipo. Ahora un compañero te pasa dos componentes que "funcionan en
+producción" pero que en desarrollo se ven raros. Arréglalos con las dos ideas de esta sección: el
+render tiene que ser puro, y el efecto tiene que limpiar lo que empieza.
+
+<Ejercicio id="react-strictmode-render-puro" />
+
+<Ejercicio id="react-strictmode-efecto-con-limpieza" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si mañana alguien te dice "el estado se queda pegado entre pantallas" o "esto se monta dos veces
+solo en local", ya no son misterios. Sabes que React identifica cada componente por su **posición,
+su tipo y su key**, que las props no cuentan, que `false` ocupa hueco, que una `key` cambia la
+identidad (y por eso resetea) y que declarar un componente dentro de otro le cambia el tipo en
+cada render. Y sabes que `<StrictMode>` no es un enemigo: es una inspección que, solo en
+desarrollo, llama dos veces a tu render y repite el ciclo de tus efectos para comprobar que tu
+código aguanta ser montado de nuevo.
+
+Falta una pieza. Hemos usado `useEffect` casi sin mirarlo: registrar una visita, abrir una
+conexión, limpiar. Pero ¿cuándo corre exactamente un efecto? ¿Qué significa de verdad el array de
+dependencias, y qué pasa cuando un efecto mira un valor que ya no es el de ahora? Esa es la
+siguiente lección: `useEffect` y las closures obsoletas.

@@ -1,0 +1,341 @@
+## Una migración que se queda a medias
+
+Esta semana pasa a React la cabecera de DevBoard (el gestor de tareas del curso). La migración
+la hace una compañera que lleva años escribiendo JavaScript sin framework, y se nota: traslada el
+HTML casi tal cual y mantiene la costumbre de "guardar el dato en una variable y cambiarlo". Esto
+es lo que llega a revisión:
+
+```tsx
+function Cabecera({ usuario, pendientes }) {
+  let n = pendientes;
+
+  return (
+    <header class="cabecera">
+      <h1>Hola, {usuario}</h1>
+      <label for="buscar">Buscar</label>
+      <input id="buscar" style="width: 200px" />
+      <span class="insignia">{n}</span>
+      <button onClick={() => { n = n + 1; }}>Nueva</button>
+    </header>
+    <nav>{/* … */}</nav>
+  );
+}
+```
+
+> **#1043 — "La cabecera migrada no funciona".** (1) El compilador se queja de que hay dos
+> elementos hermanos en el `return`. (2) Al envolverlos en un `div` aparece una ristra de avisos
+> en la consola sobre `class` y `for`. (3) Después la pantalla se pone en blanco con un error sobre
+> la propiedad `style`. (4) Cuando arreglamos eso, la API devuelve `usuario` como objeto
+> `{ nombre, rol }` y vuelve a romper con "Objects are not valid as a React child". (5) Y aunque
+> todo cargue, pulsar "Nueva" no cambia la insignia: en el depurador vemos que `n` sube, pero la
+> pantalla sigue en 3.
+
+Cinco síntomas que parecen cinco bugs distintos. En realidad son dos malentendidos. Al final de la
+lección podrás responder:
+
+1. ¿Por qué JSX "se parece a HTML" pero rechaza `class`, `for`, un `style` en texto y dos raíces?
+2. ¿Qué devuelve en realidad un componente y en qué se compila lo que escribes?
+3. ¿Qué cabe entre llaves, y qué hace React con `0`, `null`, `false` o un objeto?
+4. ¿Por qué `n` cambia en memoria y la pantalla no, y qué significa que la interfaz sea una función de los datos?
+
+---
+
+## Por qué el marcado vive dentro de JavaScript
+
+Durante años la costumbre fue separar: el contenido en HTML, el diseño en CSS y la lógica en
+JavaScript, a menudo en archivos distintos. La documentación de React lo cuenta así: a medida que
+la web se volvió más interactiva, **la lógica empezó a decidir el contenido**; el JavaScript
+mandaba sobre el HTML. Por eso en React el marcado y la lógica que lo decide viven juntos, en el
+mismo sitio: el componente. Un botón y su lógica de pintado cambian a la vez, así que mantenerlos
+juntos evita que se desincronicen; y lo que no tiene relación (el botón y una barra lateral) queda
+aislado.
+
+Para escribir ese marcado dentro de una función se usa **JSX**, una extensión de la sintaxis de
+JavaScript. Dos cosas conviene tener claras desde el principio:
+
+- **El navegador no entiende JSX.** Un compilador (Babel, SWC, el de TypeScript o el que use tu
+  herramienta de construcción) lo convierte en llamadas a funciones normales antes de ejecutarse.
+- **JSX no es HTML ni es una cadena de texto.** Parece HTML porque esa familiaridad ayuda, pero sus
+  reglas son las de JavaScript con algo de marcado encima. Casi todos los síntomas del ticket
+  salen de olvidar esto.
+
+## Planos y obra
+
+La imagen que usaremos en esta lección y en las dos siguientes: tú eres el **arquitecto** y React
+es la **cuadrilla de obra**.
+
+- Tu trabajo es entregar un **plano**: una descripción completa de cómo debe verse la pantalla
+  *con los datos de ahora mismo*.
+- El trabajo de React es la **obra**: construir el DOM la primera vez y, en las siguientes
+  ocasiones, comparar el plano nuevo con el anterior y hacer solo las reformas que hagan falta.
+- Tú nunca coges un ladrillo. No dices "cambia este texto"; entregas un plano nuevo y la cuadrilla
+  decide qué cambiar.
+
+Vamos a ir añadiendo capas a esta imagen. La primera: **¿qué es un plano?**
+
+---
+
+## Capa 1: el plano es un objeto
+
+Cuando escribes
+
+```tsx
+const titulo = <h1 className="t">Hola</h1>;
+```
+
+no estás creando un nodo del DOM ni un texto HTML. El compilador lo reescribe como una llamada a
+una función. Con el JSX moderno (el que React 19 exige: la guía de actualización dice que el
+transform nuevo es obligatorio) el resultado equivale a esto:
+
+```js
+import { jsx as _jsx } from "react/jsx-runtime";
+const titulo = _jsx("h1", { className: "t", children: "Hola" });
+```
+
+Esa función devuelve un **elemento de React**: un objeto sencillo con un `type` (`"h1"`), unas
+`props` (`{ className: "t", children: "Hola" }`) y una `key` (`null` si no la pones). Es una
+**página del plano**: describe, no construye. En desarrollo React congela el elemento y sus
+`props`, porque un plano ya entregado no se corrige a lápiz: se entrega otro.
+
+Hay una consecuencia que se pasa por alto: **crear un elemento no ejecuta tu componente**.
+
+<AntesDeSeguir>
+
+Con este componente, ¿cuántas veces imprime `Saludo se ejecuta` el siguiente código y cuándo?
+
+```tsx
+function Saludo({ nombre }) {
+  console.log("Saludo se ejecuta");
+  return <p>Hola, {nombre}</p>;
+}
+
+const el = <Saludo nombre="Ana" />;
+console.log(typeof el, el.type === Saludo);
+```
+
+<Respuesta>
+
+**Ninguna.** `<Saludo nombre="Ana" />` solo crea el objeto `{ type: Saludo, props: { nombre: "Ana" } }`;
+el `type` es la propia función, sin llamar. Se imprime `object true`. Quien llama a `Saludo` es React,
+más tarde, cuando renderiza ese elemento. Por eso el orden de ejecución de tus componentes lo
+decide React, no la posición de tu JSX.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="mmjsx-elemento-no-ejecuta" />
+
+### Qué pasa con los hijos
+
+Lo que escribes entre las etiquetas se convierte en la prop `children`. Si no hay hijos, la prop no
+existe; si hay uno, es ese valor; si hay varios, es un array. Es la misma regla que aplicaba
+`createElement` y la que sigue el JSX moderno:
+
+<Pregunta id="mmjsx-forma-de-children" />
+
+<Pregunta id="mmjsx-que-es-un-elemento" />
+
+<Pregunta id="mmjsx-compilacion" />
+
+### Mayúsculas: etiqueta o componente
+
+El compilador decide si el `type` es una cadena o una referencia a una variable según la primera
+letra: `<section>` (minúscula) es la etiqueta HTML `section`, y `<Saludo />` (mayúscula) es *tu*
+función `Saludo`. La documentación de `createElement` lo resume así: `<Something />` equivale a
+`createElement(Something)`, pero `<something />` equivale a `createElement('something')`. Esa
+regla la retomaremos en la lección de componentes.
+
+---
+
+## Las reglas de JSX (y de dónde salen)
+
+JSX parece HTML, pero es "más estricto". Ahora que sabes que cada etiqueta es una llamada a
+función, las reglas dejan de ser caprichos:
+
+1. **Una sola raíz.** Una función devuelve un valor; "dos elementos seguidos" serían dos valores.
+   La documentación lo dice así: no puedes devolver dos objetos de una función sin envolverlos en
+   un array, y por eso tampoco dos etiquetas JSX sin envolverlas. Si no quieres un `div` extra en
+   el DOM, usa un **Fragment**: `<>…</>`. Agrupa sin dejar rastro en el árbol HTML.
+2. **Cierra todas las etiquetas.** `<img>` pasa a `<img />` y `<li>naranjas` a `<li>naranjas</li>`.
+3. **Los atributos van en camelCase** cuando son nombres de JavaScript: `strokeWidth` en lugar de
+   `stroke-width`. Y como `class` es palabra reservada, el atributo es **`className`** (el nombre
+   de la propiedad del DOM correspondiente). `for` pasa a `htmlFor` por el mismo motivo.
+   Excepción histórica: `aria-*` y `data-*` conservan los guiones.
+4. **`style` recibe un objeto**, no un texto: `style={{ backgroundColor: "black" }}`, con las
+   propiedades en camelCase.
+
+Fíjate en que no todas las reglas castigan igual. Lo comprobamos ejecutando React 19: `class` y
+`for` **funcionan** (React emite `class="…"` y `for="…"`) pero la consola avisa con mensajes del
+estilo "Invalid DOM property `class`. Did you mean `className`?". En cambio, un `style` en texto
+**lanza un error** y deja la pantalla en blanco, y dos raíces ni siquiera compilan. Es el orden del
+ticket: aviso, aviso, error.
+
+<Pregunta id="mmjsx-que-lanza-error" />
+
+Dos detalles más sobre el Fragment, que sale en casi todos los proyectos. Primero, `<>…</>` es
+la abreviatura de `<Fragment>…</Fragment>` y no admite atributos. Segundo, eso importa cuando
+renderizas listas de grupos, donde cada grupo necesita una `key`: ahí hay que usar la forma
+explícita `<Fragment key={…}>`.
+
+<Pregunta id="mmjsx-fragment-con-key" />
+
+---
+
+## Las llaves: una ventana a JavaScript
+
+Dentro de JSX, las llaves `{}` abren una ventana a JavaScript, pero solo en dos sitios:
+
+1. **Como texto** dentro de una etiqueta: `<h1>{nombre} tiene tareas</h1>`.
+2. **Como valor de un atributo**, justo después del `=`: `src={avatar}`.
+
+Lo que va dentro es una **expresión** (una variable, una llamada a función, un ternario…), nunca
+una sentencia como `if` o `for`. Y entre comillas no hay ventana: `src="{avatar}"` pasa la cadena
+literal `"{avatar}"`.
+
+<Pregunta id="mmjsx-atributo-con-llaves" />
+
+Las "dobles llaves" no son sintaxis nueva: es un objeto de JavaScript dentro de las llaves de JSX,
+como en `style={{ color: "red" }}`.
+
+### Qué se pinta y qué no
+
+React no pinta cualquier valor. Las cadenas y los números se escriben como texto (incluido el `0`); `null`, `undefined`, `true`, `false` y la cadena vacía no producen nada; un array
+se pinta elemento a elemento; y **un objeto cualquiera lanza un error**: React no sabe cómo quieres
+mostrar `{ nombre: "Ana", rol: "admin" }`. Ese era el síntoma 4 del ticket: había que escribir
+`{usuario.nombre}`.
+
+<Pregunta id="mmjsx-valores-en-llaves" />
+
+<Callout type="cuidado">
+
+Que `false` y `null` no se pinten pero `0` sí tiene una consecuencia clásica: `{cantidad && <Lista />}`
+muestra un `0` en pantalla cuando `cantidad` vale 0. Lo veremos con calma en la lección de renderizado
+condicional.
+
+</Callout>
+
+---
+
+## Capa 2: el plano se vuelve a dibujar con cada cambio
+
+Ahora el síntoma 5. La compañera escribió el componente como habría escrito un script: una
+variable `n`, un manejador que la incrementa. Piensa en lo que *no* ocurre. Para que la pantalla
+cambie hace falta un **plano nuevo**, y un plano nuevo solo existe si React **vuelve a ejecutar
+`Cabecera`**. Subir `n` no avisa a nadie.
+
+React funciona en tres pasos, que su documentación describe con la imagen de un restaurante
+(pedido, cocina, mesa): **desencadenar** un renderizado, **renderizar** (llamar a tus componentes,
+es decir, pedir el plano) y **confirmar** en el DOM (la obra). Tú escribes la parte central: una
+función que, dados los datos de ahora, devuelve el plano de la pantalla entera. Eso es lo que
+llamamos **UI = f(estado)**: la interfaz es el resultado de una función de los datos. Aquí
+"estado" son los datos de los que depende lo que ves; por ahora llegan como props; más adelante en este módulo aprenderás `useState`, que es la forma de que
+cambien con el tiempo.
+
+Tres consecuencias de esa idea:
+
+- **No hay memoria entre llamadas.** Cada vez que React ejecuta `Cabecera`, `let n = pendientes`
+  empieza de cero. Una variable local no es una forma de recordar nada.
+- **No dices cómo cambiar la pantalla, solo cómo es.** La documentación lo compara con un taxi:
+  en lugar de dictarle al conductor cada giro, le dices adónde quieres ir.
+- **Misma entrada, mismo plano.** Por eso tu función tiene que ser una "pura": depender solo de sus
+  entradas. Ese tema tiene lección propia más adelante.
+
+<Pregunta id="mmjsx-variable-local" />
+
+### La obra es la parte lista de React
+
+¿Y no es carísimo volver a dibujar todo en cada cambio? Se dibuja el *plano*, que es barato: un
+árbol de objetos pequeños. Lo que React cuida es la obra: según su documentación, **solo cambia
+los nodos del DOM cuando hay diferencias entre renderizados**. Si la insignia pasa de 3 a 4, el
+cambio en el DOM es el texto de esa insignia; la cabecera, el `h1` y el `input` siguen siendo los
+mismos nodos del navegador. Por eso, si el usuario ha escrito algo en un input, ese texto
+sobrevive a un nuevo renderizado.
+
+<Pregunta id="mmjsx-input-sobrevive" />
+
+Para que veas el espíritu del mecanismo, aquí tienes una versión de juguete: un "diff" que compara
+dos planos y cuenta las reformas necesarias. El de React compara elementos y props, no cadenas, pero
+la idea es la misma.
+
+<Pregunta id="mmjsx-diff-de-juguete" />
+
+<AntesDeSeguir>
+
+Alguien, desde la consola del navegador, ejecuta `document.querySelector(".insignia").textContent = "9"`
+mientras la insignia mostraba 3. ¿Qué verá el usuario cuando el padre vuelva a renderizar `Cabecera`
+con `pendientes={4}`? ¿Y si el padre renderiza otra vez con `pendientes={3}`?
+
+<Respuesta>
+
+Con `pendientes={4}`, la insignia muestra **4**: el plano nuevo difiere del anterior (3 frente a 4), así que
+React escribe el 4. Con `pendientes={3}` de nuevo, **seguiría mostrando 9**: el plano nuevo es idéntico al
+anterior, y React compara planos entre sí, no planos con el DOM, así que no toca el nodo. Dos fuentes de
+verdad (tu retoque a mano y el plano) acaban discrepando sin avisar. Por eso en React no se edita el DOM a
+mano: cambias los datos y entregas un plano nuevo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Profundiza titulo="Strict Mode y por qué se pide que la función sea pura">
+
+Si el plano depende solo de las props, ejecutar el componente dos veces con las mismas props da el
+mismo resultado. La documentación de React lo aprovecha: en desarrollo, con `<StrictMode>`, React llama a cada
+función de componente **dos veces** para que cualquier impureza (leer y escribir una variable global,
+por ejemplo) se note enseguida. En producción no se hace. No hace falta que lo configures ahora;
+quédate con la razón: renderizar es un cálculo, no una acción.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvamos a la migración de la cabecera. Con lo que sabes ya puedes explicar cada síntoma:
+
+1. **Dos elementos hermanos:** una función devuelve un valor, y cada etiqueta JSX es una llamada que
+   devuelve un objeto. Para devolver `header` y `nav` sin un `div` de más, un Fragment: `<>…</>`.
+2. **Avisos de `class` y `for`:** en JSX los atributos usan los nombres de las propiedades del DOM,
+   `className` y `htmlFor`. React 19 los acepta pero avisa.
+3. **Pantalla en blanco con `style`:** `style` recibe un objeto, `style={{ width: 200 }}`.
+4. **`usuario` es un objeto:** las llaves aceptan cualquier expresión, pero React no sabe pintar un
+   objeto cualquiera. Se escribe `{usuario.nombre}`.
+5. **`n` sube pero la pantalla no:** la pantalla es el resultado de volver a ejecutar `Cabecera`, y
+   nada ha pedido esa ejecución; si la hubiera, `n` valdría otra vez `pendientes`. La solución real
+   (que los datos cambien con el tiempo y React se entere) es `useState`, que llegará más adelante en el módulo.
+
+## Práctica
+
+La migración sigue abierta y tienes cuatro tareas. La primera es entender qué hace por dentro
+JSX: tú escribes la función `h` que lo sustituye.
+
+<Ejercicio id="mmjsx-elementos" />
+
+Ahora, la cabecera del ticket. Arréglala para que no haya avisos ni errores, y de paso que la
+insignia desaparezca cuando no haya pendientes.
+
+<Ejercicio id="mmjsx-arregla-cabecera" />
+
+Con la idea de "plano para cada estado", escribe el carrito de DevBoard como una vista pura de
+sus datos: el estado vive en el padre, tú solo dibujas.
+
+<Ejercicio id="mmjsx-vista-carrito" />
+
+Por último, un ejercicio de tipos: la pantalla de carga de tareas tiene tres posibles planos
+(cargando, error y lista). Modela esos estados de forma que no puedan existir combinaciones
+imposibles.
+
+<Ejercicio id="mmjsx-estados-de-pantalla" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ya sabes que JSX no es HTML sino una forma cómoda de llamar a una función que devuelve elementos:
+objetos que describen una pantalla, sin construirla. Que las reglas (una raíz, `className`, `style`
+como objeto, llaves solo en dos sitios) salen de ahí. Y que React no te pide que digas *cómo*
+cambiar la pantalla, sino *cómo es* con los datos de ahora; lo demás lo hace la cuadrilla.
+
+Lo que todavía no sabes es cómo se construyen esos planos a partir de piezas reutilizables, qué
+reciben y qué pueden cambiar. Eso es lo siguiente: **componentes y props**.

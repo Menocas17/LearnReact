@@ -1,0 +1,285 @@
+## El editor que no deja escribir
+
+El ticket de esta semana en DevBoard tiene cuatro quejas en una:
+
+> **#1203 — "El editor de tareas está roto."**
+> 1. En «Estimación (h)» no puedo escribir nada.
+> 2. Al elegir otra tarea en la lista, el campo «Título» sigue mostrando el de la anterior.
+> 3. Al pulsar «Guardar», la página se recarga y pierdo todo.
+> 4. Si pongo 2 horas y luego 1 más, el total sale 21.
+
+Revisas el componente y ves fragmentos que parecen razonables:
+
+```tsx
+const [horas, setHoras] = useState("2");
+
+<input type="number" value={horas} />
+<input defaultValue={tarea.titulo} />
+<form onSubmit={guardar}> … </form>
+const total = horas + 1;
+```
+
+Cuatro síntomas, cuatro mecanismos distintos, y todos nacen de la misma pregunta que esta lección responde:
+
+1. ¿Quién es el **dueño del valor** de un input: el navegador o tu estado?
+2. ¿Qué hacen exactamente `value`, `onChange` y `defaultValue`, y por qué `value` solo no deja escribir?
+3. ¿Cómo se controlan un checkbox, un select o un textarea, y qué pasa con `<input type="file">`?
+4. ¿Qué ocurre al enviar el formulario y por qué todo llega como texto?
+
+---
+
+## Por qué hay dos caminos
+
+Un `<input>` de HTML **ya guarda su propio valor**: lo que el usuario escribe vive en el elemento del DOM sin
+que nadie lo gestione. React no cambió eso. Te da dos opciones:
+
+- **Dejar que el DOM sea el dueño** (input *no controlado*) y leer el valor cuando lo necesites.
+- **Quedarte tú con el valor** en el estado (input *controlado*) y decirle al DOM, en cada render, qué mostrar.
+
+La documentación de React habla de componentes controlados y no controlados en general: uno es "controlado"
+cuando la información importante la dicta quien lo usa (por props) y "no controlado" cuando la guarda él mismo
+en su estado local. Con los campos de formulario, la idea es la misma: **¿la verdad está en el estado de React o
+en el elemento?**
+
+Una pieza de historia que explica por qué el evento se llama `onChange`: en React, `onChange` de un input se
+dispara en **cada pulsación**, igual que el evento `input` del navegador (react.dev lo dice así: «Behaves like
+the browser `input` event»), y se usa en lugar de `onInput` "por razones históricas".
+
+## La libreta y el papel
+
+Para esta lección usarás una sola imagen. Un campo de formulario es **un papel** que ve el usuario. Tu
+componente tiene además **una libreta** (el estado).
+
+- **Campo no controlado:** el papel es del navegador. `defaultValue` es lo que **viene impreso** al sacarlo de
+  la carpeta; después el usuario escribe encima y la libreta ni se entera. Si quieres saber qué pone, lo
+  **lees** del papel cuando haga falta (con una ref o con el formulario al enviarlo).
+- **Campo controlado:** el papel se reescribe siempre desde la libreta. Cada pulsación llega a tu `onChange`;
+  si lo apuntas en la libreta (`set`), React repinta con ese valor; si **no** lo apuntas, React deja el papel
+  como estaba.
+
+Cuidado con dónde se rompe la imagen: la libreta no "adivina" cuándo cambiaste de tarea; lo que se imprime
+en el papel con `defaultValue` solo se imprime una vez, al sacarlo de la carpeta (al montar el input).
+
+### Capa 1: el papel impreso (defaultValue)
+
+Un input sin `value` es no controlado. `defaultValue` fija solo el valor inicial: según react.dev, "your JSX
+only specifies the initial value. It does not control what the value should be right now". Para checkbox y
+radio, el equivalente es `defaultChecked`.
+
+<AntesDeSeguir>
+
+`EditorTarea` recibe la prop `tarea` y pinta `<input defaultValue={tarea.titulo} />`. El padre lo muestra
+siempre en el mismo sitio y cambia solo la prop, de «uno» a «dos». ¿Qué muestra el input? ¿Y si el padre le pone
+`key={tarea.id}`?
+
+<Respuesta>
+
+Sin `key`, sigue mostrando **«uno»**: el componente es el mismo en la misma posición, el input no se recrea y
+`defaultValue` solo se lee al crearlo. Con `key={tarea.id}`, React trata cada tarea como un componente distinto,
+lo recrea y el input muestra **«dos»** (comprobado con React 19.3). Es el segundo síntoma del ticket.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-form-defaultvalue-solo-inicial" />
+
+Para resetear un campo no controlado, la herramienta de React es la **`key`**: la documentación (Preserving and
+Resetting State) dice que si le das a un subárbol otra `key`, React lo recrea desde cero, incluidos los elementos
+del DOM.
+
+<Pregunta id="react-form-key-reset" />
+
+### Capa 2: la libreta manda (value + onChange)
+
+Un input con `value` (o `checked`) está **controlado**: React fuerza a que muestre lo que dices. Por eso, según
+react.dev, "you must also pass an `onChange` handler that updates the passed value". El ciclo completo:
+
+```tsx
+function Titulo() {
+  const [titulo, setTitulo] = useState("");
+  return <input value={titulo} onChange={(e) => setTitulo(e.target.value)} />;
+}
+```
+
+1. El usuario teclea. El navegador cambia el papel.
+2. React llama a `onChange` con el valor nuevo.
+3. Tú lo apuntas en la libreta con `setTitulo`.
+4. React repinta y vuelve a escribir en el papel lo que dice la libreta (que ahora coincide con lo tecleado).
+
+Si te saltas el paso 3, en el paso 4 React reescribe lo **anterior** y la tecla desaparece. Ese es el primer
+síntoma del ticket: `value` sin `onChange` deja el campo de solo lectura, y React lo avisa en la consola
+(«…This will render a read-only field. If the field should be mutable use `defaultValue`. Otherwise, set either
+`onChange` or `readOnly`»).
+
+<Pregunta id="react-form-value-sin-onchange" />
+
+Y la otra cara de la moneda: como `onChange` decide qué entra, un campo controlado puede **rechazar o
+transformar** lo que se escribe (solo dígitos, mayúsculas, un máximo de caracteres). Eso es imposible de hacer
+cómodamente en un campo no controlado.
+
+<AntesDeSeguir>
+
+Un campo con estado `"12"` y este handler: `if (/^\d*$/.test(e.target.value)) setCantidad(e.target.value)`.
+El usuario teclea una «a» (el navegador mostraría «12a»). ¿Qué se ve? ¿Y si luego teclea «5»?
+
+<Respuesta>
+
+Tras la «a», el campo sigue en **«12»**: no se llamó a `set`, así que React reescribe el valor del estado. Tras
+el «5» (el navegador intenta «125», que sí cumple la regla), el campo pasa a **«125»**. Comprobado con React
+19.3, sin avisos en la consola: no llamar a `set` es una decisión legítima, no un error.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-form-onchange-sin-set" />
+
+### Capa 3: no todos los campos son iguales
+
+Cada tipo de campo se controla con su propia propiedad:
+
+| Campo | Se controla con | Se lee en `onChange` | Detalle |
+|---|---|---|---|
+| `<input type="text">`, `number`… | `value` | `e.target.value` | Siempre es un **string** |
+| `<input type="checkbox">` | `checked` | `e.target.checked` | `value` no dice si está marcado |
+| `<select>` | `value` en el `<select>` | `e.target.value` | `selected` en `<option>` no está soportado |
+| `<textarea>` | `value` | `e.target.value` | No admite hijos: `<textarea>texto</textarea>` no vale |
+
+<Pregunta id="react-form-checkbox-checked" />
+
+<Pregunta id="react-form-select-value" />
+
+Y el cuarto síntoma del ticket: el valor de un input es siempre un string, incluso con `type="number"`. Sumar o
+comparar sin convertir da resultados que parecen un bug de React y son JavaScript.
+
+<Pregunta id="react-form-valor-es-string" />
+
+<Callout type="cuidado">
+
+`Number("")` es `0`, no `NaN`. Si un campo numérico vacío debe significar «sin valor» (y no «cero horas»),
+comprueba que no esté vacío **antes** de convertir. Y mantén el estado del campo como string mientras se
+edita (`"3."` es un estado intermedio legítimo al teclear `3.5`); convierte al enviar.
+
+</Callout>
+
+### Capa 4: un campo no puede cambiar de dueño
+
+react.dev lo establece como regla: un input no puede pasar de controlado a no controlado (ni al revés) durante
+su vida. Un `useState()` sin argumento deja el valor en `undefined`: el primer render es no controlado y, al
+teclear, el campo pasa a controlado. React lo avisa. La solución es dar siempre un string: `useState("")`, o
+`value={valor ?? ""}`.
+
+<Pregunta id="react-form-no-controlado-a-controlado" />
+
+<Profundiza titulo="El caso del archivo, y por qué no se puede controlar">
+
+`<input type="file">` es siempre no controlado: la documentación archivada de React lo explica porque su valor
+solo lo puede fijar el usuario, y MDN confirma que asignar `input.value = "foo"` desde un script no tiene
+efecto. Además, el `value` que ves incluye siempre `C:\fakepath\` delante del nombre, para que un programa
+malicioso no pueda deducir la estructura de carpetas del usuario. Lo que sí tienes es `e.target.files`, un
+`FileList` con objetos `File`, que puedes leer en el `onChange`.
+
+</Profundiza>
+
+<Pregunta id="react-form-input-file" />
+
+---
+
+## Enviar el formulario
+
+Para enviar, pon un `<form onSubmit={…}>` con un botón de envío dentro. Por defecto, el navegador manda los
+datos a la URL actual y recarga la página: en una aplicación React eso borra todo tu estado. Es el tercer síntoma
+del ticket. El handler debe llamar a **`e.preventDefault()`**.
+
+```tsx
+function guardar(e: FormEvent) {
+  e.preventDefault();
+  onGuardar({ titulo: titulo.trim(), horas: Number(horas) });
+}
+```
+
+Un `<button>` dentro de un `<form>` sin atributo `type` también envía el formulario.
+
+<Pregunta id="react-form-submit-prevent-default" />
+
+<Profundiza titulo="`action` en React 19">
+
+React 19 permite pasar una **función** a la prop `action` de un `<form>`: React la llama con un objeto
+`FormData` con los campos que tienen `name`, y la documentación dice que ahí tus inputs pueden ser no
+controlados, sin `value`/`onChange` ni `preventDefault`. Con una función en `action`, además, React resetea
+los campos no controlados cuando la acción termina sin error. Esa mecánica (acciones, estado pendiente) es otro
+tema del curso; lo que importa aquí es que la elección entre controlado y no controlado sigue siendo tuya.
+
+</Profundiza>
+
+### ¿Controlado o no controlado?
+
+La pregunta de diseño no es ideológica: **¿necesita tu interfaz el valor en cada pulsación?** Si hay que filtrar
+una lista mientras se escribe, desactivar un botón mientras el campo está vacío, validar en vivo, o transformar
+lo que entra, necesitas el valor en el estado. Si solo importa el texto final, al enviar, un input no controlado
+con una ref es más simple: sin estado, sin re-renders por tecla.
+
+<Pregunta id="react-form-cuando-no-controlado" />
+
+<Callout type="clave">
+
+**`value` + `onChange` = React es el dueño; `defaultValue` = el navegador es el dueño.** Un campo controlado
+necesita las dos piezas y un valor siempre definido (un string, o un booleano para `checked`). Un campo no
+controlado se reinicia con `key`. Nunca mezcles los dos en el mismo campo.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+1. **«Estimación» no deja escribir:** `value={horas}` sin `onChange`. Con `onChange={(e) => setHoras(e.target.value)}`
+   el campo es controlado de verdad.
+2. **El título se queda pegado:** el input usa `defaultValue={tarea.titulo}` y el componente no se recrea al
+   cambiar de tarea. Con `key={tarea.id}` en el editor, cada tarea tiene el suyo (o, si quisiéramos validar en
+   vivo, un campo controlado cuyo estado se inicializa desde la prop y se reinicia con la misma `key`).
+3. **La página se recarga:** `onSubmit` sin `e.preventDefault()`.
+4. **21 en vez de 3:** el estado guardaba un string y `horas + 1` lo concatenaba. Se convierte con `Number(horas)`
+   al enviar.
+
+Cuatro síntomas distintos, y ninguno era un bug "de React": cada uno era una de las reglas del reparto entre
+libreta y papel.
+
+---
+
+## Práctica
+
+Cuatro ejercicios para el formulario de DevBoard. Como el mini DOM del runner no implementa el evento nativo
+`input`, los tests incluyen funciones pequeñas (`escribir`, `elegir`, `alternar`, `enviar`) que simulan lo que
+hace el navegador; tu código no necesita saber nada de ellas.
+
+Primero, el campo mudo: un buscador que debe volverse controlado.
+
+<Ejercicio id="react-form-buscador-controlado" />
+
+Ahora el editor completo del ticket, con los cinco tipos de campo.
+
+<Ejercicio id="react-form-editor-tarea" />
+
+Con muchos campos, un solo handler genérico necesita tipos: que el compilador rechace campos y valores equivocados.
+
+<Ejercicio id="react-form-actualizar-campo-tipado" />
+
+Y el título pegado entre tareas, con un campo no controlado y una `key`.
+
+<Ejercicio id="react-form-no-controlado-key" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decir quién es el dueño del valor de un campo: con `value` y `onChange` lo es tu estado (y un
+`onChange` que no llama a `set` rechaza la tecla), con `defaultValue` lo es el navegador y React solo fija el
+valor inicial. Sabes qué propiedad controla cada tipo de campo (`checked` en checkbox, `value` en select y
+textarea), por qué un archivo es siempre no controlado, por qué todo llega como string y por qué hay que llamar a
+`preventDefault` al enviar. Y sabes reiniciar un campo no controlado con una `key`.
+
+Te queda una pregunta natural: cuando dos componentes necesitan el mismo valor (el buscador y la lista, el editor
+y la tarjeta que muestra su título), ¿dónde vive ese estado? Es el tema de la siguiente lección: **levantar el
+estado** hasta el ancestro común y mantener una única fuente de verdad.

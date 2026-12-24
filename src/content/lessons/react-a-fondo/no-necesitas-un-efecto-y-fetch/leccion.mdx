@@ -1,0 +1,379 @@
+## Una ficha que enseña datos de otra persona
+
+El panel de administración tiene una ficha de usuario: a la izquierda el listado, a la derecha el
+detalle con el nombre completo, un campo para una nota y los datos que llegan de la API. Un
+lunes llega este ticket:
+
+> **#1318 — "La ficha enseña cosas del usuario anterior".** Al pulsar rápido en varios usuarios, a
+> veces se queda el perfil de uno que ya no estaba seleccionado. La nota que estaba escribiendo
+> para Ana aparece un instante en la ficha de Beto antes de borrarse. Y el nombre completo
+> parpadea en blanco al abrir la ficha.
+
+Abres el componente y todo parece razonable, hasta que lo lees con calma:
+
+```jsx
+function Ficha({ userId, nombre, apellido }) {
+  const [completo, setCompleto] = useState("");
+  const [nota, setNota] = useState("");
+  const [perfil, setPerfil] = useState(null);
+
+  useEffect(() => {
+    setCompleto(nombre + " " + apellido);
+  }, [nombre, apellido]);
+
+  useEffect(() => {
+    setNota("");
+  }, [userId]);
+
+  useEffect(() => {
+    fetch(`/api/usuarios/${userId}`)
+      .then((r) => r.json())
+      .then(setPerfil);
+  }, [userId]);
+
+  // ... JSX con completo, nota y perfil
+}
+```
+
+Tres efectos y tres bugs distintos. Esta lección responde a cuatro preguntas:
+
+1. ¿Por qué parpadea el nombre, y qué se hace en su lugar?
+2. ¿Cómo se reinicia una ficha al cambiar de usuario sin escribir un efecto?
+3. ¿Por qué a veces gana el perfil equivocado, y cómo se arregla de verdad?
+4. Si cargar datos en un efecto es válido, ¿por qué existen mecanismos de datos con caché en
+   frameworks y bibliotecas?
+
+---
+
+## Qué es (y qué no es) un efecto
+
+`useEffect` es un **escape hatch**, una salida de emergencia, no una herramienta de uso general.
+La documentación oficial de React lo plantea así: un efecto sirve para **sincronizar el componente
+con un sistema externo**, algo que no controla React (la red, el título del documento, un widget
+que no es de React, una conexión). Si no hay ningún sistema externo en juego, no necesitas un
+efecto. La página «You Might Not Need an Effect» de react.dev está dedicada a eso, y esta lección
+la recorre con los bugs del ticket en la mano.
+
+Una imagen para toda la lección: piensa en tu componente como una **hoja de cálculo**. Las props
+y el estado son las celdas que alguien escribe a mano; todo lo demás son **fórmulas** que dan
+siempre el resultado correcto para esas celdas. Un efecto es el botón «exportar a otro
+sistema»: perfecto para enviar el resultado fuera de la hoja, absurdo para copiar una celda en otra.
+
+La analogía tiene un límite honesto: React no recalcula solo «lo que cambió» como una hoja; cada
+render vuelve a ejecutar la función del componente entera. Lo que sí comparte con la hoja es la
+regla de fondo: **lo que se puede calcular, se calcula**.
+
+## Primera capa: calcular en el render
+
+Mira `completo`. Es una celda que depende de otras dos (`nombre` y `apellido`), o sea, una
+fórmula. Guardarla en estado y rellenarla desde un efecto es como pegar una macro que copia
+la celda A en la B cada vez que A cambia: durante un momento B está **desfasada**.
+
+<AntesDeSeguir>
+
+Con el código del ticket, `nombre = "Ana"` y `apellido = "Ruiz"`, ¿cuántas veces se ejecuta el
+cuerpo de `Ficha` al montarse, y qué valor de `completo` ve cada ejecución?
+
+<Respuesta>
+
+Dos veces. En el primer render `completo` vale `""` (el valor inicial) y eso es lo que se pinta.
+Después de ese commit corre el efecto, que llama a `setCompleto("Ana Ruiz")`, y React hace un
+segundo render con el valor nuevo. Es el parpadeo del ticket. Con
+`const completo = nombre + " " + apellido` en el cuerpo, el componente se ejecuta una sola vez y
+ya con `"Ana Ruiz"`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La documentación lo resume con una regla corta: si algo se puede calcular a partir de las props o
+del estado, **no lo pongas en estado: calcúlalo durante el render**. Además del parpadeo, te
+ahorras una pasada de render y, como cuenta la pregunta siguiente, que el HTML del servidor salga
+vacío.
+
+<Pregunta id="efecto-html-servidor" />
+
+<Pregunta id="efecto-primer-render-viejo" />
+
+### ¿Y si el cálculo es caro?
+
+Si filtrar o ordenar una lista enorme fuese caro, la herramienta es `useMemo`, que guarda el
+resultado de un cálculo **puro** mientras sus dependencias no cambien. La documentación hace tres
+advertencias que conviene copiar: primero escribe el cálculo normal, `useMemo` no hace más rápido
+el primer render (solo evita repetir trabajo en las actualizaciones) y mide antes de memoizar,
+porque salvo que recorras miles de objetos probablemente no sea caro. También menciona que el
+React Compiler puede memoizar cálculos automáticamente en muchos casos. De memoización se habla
+con calma más adelante en el curso; aquí basta con quedarse con el orden: **primero calcular,
+luego, si hace falta y está medido, memoizar. Nunca, un efecto.**
+
+### Una cadena de efectos es una macro en cascada
+
+Un efecto que cambia un estado que dispara otro efecto que cambia otro estado se parece a una
+cadena de macros: cada eslabón es un render extra con valores intermedios. La alternativa es la
+misma de siempre: calcula lo derivable en el cuerpo y, cuando una interacción debe cambiar varias
+cosas a la vez, calcula **el siguiente estado completo dentro del manejador de eventos**. En esta
+lección lo vas a practicar en el primer ejercicio.
+
+<Ejercicio id="efecto-ej-derivar-en-render" />
+
+---
+
+## Segunda capa: eventos frente a efectos
+
+La segunda pregunta que debes hacerte es **por qué** debe ejecutarse un código. La documentación
+la formula así: usa efectos solo para código que debe ejecutarse **porque el componente se mostró**
+al usuario; si lo causa una interacción concreta, va en el manejador del evento.
+
+Un ejemplo que sale en la propia documentación: avisar «añadido al carrito». Si lo pones en un
+efecto que mira `producto.enCarrito`, el aviso saldrá también cuando el usuario **abra** una ficha
+de un producto que ya estaba en el carrito (o recargue la página, o vuelva con el botón Atrás), sin
+haber pulsado nada. «Añadir» es un evento: el aviso va en `onClick`.
+
+<Pregunta id="efecto-aviso-al-montar" />
+
+La misma regla vale para avisar al padre de un cambio: si el padre debe enterarse porque el usuario
+pulsó o escribió algo, llama a su `onChange` en el **mismo** manejador que actualiza el estado
+(y mejor aún, levanta el estado al padre si ambos lo necesitan). Un efecto que llama a `onChange`
+después de renderizar añade un render intermedio y es fácil que se descoordine.
+
+<Callout type="clave">
+
+Dos preguntas para cada efecto: **¿hay un sistema externo con el que sincronizar?** y **¿esto ocurre
+porque se mostró el componente o porque el usuario hizo algo?** Si no hay sistema externo, o lo causa
+una interacción, no es un efecto.
+
+</Callout>
+
+---
+
+## Tercera capa: reiniciar el estado con `key`
+
+El segundo síntoma del ticket es la nota del usuario anterior. El código llama a `setNota("")` en un
+efecto que depende de `userId`. Para entender por qué eso es mala idea hay que recordar cómo
+identifica React los componentes: el estado de un componente está ligado a **su posición en el
+árbol** y a su tipo. Si en la misma posición se vuelve a renderizar el mismo componente con otras
+props, React conserva su estado: para React, es el mismo componente actualizado.
+
+Por eso, al pasar de `userId = 1` a `2`, `Ficha` sigue siendo «la misma ficha» con el estado de Ana.
+El primer render con el usuario nuevo se hace con la nota vieja, se pinta, y solo entonces el efecto
+la borra y provoca otro render. Esa es la rendija por la que se coló la nota de Ana en la ficha de Beto.
+
+<AntesDeSeguir>
+
+La ficha tiene la nota `xx` y `userId` pasa de 1 a 2. Con el efecto que hace `setNota("")`, ¿qué
+valores de nota ve el cuerpo del componente, en orden? ¿Y si en lugar del efecto el padre renderiza
+`<Ficha key={userId} ... />`?
+
+<Respuesta>
+
+Con el efecto: primero `xx` (userId 2 con la nota vieja) y luego `""`. Con `key={userId}`: solo `""`,
+porque React trata la ficha de `userId = 2` como un componente **nuevo**, destruye el anterior con todo
+su estado y vuelve a crear los elementos del DOM. Se comprobó ejecutando React real.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La regla de la documentación: cuando quieras que un componente **empiece de cero** al cambiar su
+identidad (otro usuario, otra conversación, otro producto), dale esa identidad como `key`. Una `key`
+no solo sirve para listas: es la forma de decirle a React «esto es otra cosa». Además reinicia
+**todo** el estado de la rama (la nota, un panel abierto, el scroll interno de un hijo), no solo el
+campo que te acordaste de resetear.
+
+<Pregunta id="efecto-reset-con-key" />
+
+<Profundiza titulo="Cuando solo una parte del estado debe cambiar">
+
+A veces no quieres reiniciar todo, solo ajustar una parte cuando cambia una prop (por ejemplo, borrar
+la selección de una lista cuando llega una lista distinta). La documentación ofrece, por este orden:
+
+1. **Guardar un id en vez del objeto** y derivar el objeto en el render
+   (`const seleccion = items.find((i) => i.id === seleccionId) ?? null`): así no hay nada que
+   sincronizar.
+2. Como último recurso, **ajustar el estado durante el render** guardando el valor anterior de la prop:
+   `if (items !== prevItems) { setPrevItems(items); setSeleccion(null); }`. React descarta ese
+   render a medias y repite el componente enseguida con el estado nuevo, sin pintar el valor
+   intermedio ni ejecutar efectos entre medias (se comprobó que solo hay un commit). La propia doc
+   avisa de que es más eficiente que un efecto, pero que la mayoría de los componentes tampoco
+   deberían necesitarlo.
+
+</Profundiza>
+
+<Ejercicio id="efecto-ej-reset-con-key" />
+
+---
+
+## Cuarta capa: lo que sí es un efecto, cargar datos
+
+Llegamos al bug del perfil equivocado. La documentación es clara: cargar datos en un efecto **es un
+uso legítimo**, porque sincroniza el componente con la red, y no tiene sentido llevarlo a un manejador
+de eventos: los datos deben corresponder a `userId` sea cual sea la manera en que haya cambiado (un
+clic, la barra de direcciones, el botón Atrás). Pero el código del ticket tiene un fallo grave.
+
+### La carrera
+
+Imagina que el usuario pulsa Ana y, un instante después, Beto. Se lanzan dos peticiones. Nada garantiza
+que las respuestas lleguen en el orden en que se pidieron: la de Ana puede tardar más. Cada respuesta
+llama a `setPerfil` cuando llega, así que **gana la última en llegar, no la última en pedirse**. Es lo
+que se llama una **condición de carrera**: dos operaciones asíncronas compiten y el resultado depende
+de un orden que no controlas.
+
+<Pregunta id="efecto-carrera-sin-limpieza" />
+
+### La limpieza como solución
+
+Un efecto puede devolver una función de limpieza. React la ejecuta **antes de volver a ejecutar el
+efecto** con dependencias nuevas, y una última vez cuando el componente se desmonta. Con eso, el patrón
+que recomienda la documentación es un flag local:
+
+```jsx
+useEffect(() => {
+  let ignore = false;
+
+  fetch(`/api/usuarios/${userId}`)
+    .then((r) => r.json())
+    .then((datos) => {
+      if (!ignore) setPerfil(datos);
+    });
+
+  return () => {
+    ignore = true;
+  };
+}, [userId]);
+```
+
+Cada ejecución del efecto crea **su propia** variable `ignore` (es una closure) y su limpieza solo
+apaga la suya. No se puede «deshacer» una petición que ya salió; lo que la limpieza garantiza es que
+la petición que ya no es relevante no afecte más a la aplicación.
+
+<AntesDeSeguir>
+
+Con el efecto de arriba, ¿en qué orden se llaman «efecto», «limpieza» y «efecto» al pasar de
+`userId = 1` a `userId = 2` y luego desmontar el componente?
+
+<Respuesta>
+
+Montaje: efecto(1). Cambio de `userId`: **limpieza(1)** y después efecto(2). Desmontaje: limpieza(2).
+Es decir, la limpieza del efecto anterior siempre va antes del efecto siguiente: por eso, cuando la
+respuesta del 1 llega tarde, su `ignore` ya vale `true`. Se comprobó ejecutando React real.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="efecto-ignore-orden" />
+
+### Cancelar de verdad: AbortController
+
+El flag evita que la respuesta vieja toque el estado, pero la petición sigue en la red. La
+documentación de React dice que la limpieza debe **«cancelar la petición o ignorar su resultado»**.
+Para cancelar, el navegador y Node ofrecen `AbortController`: le pasas su `signal` a `fetch`, y llamar a
+`abort()` hace que la promesa se rechace con un `DOMException` llamado `AbortError`.
+
+```jsx
+useEffect(() => {
+  const controlador = new AbortController();
+
+  fetch(`/api/usuarios/${userId}`, { signal: controlador.signal })
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
+    .then(setPerfil)
+    .catch((error) => {
+      if (error.name === "AbortError") return; // la cancelación la hemos pedido nosotros
+      setError(error.message);
+    });
+
+  return () => controlador.abort();
+}, [userId]);
+```
+
+Tres detalles que muerden:
+
+- `signal.aborted` pasa a `true` al instante, pero el rechazo de la promesa llega después.
+- El `catch` no debe tratar el `AbortError` como un fallo: lo has provocado tú.
+- `fetch` **no rechaza con un 404 o un 500**: solo rechaza cuando la petición falla (red, URL mal
+  formada, aborto). Hay que comprobar `r.ok` y lanzar el error a mano.
+
+<Pregunta id="efecto-abort-error" />
+
+<Pregunta id="efecto-404-no-rechaza" />
+
+<Callout type="cuidado">
+
+Abortar y el flag `ignore` no son lo mismo. `abort()` intenta cortar la petición, pero una librería o
+una función tuya puede ignorar la señal; el flag, en cambio, protege el estado pase lo que pase. Puedes
+combinarlos, como hará el ejercicio.
+
+</Callout>
+
+### StrictMode y las dos peticiones
+
+En desarrollo, con `<StrictMode>`, React monta cada componente, ejecuta la limpieza y vuelve a montar:
+un ciclo extra de «efecto, limpieza, efecto» pensado para destapar efectos sin limpieza. En el panel de
+red verás **dos peticiones** y es lo esperado: la primera se ignora o se aborta gracias a tu limpieza, y
+en producción solo hay una. La doc insiste en que no intentes que desaparezca; si una de las dos rompe
+algo, esa es la pista de que le falta limpieza.
+
+<Pregunta id="efecto-strictmode-doble" />
+
+<Ejercicio id="efecto-ej-carrera-en-efecto" />
+
+---
+
+## Por qué existen los mecanismos de datos
+
+Con el flag y el `AbortController` el bug del ticket está resuelto. ¿Por qué entonces tanta
+infraestructura alrededor de «pedir datos»? La propia documentación de React lo explica con una lista
+de problemas de hacerlo a mano en cada componente: los efectos **no se ejecutan en el servidor** (el
+HTML inicial no tiene los datos), pedir datos en efectos favorece las **cascadas de red** (un componente
+no empieza a pedir hasta que su padre ha cargado y renderizado), normalmente **no se precargan ni se
+cachean** (volver a una pantalla vuelve a pedirlo todo) y, sencillamente, **no es ergonómico** (mucho
+código repetido).
+
+Observa que ninguno de esos problemas lo arregla tu `ignore`: dos componentes que piden la misma URL
+hacen dos peticiones. Por eso la doc recomienda, en este orden: usar el mecanismo de datos integrado
+si trabajas con un **framework**; si no, una **caché en el cliente** (la página enumera varias
+soluciones populares; aquí no vamos a recomendar ninguna); y, si ninguna encaja, seguir cargando en
+efectos, con limpieza. Su consejo práctico para esa tercera opción es meter la lógica en un **custom
+hook**, para que cambiar de estrategia más adelante sea barato.
+
+<Pregunta id="efecto-ignore-no-deduplica" />
+
+Un último consejo de modelado, que practicarás en el último ejercicio: en lugar de tres variables
+sueltas (`cargando`, `datos`, `error`), representa la petición como **una unión discriminada** por
+fase. Así son imposibles los estados incoherentes (cargando con error a la vez) y el compilador te
+obliga a tratar cada fase. Y si el estado vive en un reducer, **numerar las peticiones** convierte la
+regla de «ignorar la obsoleta» en una comparación.
+
+<Pregunta id="efecto-cual-si" />
+
+<Ejercicio id="efecto-ej-estado-de-peticion" />
+
+---
+
+## El ticket, resuelto
+
+Volvamos a la ficha del #1318 y respondamos a las cuatro preguntas.
+
+1. **El nombre parpadeaba** porque `completo` era una fórmula disfrazada de estado: el primer render
+   pintaba `""` y el efecto lo corregía después. Se sustituye por
+   `const completo = nombre + " " + apellido`. Un render, sin parpadeo y con el HTML del servidor correcto.
+2. **La nota del usuario anterior** se colaba porque el reinicio ocurría tras pintar. Se borra el efecto
+   y el padre renderiza `<Ficha key={userId} ... />`: cada usuario es una ficha nueva con todo su
+   estado limpio.
+3. **El perfil equivocado** era una condición de carrera: el efecto no tenía limpieza, así que la
+   última respuesta en llegar ganaba. Se añade `AbortController` y `ignore`, se comprueba `r.ok` y se
+   trata el `AbortError` como lo que es.
+4. **Los mecanismos de datos con caché** existen porque estos parches arreglan la corrección, pero no
+   la deduplicación, la precarga, las cascadas ni el servidor. Mientras no los uses, encapsula la carga
+   en un hook.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decidir con una pregunta si algo merece un efecto (¿hay un sistema externo?), distinguir
+lo que se calcula de lo que se sincroniza, reiniciar un subárbol con una `key` y escribir una carga de
+datos que no se pisa a sí misma. En la siguiente lección verás el otro extremo del uso legítimo de los
+efectos: las **referencias** al DOM y a valores mutables que no provocan render, y el efecto que corre
+**antes de pintar**.
