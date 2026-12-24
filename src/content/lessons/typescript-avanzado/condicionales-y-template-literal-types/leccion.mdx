@@ -1,0 +1,421 @@
+## Un ticket que pedía "tipos que se calculan solos"
+
+Llevas dos semanas en el equipo y te toca tu primer ticket de infraestructura de la app:
+
+> **#1180 — "Los tipos del hook `useAsync` y de `navegar` se desincronizan."**
+> `useAsync(fetchMe)` devuelve `data` tipado como `Promise<User> | undefined` y todo el mundo
+> lo arregla con un cast escrito a mano. Con `navegar("/users/:id", { id })`
+> el objeto de parámetros es un `Record<string, string>` y nadie se enteró de que `{ usrId }` era un
+> typo hasta que la ruta salió como `/users/undefined` en producción.
+
+Así está hoy el código:
+
+```ts
+declare function fetchMe(): Promise<User>;
+
+// El hook devuelve lo que devuelve la función que le pasas...
+declare function useAsync<T>(fn: () => T): { data: T | undefined };
+
+const { data } = useAsync(fetchMe); // data: Promise<User> | undefined. Mal.
+
+// ...y `navegar` acepta cualquier objeto de strings.
+declare function navegar(ruta: string, params: Record<string, string>): void;
+
+navegar("/users/:id", { usrId: "7" }); // compila. Y está mal.
+```
+
+El problema común es que **la respuesta correcta ya está en el código**, solo que en otra forma: el
+tipo que entrega `useAsync` es el que devuelve `fetchMe` (menos la promesa) y los parámetros de
+`navegar` son los que aparecen escritos en la ruta. Tienes cuatro preguntas que esta lección va a
+responder:
+
+1. ¿Cómo se extrae el tipo que devuelve una función sin volver a escribirlo?
+2. ¿Por qué un tipo que pregunta "¿es un `string`?" responde `boolean` cuando le pasas una unión?
+3. ¿Cómo se saca el `id` de un tipo `"/users/:id"`?
+4. ¿Cuándo un tipo así de ingenioso deja de ser una buena idea?
+
+Todas tienen la misma raíz: en TypeScript los tipos también se pueden **calcular**.
+
+---
+
+## De dónde viene: sobrecargas que ya no bastaban
+
+TypeScript 2.8 incorporó los **tipos condicionales**, con la forma `T extends U ? X : Y`: "si `T`
+es asignable a `U`, el tipo es `X`; si no, `Y`". El problema que resolvían era el de librerías
+JavaScript cuyas funciones devuelven cosas distintas según lo que reciben. El ejemplo que usa el
+manual es el de una función `createLabel` que antes necesitaba tres sobrecargas y con un tipo
+condicional se escribe una sola vez.
+
+Unos años después, TypeScript 4.1 sumó dos piezas que se combinan muy bien con eso: los **template
+literal types** (tipos de cadena construidos con la sintaxis de las plantillas de JavaScript) y los
+tipos condicionales **recursivos**. Con las tres cosas juntas se puede, por ejemplo, leer un
+`"/users/:id"` y deducir de ahí un objeto `{ id: string }`.
+
+Este tipo de código se suele llamar *programación a nivel de tipos*. Merece la pena entenderlo, y
+también merece la pena saber cuándo no usarlo.
+
+---
+
+## El modelo mental: una cinta con un escáner
+
+Para toda la lección vas a usar una imagen (es una analogía, no el funcionamiento interno del
+compilador): una **cinta transportadora con un escáner** en un almacén.
+
+Un tipo genérico como `ToArray<T>` es una **máquina de la cinta**: recibe paquetes (tipos), los
+pasa por el escáner y saca otros paquetes. El escáner es el `extends`: pregunta "¿este paquete
+es asignable a esto?" y, según la respuesta, lo manda por la rama de la izquierda o la de la
+derecha del `?:`.
+
+```ts
+type EsString<T> = T extends string ? true : false;
+
+type A = EsString<"hola">; // true
+type B = EsString<42>;     // false
+```
+
+Si le pasas un paquete suelto, no hay misterio. La capa interesante es qué pasa cuando le pasas
+**una unión**, que es una caja con varios paquetes dentro.
+
+<AntesDeSeguir>
+
+¿Qué tipo es `R`?
+
+```ts
+type SinNulos<T> = T extends null | undefined ? never : T;
+
+type R = SinNulos<string | null | number | undefined>;
+```
+
+<Respuesta>
+
+`string | number`.
+
+La máquina abre la caja y **escanea cada paquete por separado**: `string` pasa tal cual, `null`
+y `undefined` se convierten en `never` (que desaparece de una unión) y `number` pasa. Al final
+se vuelven a juntar los resultados. A este comportamiento se le llama **distributivo**, y el
+manual lo define así: cuando un tipo condicional actúa sobre un tipo genérico, se vuelve
+distributivo al recibir una unión. (Es el `NonNullable` de la librería estándar.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La diferencia entre escanear la caja entera y escanear cada paquete decide el resultado:
+
+<Pregunta id="cond-distribuye-union" />
+
+### Cuándo se distribuye y cuándo no
+
+Un tipo que parece trivial pone a prueba la distribución:
+
+<Pregunta id="cond-esstring-boolean" />
+
+La distribución solo ocurre cuando el tipo que va a la izquierda de `extends` es un **parámetro
+de tipo "desnudo"** (`T`, no `T[]` ni `[T]`). Eso da una forma de apagarla: envolver los dos
+lados.
+
+```ts
+type ToArrayNoDist<T> = [T] extends [any] ? T[] : never;
+
+type R = ToArrayNoDist<string | number>; // (string | number)[]
+```
+
+Ahora el escáner ve **una sola cosa**, la tupla `[string | number]`, y no abre la caja. Casi
+siempre querrás la distribución (es lo que hace `Exclude`: `T extends U ? never : T` quita de
+la unión los miembros que cumplen `U`), pero hay un caso en el que te muerde con fuerza, el del
+tipo vacío.
+
+La unión vacía se llama `never`. Una caja sin paquetes no tiene nada que escanear, y la máquina
+devuelve otra caja vacía:
+
+<Pregunta id="cond-never-trampa" />
+
+<Callout type="clave">
+
+Un tipo condicional con un parámetro desnudo **se distribuye sobre las uniones** y devuelve
+`never` para `never`. Para tratar la unión como un todo (o para detectar `never`) se envuelve
+cada lado de `extends` entre corchetes: `[T] extends [never]`.
+
+</Callout>
+
+---
+
+## `infer`: una plantilla con huecos
+
+Hasta ahora el escáner solo contestaba sí o no. Con `infer` puede además **quedarse con una
+parte** de lo que escaneó: en la rama verdadera declaras una variable de tipo y el compilador la
+rellena con lo que encuentre en esa posición. Es como una plantilla con huecos: si el paquete
+encaja, lo que cayó en el hueco queda disponible.
+
+```ts
+type Flatten<T> = T extends Array<infer Item> ? Item : T;
+
+type A = Flatten<string[]>;   // string
+type B = Flatten<number>;     // number (no encaja: se devuelve tal cual)
+type C = Flatten<string[][]>; // string[] (solo quita un nivel)
+```
+
+Con esto ya puedes escribir la primera pieza del ticket. `ReturnType`, que viene con TypeScript,
+es justo esto:
+
+```ts
+type MiReturnType<F> = F extends (...args: never[]) => infer R ? R : never;
+
+type X = MiReturnType<(id: string) => number>; // number
+```
+
+El hueco `infer R` está en la posición del valor de retorno. Y hay una sutileza con las funciones
+sobrecargadas que el manual documenta y que conviene saber:
+
+<Pregunta id="cond-infer-sobrecargas" />
+
+### Tipos recursivos: desenvolver promesas
+
+Una función `async` devuelve una `Promise<T>`, y el hook quiere el `T`. El tipo `Awaited` de la
+librería estándar hace eso (y desenvuelve también promesas anidadas); para entender cómo, hazlo
+tú. La idea es que **un tipo condicional puede llamarse a sí mismo** en una rama:
+
+```ts
+type Desenvolver<T> = T extends PromiseLike<infer U> ? Desenvolver<U> : T;
+
+type A = Desenvolver<Promise<Promise<string>>>; // string
+type B = Desenvolver<number>;                   // number
+```
+
+(El `Awaited` real también trata casos como `null` y objetos con un método `then`; el tuyo es una
+versión simplificada.) Con las dos piezas, el caso inicial ya tiene arreglo para el hook:
+
+```ts
+type Resuelto<F> = F extends (...args: never[]) => infer R ? Desenvolver<R> : never;
+
+type Usuario = Resuelto<typeof fetchMe>; // User
+```
+
+Lo escribes una sola vez y sigue a `fetchMe` si algún día cambia lo que devuelve. Eso es lo
+bueno de calcular un tipo en lugar de copiarlo.
+
+<Profundiza titulo="¿Hay un límite a la recursión?">
+
+Sí. El compilador no deja recursiones infinitas: cuando una instanciación es demasiado profunda
+da el error TS2589 (*Type instantiation is excessively deep and possibly infinite*). TypeScript
+4.1 permitió los tipos condicionales recursivos y el manual de esa versión advierte que hay que
+usarlos "con responsabilidad y con moderación": pueden alargar el tiempo de compilación y
+chocar con el límite interno de profundidad. TypeScript 4.5 añadió una optimización para los
+tipos recursivos "de cola": cuando la rama recursiva es *directamente* otro tipo condicional (la
+llamada recursiva es toda la rama), puede evitar instanciaciones intermedias y sus heurísticas son
+más generosas. Si el resultado se combina con algo (`Char | GetChars<Rest>`) deja de ser de cola;
+la solución del manual es pasar un acumulador como parámetro.
+
+</Profundiza>
+
+Ahora te toca a ti reimplementar estas piezas con el compilador real como juez:
+
+<Ejercicio id="ts-condicionales-utilidades" />
+
+---
+
+## Template literal types: cadenas como tipos
+
+La segunda mitad del ticket trata de cadenas. Los **template literal types** usan la misma sintaxis
+de las plantillas de JavaScript, pero en posición de tipo:
+
+```ts
+type Mundo = "mundo";
+type Saludo = `hola ${Mundo}`; // "hola mundo"
+```
+
+Con literales concretos solo concatenan. Donde se vuelven potentes es con **uniones**: el manual
+dice que, cuando hay una unión en la posición interpolada, el tipo es el conjunto de todas las
+cadenas posibles, y con varias posiciones las uniones se multiplican entre sí.
+
+```ts
+type Idioma = "es" | "en" | "pt";
+type Mensaje = `${Idioma}_bienvenida`;
+// "es_bienvenida" | "en_bienvenida" | "pt_bienvenida"
+```
+
+<Pregunta id="tpl-producto-cartesiano" />
+
+### Mayúsculas y minúsculas: los tipos intrínsecos
+
+TypeScript trae cuatro tipos para transformar cadenas, implementados dentro del compilador:
+`Uppercase`, `Lowercase`, `Capitalize` (solo el primer carácter a mayúscula) y `Uncapitalize`.
+Usan las funciones de cadena de JavaScript directamente y no dependen del idioma.
+
+```ts
+type A = Uppercase<"hola">;   // "HOLA"
+type B = Capitalize<"hola">;  // "Hola"
+type C = Uncapitalize<"HOLA">; // "hOLA"
+```
+
+El caso de uso más repetido en React es nombrar manejadores: `onClick`, `onFocus`, `onChange`. A
+partir de una lista de eventos puedes generar los nombres de las props, y la pieza que falta es
+poder **renombrar claves** de un tipo mapeado con `as`:
+
+```ts
+type Handlers<E extends string> = {
+  [K in E as `on${Capitalize<K>}`]: () => void;
+};
+
+type H = Handlers<"click" | "focus">;
+// { onClick: () => void; onFocus: () => void }
+```
+
+<Pregunta id="tpl-capitalize-handlers" />
+
+Y el mismo mecanismo sirve para derivar "getters" de un objeto. Aquí aparece un detalle que casi
+todo el mundo copia sin entender:
+
+```ts
+type Getters<T> = {
+  [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K];
+};
+
+interface Persona { nombre: string; edad: number }
+type G = Getters<Persona>;
+// { getNombre: () => string; getEdad: () => number }
+```
+
+<Pregunta id="tpl-string-and-keyof" />
+
+Un `as` que produce `never` además **elimina** esa clave del resultado, y por eso este mecanismo
+sustituye a veces a `Omit`.
+
+Antes de seguir, una advertencia que no es de estilo, es de realidad. Todo esto ocurre solo al
+compilar; en ejecución no queda nada. Lo que sí se ejecuta es el código normal que construye los
+mismos nombres, y conviene comprobar que sabes distinguir los dos mundos:
+
+<Pregunta id="tpl-nombres-en-ejecucion" />
+
+<Ejercicio id="ts-getters-y-handlers" />
+
+---
+
+## Leer cadenas con `infer`
+
+Aquí confluyen las dos mitades de la lección. Dentro de un template literal puedes poner `infer`,
+y el compilador **desmonta la cadena** y te devuelve las piezas. Es la plantilla con huecos de
+antes, aplicada a texto:
+
+```ts
+type Cortar<S extends string> = S extends `${infer H}.${infer R}` ? [H, R] : never;
+```
+
+Antes de responder, una regla que se comprueba con el compilador: cada `infer` captura lo mínimo
+hasta el siguiente trozo fijo del patrón, y el último se queda con el resto.
+
+<Pregunta id="tpl-infer-cadena" />
+
+Si aplicas lo mismo **recursivamente** puedes trocear una cadena entera:
+
+```ts
+type Trocear<S extends string> =
+  S extends `${infer H}/${infer T}` ? [H, ...Trocear<T>] : [S];
+
+type P = Trocear<"a/b/c">; // ["a", "b", "c"]
+```
+
+### Las rutas del ticket
+
+Con esa idea ya puedes resolver la segunda parte del caso: una ruta como `"/users/:id/posts/:postId"`
+tiene dos parámetros, y los nombres son lo que va tras cada `:` hasta la siguiente `/` o hasta el
+final. Hay dos formas posibles (con más ruta detrás o al final), así que hacen falta dos ramas, y
+la primera sigue buscando en el resto:
+
+```ts
+type NombresParams<R extends string> = R extends `${string}:${infer P}/${infer Resto}`
+  ? P | NombresParams<`/${Resto}`>
+  : R extends `${string}:${infer P}`
+    ? P
+    : never;
+
+type N = NombresParams<"/users/:id/posts/:postId">; // "id" | "postId"
+type M = NombresParams<"/about">;                    // never
+
+type ParamsDe<R extends string> = { [K in NombresParams<R>]: string };
+
+declare function navegar<R extends string>(ruta: R, params: ParamsDe<R>): void;
+
+navegar("/users/:id", { id: "7" });   // bien
+navegar("/users/:id", { usrId: "7" }); // error: ya no compila
+```
+
+Fíjate en el truco del parámetro genérico `R extends string`: al llamar con un literal, el
+compilador infiere `R` como ese literal (`"/users/:id"`) y no como `string`, y por eso puede
+calcular `ParamsDe<R>`. Es lo que en el ticket llamabas "que se actualice solo".
+
+<Ejercicio id="ts-ruta-params" />
+
+Un tipo no cambia nada en ejecución: la función sigue necesitando sustituir los parámetros de
+verdad. Aquí el compilador y el código en ejecución tienen que colaborar, y por eso el siguiente
+ejercicio mezcla las dos cosas:
+
+<Ejercicio id="ts-construir-ruta" />
+
+---
+
+## Cuándo es demasiado ingenioso
+
+El caso inicial no se arregla con la versión más ingeniosa posible, se arregla con la más pequeña
+que haga su trabajo. Estas son las razones reales para frenar, con fuente.
+
+**El coste en compilación.** Las uniones de template literals crecen por multiplicación. El
+manual lo dice así: para unas pocas cadenas está bien, pero para uniones grandes conviene
+generarlas con antelación o usar `string`. Y hay un tope duro:
+
+<Pregunta id="cond-limite-union" />
+
+Los tipos recursivos añaden su propio coste. El manual de TypeScript 4.1 es explícito: modelar
+cosas como la sucesión de Fibonacci puede ser divertido, "pero no lo publiques en los `.d.ts` de
+npm". Y cuando se alcanza el límite de recursión el resultado es un error de compilación, así que
+es mejor no usarlos que escribir algo que falla con entradas más realistas.
+
+**La legibilidad.** Un tipo condicional anidado en tres niveles con tres `infer` lo entiende quien
+lo escribió, esa semana. Si el equipo no puede leerlo, no puede arreglarlo cuando falle, y el
+mensaje de error que ve el usuario es el del tipo expandido, no el de tu intención.
+
+**Y los condicionales no se resuelven dentro de la función genérica:**
+
+<Pregunta id="cond-retorno-condicional" />
+
+<Callout type="cuidado">
+
+Reglas prácticas para decidir. Úsalos cuando el tipo evita **repetir** información que ya está en
+el código (como `Resuelto<typeof fetchMe>`) o cuando protege una API pública con muchos usos
+(como `navegar`). Evítalos cuando solo resuelven un caso en un sitio, cuando el mensaje de error
+es ilegible o cuando una función normal o una sobrecarga se entienden mejor.
+
+</Callout>
+
+---
+
+## El ticket #1180, resuelto
+
+Vuelve a las cuatro preguntas del principio.
+
+**1. ¿Cómo se extrae lo que devuelve una función sin repetirlo?** Con un tipo condicional que usa
+`infer` en la posición del retorno (`ReturnType`) y, para el hook, desenvolviendo la promesa de
+forma recursiva (`Resuelto`, o `Awaited` de la librería). Ya no hace falta el cast a mano.
+
+**2. ¿Por qué `EsString<string | number>` da `boolean`?** Porque el tipo condicional con parámetro
+desnudo se **distribuye** sobre cada miembro de la unión y vuelve a unir los resultados.
+Envolviendo los dos lados en `[ ]` se evita; y por eso `EsNever` necesita los corchetes.
+
+**3. ¿Cómo se saca el `id` de `"/users/:id"`?** Con `infer` dentro de un template literal type:
+`NombresParams` desmonta la cadena y `ParamsDe` construye el objeto. El `navegar` del ticket ya no
+acepta `{ usrId }`.
+
+**4. ¿Cuándo parar?** Cuando el tipo cuesta más de leer, de compilar o de depurar que el problema
+que resuelve. Los tipos de `useAsync` y `navegar` valen la pena porque se usan en toda la app;
+un tipo de 40 líneas para una función que se llama una vez, no.
+
+## Lo que ahora puedes explicar
+
+Ya sabes explicar qué es un tipo condicional y cómo se comporta con uniones, por qué `never` se
+comporta de forma rara, qué hace `infer`, cómo se generan nombres de cadena con template literal
+types y cómo se renombran claves de un tipo con `as`. Tienes un criterio para no pasarte de listo.
+
+Lo que viene es el otro lado de la moneda: estos tipos calculan formas, pero para modelar
+**estados** (cargando, éxito, error) y para comprobar datos que llegan de fuera hay herramientas
+mejores. En la siguiente lección verás las uniones discriminadas, el estrechamiento con `switch`
+exhaustivo y los *type guards* propios.

@@ -1,0 +1,416 @@
+## Tres errores y un `@ts-ignore`
+
+Un compañero abre una PR con el título "Confeti al terminar un módulo" y la CI se pone en rojo. Tres
+errores de TypeScript:
+
+```text
+src/fiesta.ts   TS7016: Could not find a declaration file for module 'tiny-confetti'.
+src/tracking.ts TS2339: Property 'analytics' does not exist on type 'Window & typeof globalThis'.
+src/Logo.tsx    TS2307: Cannot find module './logo.svg' or its corresponding type declarations.
+```
+
+En una segunda revisión la CI está en verde. Abres el diff y ves esto:
+
+```ts
+// @ts-ignore
+import { lanzar } from "tiny-confetti";
+
+(window as any).analytics.track("modulo-completado");
+```
+
+Y en `Logo.tsx`, un `// @ts-expect-error` sobre el import del SVG. Está "arreglado": nadie se queja. Pero ahora
+`lanzar` es `any`, `window` es `any` en esa línea, y el próximo error tipográfico en `track` no lo verá
+nadie. El compilador no tiene ningún fallo: le han quitado los ojos.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué es un archivo `.d.ts` y por qué TypeScript lo necesita para un paquete que está escrito en JavaScript?
+2. ¿Cómo se arregla cada uno de los tres errores **sin** apagar el compilador?
+3. ¿Qué es `@types/…`, y por qué algunos paquetes no lo necesitan?
+4. ¿Dónde se escriben estas declaraciones, y qué archivo del proyecto no se debe tocar nunca?
+
+---
+
+## Por qué existen los archivos de declaración
+
+TypeScript comprueba tu código, pero la inmensa mayoría de lo que usas en una aplicación (React, un cliente
+HTTP, una librería de fechas) lo escribió alguien en **JavaScript**, que no tiene tipos. Para comprobar tus
+llamadas, el compilador necesita saber qué funciones existen, qué reciben y qué devuelven. Esa información
+se guarda en archivos `.d.ts`: archivos de **declaración**, que contienen solo tipos y ninguna
+implementación.
+
+Para esta lección usaremos una sola imagen. Un archivo `.d.ts` es una **ficha de catálogo de una biblioteca**.
+La ficha dice qué libro hay (título, autor, de qué trata) y en qué estantería está, pero no es el libro.
+El compilador consulta las fichas; el programa, cuando se ejecuta, lee los libros (el JavaScript). Eso tiene
+tres consecuencias que irán saliendo:
+
+- una ficha puede estar mal y el libro no cambia (el compilador se fía de la ficha, igual que se fiaba del `as`);
+- si falta la ficha, el compilador no sabe qué libro es y te avisa (TS7016);
+- una ficha nueva no hace aparecer un libro que no está en la estantería.
+
+Un `.d.ts` no genera JavaScript: el compilador no emite nada para él, y no admite implementaciones.
+Lo que sí tiene es la palabra clave `declare`, que significa "esto existe, no lo crees tú".
+
+<AntesDeSeguir>
+
+Este código compila, porque `declare` promete que `VERSION` existe:
+
+```ts
+declare const VERSION: string;
+console.log(VERSION);
+```
+
+Si nadie define `VERSION` en ningún sitio, ¿qué ocurre cuando se ejecuta el JavaScript resultante?
+
+<Respuesta>
+
+Lanza `ReferenceError: VERSION is not defined`. `declare` solo le dice al compilador "confía, existe"; no
+crea la variable. Una declaración es una promesa sobre el JavaScript real, y el compilador no la comprueba
+contra él: si el paquete real no tiene eso, el fallo aparece en ejecución. Por eso conviene escribir
+declaraciones **mínimas y fieles**.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<AntesDeSeguir>
+
+Una ficha puede describir una función con una firma, mientras que el JavaScript real tiene otra. El `.d.ts`
+dice `export declare function precio(valor: number): string;`, pero la implementación real es esta:
+
+```js
+function precio(valor, simbolo) {
+  return valor.toFixed(2) + simbolo;
+}
+console.log(precio(5));
+```
+
+El código TypeScript `precio(5)` compila sin quejas. ¿Qué imprime?
+
+<Respuesta>
+
+Imprime `5.00undefined`. La ficha no menciona `simbolo`, así que TypeScript no avisa de que falta, y en
+ejecución `simbolo` vale `undefined` y se concatena como texto. El compilador no mira el libro: solo la ficha.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Cómo encuentra TypeScript los tipos de un paquete
+
+Cuando escribes `import { lanzar } from "tiny-confetti"`, el compilador busca información de tipos para ese
+módulo. Estos son los sitios que importan:
+
+1. **El propio paquete trae sus tipos.** Muchos paquetes publican archivos `.d.ts` junto con su JavaScript, y
+   lo indican en su `package.json` con el campo `types` (o `typings`, que es sinónimo), por ejemplo
+   `"types": "./lib/main.d.ts"`. TypeScript también busca un `index.d.ts` junto al archivo principal. Con el
+   campo `exports`, los tipos se declaran con la condición `types`; la documentación de TypeScript pone
+   `types` como primera clave de cada bloque. Si el paquete ya incluye tipos, no necesitas nada más.
+2. **Un paquete `@types/<nombre>`.** Para librerías que no traen tipos, la comunidad mantiene declaraciones en
+   el repositorio DefinitelyTyped, que se publican en npm bajo el ámbito `@types`: para un paquete `foo`, las
+   declaraciones están en `@types/foo`. Se instalan como dependencia de desarrollo:
+   `npm install --save-dev @types/lodash`.
+3. **Una declaración tuya**, en un `.d.ts` de tu proyecto (lo que veremos a continuación).
+
+Si no hay ninguna, y `noImplicitAny` está activo (lo está con `strict`), el compilador da TS7016: ve el
+JavaScript, pero no tiene ficha.
+
+<Pregunta id="ts-decl-ts7016" />
+
+<Callout type="nota">
+
+Los `@types/*` se instalan **en tu proyecto**, y el compilador los lee desde `node_modules/@types`. Pero
+cuidado: son declaraciones escritas por terceros para una versión del paquete. Si la versión de `@types/foo`
+y la de `foo` se desincronizan, la ficha puede describir una API que el libro ya no tiene.
+
+</Callout>
+
+### Qué carga TypeScript por su cuenta: `types` y `typeRoots`
+
+Hay dos formas en que un `@types/…` llega a tu programa. Si lo **importas** (`import … from "minilib"`),
+el compilador busca sus tipos al resolver el import. Pero algunos paquetes `@types` declaran **globales**
+(`process` y `Buffer` en `@types/node`, `describe` y `test` en `@types/jest`), y esos se cargan sin que nadie
+los importe, según la opción `types` del `tsconfig.json`:
+
+- Con TypeScript 5.9 (la versión del curso), si `types` no aparece, se incluyen todos los `@types` visibles
+  (los de `node_modules/@types` de la carpeta del proyecto y de las carpetas superiores).
+- Si defines `types` (por ejemplo `["node"]` o `[]`), solo los listados aportan globales.
+- `typeRoots` cambia las carpetas donde se buscan esos paquetes globales, que por defecto son
+  `node_modules/@types`.
+
+Un matiz importante: `types` no afecta a los imports explícitos. Con `"types": []`, un
+`import … from "minilib"` sigue encontrando `@types/minilib`.
+
+<Pregunta id="ts-decl-types-tsconfig" />
+
+<Profundiza titulo="Qué cambia en TypeScript 6">
+
+La documentación actual del `tsconfig` indica que, a partir de TypeScript 6.0, el valor por defecto de
+`types` es `[]` (en lugar de incluir todos los `@types` visibles) y que `strict` está activado por defecto.
+El curso usa TypeScript 5.9, donde sigue valiendo lo descrito arriba. Si migras, revisa qué globales
+dejan de aparecer y añádelos a `types`.
+
+</Profundiza>
+
+---
+
+## Declarar un módulo que no tiene tipos
+
+Volvamos a `tiny-confetti`. No hay `@types/tiny-confetti`. Lo correcto es escribir la ficha tú. Crea un
+archivo, por ejemplo `types/tiny-confetti.d.ts`:
+
+```ts
+declare module "tiny-confetti" {
+  export interface Opciones {
+    cantidad?: number;
+    colores?: string[];
+  }
+  export function lanzar(opciones?: Opciones): void;
+}
+```
+
+Esto es un **módulo ambiente**: declara que existe un módulo con ese nombre y cómo es. Declara solo lo que
+usas; si mañana necesitas otra función, la añades. No hace falta describir toda la librería.
+
+Hay una forma abreviada, sin llaves:
+
+```ts
+declare module "tiny-confetti";
+```
+
+Quita el error, pero todo lo que importes del módulo pasa a ser `any`: es la versión "limpia" del
+`@ts-ignore`. Úsala como parche para salir del paso, nunca como solución final.
+
+<Pregunta id="ts-decl-shorthand" />
+
+### El detalle del archivo: script o módulo
+
+Hay una trampa que se come horas. La misma sintaxis, `declare module "x"`, significa dos cosas distintas
+según el **tipo de archivo** donde esté:
+
+- En un archivo **script** (sin `import` ni `export` de primer nivel), declara un módulo ambiente, nuevo.
+- En un archivo **módulo** (con algún `import` o `export` de primer nivel), es un **aumento**: parchea
+  un módulo existente que ya tiene tipos.
+
+La documentación de TypeScript lo explica así: la sintaxis es idéntica y se convierte en un aumento cuando
+el archivo es un módulo. Por eso un `export {}` "para que sea un módulo" rompe la declaración de un paquete sin tipos.
+
+<Pregunta id="ts-decl-augment-vs-ambiente" />
+
+Si necesitas importar un tipo dentro de una declaración ambiente sin convertir el archivo en un módulo,
+haz el `import type` **dentro** del bloque `declare module`: las importaciones dentro del cuerpo no cambian la
+naturaleza del archivo.
+
+### Forma de un módulo de verdad
+
+Para un módulo con exports nombrados usas `export function`/`export const`/`export interface` sin cuerpo,
+como arriba. Si el JavaScript original usa `module.exports = función` (CommonJS), la plantilla de la
+documentación usa `export =`:
+
+```ts
+declare function getArrayLength(arr: any[]): number;
+export = getArrayLength;
+```
+
+No hace falta dominar los detalles de CommonJS para esta lección: lo que importa es que la ficha
+**coincida con lo que el JavaScript exporta**.
+
+### ¿Y si el JavaScript es tuyo?
+
+Un `.d.ts` junto a un `.js` del mismo nombre (`formato.js` y `formato.d.ts`) hace que TypeScript use el
+`.d.ts` para `import … from "./formato"`. Es la receta de los ejercicios. Ahí ves la regla de oro:
+las fichas son **declaraciones** (`export declare function …`, `export declare class …`), sin cuerpos.
+
+<Pregunta id="ts-decl-skiplibcheck" />
+
+---
+
+## Ampliar tipos que ya existen
+
+Hay cosas que el compilador sí conoce pero que tu aplicación **extiende**: `window.analytics` (un script
+externo lo define), `process.env.NEXT_PUBLIC_API_URL` (la configuración de despliegue), una propiedad nueva
+en un tipo de una librería. No creas un módulo nuevo: **amplías** uno existente. Esto se hace con la
+fusión de declaraciones: dos `interface` con el mismo nombre se fusionan en una.
+
+Con `Window` (el tipo de `window`, que viene de `lib.dom`), en un archivo **script**:
+
+```ts
+// types/global.d.ts (sin imports ni exports)
+interface Window {
+  analytics: { track(evento: string): void };
+}
+```
+
+Funciona, porque en un script todo lo declarado es global. Pero en cuanto necesitas **importar** un tipo
+(por ejemplo `Analytics` desde otro archivo), el archivo se vuelve módulo y esa interfaz queda
+local. Para añadir cosas al ámbito global desde un módulo existe `declare global`:
+
+```ts
+import type { Analytics } from "./analytics";
+
+declare global {
+  interface Window {
+    analytics: Analytics;
+  }
+}
+```
+
+<Pregunta id="ts-decl-window-modulo" />
+
+La documentación de TypeScript añade dos límites del aumento de módulos que conviene recordar: no puedes
+declarar nuevas declaraciones de primer nivel en un aumento (solo parchear las existentes) y los exports
+por defecto no se pueden aumentar, solo los nombrados.
+
+### Variables de entorno
+
+Con `@types/node` instalado, `process.env` tiene el tipo `NodeJS.ProcessEnv`, cuyas claves valen
+`string | undefined`. Se puede declarar una variable concreta ampliando esa interfaz:
+
+```ts
+declare namespace NodeJS {
+  interface ProcessEnv {
+    NEXT_PUBLIC_API_URL: string;
+  }
+}
+```
+
+<Pregunta id="ts-decl-process-env" />
+
+Lo que ganas es comodidad (autocompletado y no tener que escribir `!`). Lo que no ganas es garantía:
+es una promesa más. En la lección anterior viste cómo cerrarla: validar `process.env` con un esquema al arrancar.
+
+---
+
+## Imports que no son código
+
+Los empaquetadores (Vite, Next.js con Webpack o Turbopack) permiten importar archivos que no son JavaScript:
+imágenes, SVG, hojas de estilo, archivos de texto. El empaquetador sabe qué hacer; el compilador, no: para
+él `./logo.svg` no es un módulo (TS2307). Un módulo ambiente con comodín declara cualquier import que case con el
+patrón:
+
+```ts
+// types/assets.d.ts
+declare module "*.svg" {
+  const src: string;
+  export default src;
+}
+```
+
+El comodín (un único `*`) hace de "cualquier cosa que termine en `.svg`". TypeScript solo describe lo que el
+empaquetador hará: que `src` sea de verdad una URL o un componente lo decide Vite o Next.
+
+<Pregunta id="ts-decl-wildcard-assets" />
+
+<Callout type="clave">
+
+Una declaración de módulo no cambia lo que hace el programa: solo cambia lo que el compilador **cree** que hace.
+Cuando la ficha y el libro no coinciden, el error aparece en ejecución. Declara poco, declara fiel.
+
+</Callout>
+
+---
+
+## Dónde van las fichas y qué archivo no se toca
+
+Un `.d.ts` solo sirve si el compilador **lo incluye en el programa**. Eso depende del `tsconfig.json`:
+`include` y `files` (y los archivos a los que enlazan). Si tu carpeta `types/` está fuera de `include`, tu
+declaración no existe para el compilador y el error persiste. Los `.d.ts` ambiente no se importan: basta con
+que estén dentro del programa. Este proyecto tiene `**/*.ts` en `include`, que cubre cualquier `.d.ts`.
+
+<Pregunta id="ts-decl-include" />
+
+Dos precauciones al escribir tus propios `.d.ts`:
+
+- El `tsconfig.json` de este proyecto tiene `skipLibCheck: true`, que omite la comprobación de **todos** los
+  archivos `.d.ts`, también los tuyos. Si un `.d.ts` propio tiene un error (como una implementación), puede no
+  avisar. Para revisarlos, desactívalo temporalmente.
+- Un `.d.ts` no se emite: no pongas código que debe existir en ejecución.
+
+### `next-env.d.ts`
+
+Si miras la raíz de este proyecto, hay un archivo `next-env.d.ts` con `/// <reference types="next" />`
+y referencias a los tipos de imágenes de Next. Lo genera Next.js (con `next dev`, `next build` o `next typegen`),
+y la documentación dice que es un detalle de implementación, que su contenido puede cambiar, que debe estar
+en `.gitignore` y que no debe editarse a mano: la próxima ejecución lo regenera y tu cambio desaparece.
+Es también quien te da los tipos de `import logo from "./logo.png"` (en Next, `*.svg` se declara como `any`, por
+compatibilidad con plugins de SVG). Tus declaraciones van en archivos propios, por ejemplo `types/global.d.ts`.
+
+<Pregunta id="ts-decl-next-env" />
+
+---
+
+## `import type`: la otra mitad de los tipos
+
+Los tipos se importan y exportan como los valores, pero no existen en ejecución. TypeScript ofrece dos formas
+de dejarlo explícito:
+
+```ts
+import type { Usuario } from "./usuario";      // solo tipos: se borra siempre
+import { cargar, type Opciones } from "./api";  // mezcla de valor y tipo
+```
+
+Según el manual, esto permite que transpiladores que no son TypeScript (Babel, swc, esbuild) sepan qué
+imports pueden eliminarse con seguridad. Con la opción `verbatimModuleSyntax`, la regla es literal: lo que
+lleva `type` se borra y lo que no, se conserva tal cual.
+
+<Pregunta id="ts-decl-import-type" />
+
+---
+
+## El caso, resuelto
+
+Volvamos a la PR del confeti, con las cuatro preguntas:
+
+1. **¿Qué es un `.d.ts`?** Una ficha de catálogo: tipos sin implementación. No genera JavaScript.
+2. **¿Cómo se arreglan los tres errores?**
+   - `tiny-confetti` (TS7016): comprobar si existe `@types/tiny-confetti`; si no, un `declare module "tiny-confetti" { … }` en un `.d.ts` script, con lo que se usa.
+   - `window.analytics` (TS2339): `declare global { interface Window { analytics: Analytics } }` en un `.d.ts` incluido en el programa.
+   - `./logo.svg` (TS2307): un módulo ambiente con comodín para `*.svg`.
+3. **¿Qué es `@types/…`?** Declaraciones de la comunidad (DefinitelyTyped) para paquetes que no traen tipos.
+   Los paquetes que incluyen los suyos (campo `types` o `index.d.ts`) no lo necesitan.
+4. **¿Dónde?** En archivos `.d.ts` propios incluidos por el tsconfig. `next-env.d.ts` no se edita.
+
+Y el `// @ts-ignore` desaparece: con las fichas bien escritas, el error tipográfico de `track` salta en el
+editor en vez de en producción.
+
+---
+
+## Práctica
+
+Los ejercicios usan el compilador real sobre archivos virtuales: un `.d.ts` junto a su uso. Un detalle del
+entorno: el sandbox no tiene `node_modules`, así que un import sin declaración da TS2307 en lugar de TS7016,
+y los errores **dentro** de un `.d.ts` no se comunican (está activo `skipLibCheck`): lo que se comprueba es
+cómo los usa el resto del código.
+
+Primero, la ficha de un paquete sin tipos.
+
+<Ejercicio id="ts-decl-modulo-sin-tipos" />
+
+Después, `window.analytics`, con el detalle del archivo que se vuelve módulo.
+
+<Ejercicio id="ts-decl-ampliar-window" />
+
+Ahora la receta de "un `.d.ts` para una librería JS": clase, funciones, getters y `this`.
+
+<Ejercicio id="ts-decl-js-con-tipos" />
+
+Y los imports de assets con comodines.
+
+<Ejercicio id="ts-decl-assets-comodin" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes qué es un archivo de declaración y por qué TypeScript lo necesita para código JavaScript, de dónde
+salen los tipos de un paquete (los suyos, `@types/*` o los tuyos), qué hace `declare module` según el
+archivo sea un script o un módulo, cómo se amplía `Window` y `ProcessEnv` con `declare global` y fusión de
+interfaces, cómo se tipan los imports de assets con comodines, y por qué `next-env.d.ts` se deja en paz.
+También el límite de todo esto: una ficha es una promesa que nadie comprueba contra el JavaScript real.
+
+Con este módulo ya tienes las piezas para construir el cliente de API tipado del proyecto: tipos que se
+derivan de esquemas, datos externos validados en la frontera y librerías declaradas con rigor. El siguiente
+módulo sube de nivel en las herramientas que rodean al código: empaquetador, linter, formateador y
+pruebas.

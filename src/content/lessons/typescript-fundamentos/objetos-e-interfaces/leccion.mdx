@@ -1,0 +1,312 @@
+## Un objeto que pasa… o no, según dónde lo escribas
+
+Un martes, dos desarrolladores discuten en la revisión de un PR del equipo de pedidos. El componente
+`TablaPedidos` recibe un objeto de opciones:
+
+```ts
+interface OpcionesTabla {
+  pageSize: number;
+  ordenar?: "asc" | "desc";
+}
+
+function crearTabla(opciones: OpcionesTabla) {
+  // ...
+}
+```
+
+> **#1892 — "La densidad compacta no se aplica".** En el listado de pedidos pedimos
+> `densidad: "compacta"` y la tabla sigue con filas anchas. Lo curioso: cuando Marta lo escribe en
+> la llamada, el editor se queja; cuando Luis lo saca a una constante compartida, no se queja
+> nadie y no funciona.
+
+```ts
+crearTabla({ pageSize: 25, densidad: "compacta" }); // error de TypeScript
+
+const preset = { pageSize: 25, densidad: "compacta" };
+crearTabla(preset); // compila sin una sola advertencia
+```
+
+Luis dice que da igual `type` que `interface` y que el error del primer caso es un capricho del
+compilador. Marta no está tan segura. Esta lección responde cuatro preguntas:
+
+1. ¿Por qué el mismo objeto da error escrito en la llamada y no desde una variable?
+2. ¿Qué diferencias reales hay entre `type` e `interface`?
+3. ¿Qué significa que TypeScript sea estructural, y qué riesgos trae?
+4. ¿Cómo se describen propiedades opcionales, de solo lectura y diccionarios?
+
+---
+
+## Por qué TypeScript mira la forma
+
+JavaScript no obliga a declarar clases para crear objetos: se escriben literales por todas partes y
+se pasan de mano en mano. El manual de TypeScript lo dice sin rodeos: su sistema de tipos estructural
+**se diseñó a partir de cómo se suele escribir el código JavaScript**. Un tipo no pregunta «¿de qué
+clase eres?» sino «¿tienes lo que necesito?». En lenguajes nominales como Java o C#, un `Perro` que
+no declara implementar `Mascota` no sirve como `Mascota`; en TypeScript sí, si tiene sus miembros.
+
+Para toda la lección usaremos una sola imagen: **el enchufe**. Un tipo es una *toma de corriente* con
+ciertos agujeros; un valor es una *clavija*. La clavija encaja si tiene al menos las patas que la toma
+pide. Que sobren patas no impide enchufarla. Pero hay un detalle: cuando fabricas la clavija ahí
+mismo, a mano, delante de la toma (un literal de objeto), el inspector sospecha: «¿para qué has
+puesto una pata que nadie pidió?». Esa sospecha es el exceso de propiedades.
+
+La imagen tiene un límite: una clavija real que sobra no hace daño, y en TypeScript una propiedad que
+sobra sí puede ser un bug. Por eso la sospecha existe.
+
+## Describir un objeto: type e interface
+
+Hay dos formas casi equivalentes de nombrar una forma de objeto:
+
+```ts
+interface OpcionesTabla {
+  readonly id: string;
+  pageSize: number;
+  ordenar?: "asc" | "desc";
+}
+
+type OpcionesTabla2 = {
+  readonly id: string;
+  pageSize: number;
+  ordenar?: "asc" | "desc";
+};
+```
+
+### Propiedades opcionales
+
+El `?` dice que, **si la propiedad existe, debe tener ese tipo**. Con `strictNullChecks` (incluido en
+`strict`), al leerla su tipo incluye `undefined`, y TypeScript te obliga a decidir qué hacer en ese
+caso. No hay valor por defecto: el `?` no inventa nada.
+
+<Pregunta id="ts-obj-opcional-undefined" />
+
+### readonly: una promesa solo en el tipo
+
+`readonly` prohíbe asignar a esa propiedad **a través de ese tipo**. No cambia nada en ejecución, y el
+compilador **no** lo tiene en cuenta al decidir si dos tipos son compatibles, así que otro alias del
+mismo objeto sin `readonly` puede modificarlo. Tampoco es inmutabilidad profunda: una propiedad
+`readonly` que contiene un array sigue pudiendo cambiar su contenido.
+
+<AntesDeSeguir>
+
+¿Puede el compilador evitar que `q.x = 5` cambie `p.x` en este código?
+
+```ts
+interface Punto { readonly x: number }
+const p: Punto = { x: 1 };
+const q: { x: number } = p;
+q.x = 5;
+```
+
+<Respuesta>
+
+No. `p` se asigna a `q` sin error porque `readonly` no afecta a la compatibilidad, y `q.x = 5` es
+una escritura válida sobre el tipo mutable. Tras ejecutarlo, `p.x` vale 5.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-obj-readonly-alias" />
+
+### Index signatures: diccionarios
+
+Cuando no conoces las claves de antemano, una *index signature* dice qué devuelve cualquier clave:
+
+```ts
+interface Traducciones {
+  [clave: string]: string;
+}
+```
+
+Las claves permitidas son `string`, `number`, `symbol`, patrones de plantilla y uniones de ellos. Tienen
+dos consecuencias: todas las propiedades declaradas deben ser compatibles con el tipo de retorno (si
+añades `total: number` a la interfaz de arriba, TS2411), y leer una clave que no existe da `string`
+aunque en ejecución sea `undefined`. La opción `noUncheckedIndexedAccess` añade `undefined` a esas
+lecturas, pero **no forma parte de `strict`**: hay que activarla aparte.
+
+<Pregunta id="ts-obj-indice-undefined" />
+
+## type o interface: las diferencias reales
+
+El manual lo resume: son muy parecidos y en muchos casos puedes elegir libremente. Lo que sí cambia:
+
+| | `interface` | `type` |
+|---|---|---|
+| Añadir propiedades después | Sí: dos declaraciones con el mismo nombre se **fusionan** | No: TS2300, identificador duplicado |
+| Extender | `interface B extends A { … }` | Intersección: `type B = A & { … }` |
+| Conflicto de propiedades al extender | Error al declarar (TS2430) | La intersección compila; la propiedad queda como `never` |
+| Qué puede nombrar | Solo formas de objeto | Cualquier tipo: primitivos, uniones, tuplas… |
+| Nombre en los errores | Los mensajes de error siempre usan su nombre | Antes de TypeScript 4.2, el nombre del alias podía aparecer o no (a veces se mostraba el tipo anónimo equivalente) |
+
+El manual añade que `interface` con `extends` suele ser más rentable para el compilador que una
+intersección, y su heurística: **usa `interface` hasta que necesites algo de `type`**. Lo importante
+es elegir una convención en el equipo y no discutirlo cada semana.
+
+La fusión de declaraciones es lo que permite ampliar tipos que no son tuyos, como el global
+`Window`: escribes otra `interface Window { … }` y se suma a la existente.
+
+<Pregunta id="ts-obj-declaration-merging" />
+
+<Pregunta id="ts-obj-interseccion-vs-extends" />
+
+<Pregunta id="ts-obj-solo-type" />
+
+<Profundiza titulo="Un detalle que muerde: la firma de índice implícita">
+
+Un alias de objeto `type T = { a: string }` es asignable a `Record<string, unknown>`, pero la interfaz
+equivalente `interface I { a: string }` no: el compilador da TS2322, «Index signature for type 'string'
+is missing in type 'I'». Lo hemos comprobado con TypeScript 5.9.3; si algún día una
+función que acepta un diccionario rechaza tu interfaz, es este detalle.
+
+</Profundiza>
+
+---
+
+## Estructural frente a nominal
+
+La regla del manual: `x` es compatible con `y` si `y` tiene al menos los mismos miembros que `x`. Solo
+se miran los miembros del **destino**, de forma recursiva. Dos clases sin relación, con la misma forma,
+son intercambiables.
+
+<Pregunta id="ts-est-clases-estructurales" />
+
+Esa flexibilidad es la que permite tipar JavaScript existente sin reescribirlo. El precio es que
+**dos tipos con la misma forma son el mismo tipo para el compilador**, tengan el significado que
+tengan: un `UserId` y un `OrderId` que son `string` se pueden confundir sin aviso. Veremos la
+solución más abajo.
+
+<Profundiza titulo="Cuando una clase sí es nominal: private y protected">
+
+Si una clase declara un miembro `private` o `protected`, otra clase con la «misma» forma ya no es
+compatible: el compilador exige que el miembro privado provenga de la misma declaración (el mensaje
+dice «Types have separate declarations of a private property»). Es lo más parecido a tipado nominal que
+tiene TypeScript por defecto. Lo hemos comprobado con TypeScript 5.9.3.
+
+</Profundiza>
+
+## El exceso de propiedades: la sospecha del literal
+
+Volvamos al ticket. La regla del manual: los **literales de objeto reciben un trato especial**. Si
+asignas un literal directamente a algo con tipo (una variable, un argumento, un retorno) y tiene
+propiedades que el destino no declara, es un error. También se aplica a literales anidados.
+
+```ts
+interface Plan { id: string; nombre: string }
+
+const a: Plan = { id: "p1", nombre: "Pro", precio: 10 }; // TS2353
+
+const datos = { id: "p1", nombre: "Pro", precio: 10 };
+const b: Plan = datos; // compila: datos tiene id y nombre
+```
+
+¿Por qué solo en literales? Porque en un literal escrito ahí mismo nadie más tiene una referencia a esa
+propiedad sobrante: lo más probable es que sea un typo o una propiedad que la función ignora. El manual
+dice que «la mayoría de los errores de exceso de propiedades son bugs». En `datos`, en cambio, el
+objeto existe por derecho propio y puede tener más campos porque otros lo usan.
+
+Qué **no** dispara la comprobación (todo ello comprobado con el compilador):
+
+- Asignar una variable intermedia, como `datos`.
+- Un spread: `{ ...datos }` no se comprueba, aunque `datos` tenga propiedades de más. En cambio, una propiedad escrita explícitamente junto al spread sí.
+- Una aserción de tipo: `{ ... } as Plan`.
+
+Los atajos que cita el manual son las aserciones de tipo, añadir una index signature si realmente
+esperas propiedades extra, o la variable intermedia. Su consejo: para código sencillo, probablemente
+no deberías intentar «saltarte» la comprobación.
+
+<AntesDeSeguir>
+
+¿Da error `const b: Plan = { ...datos }` con el `datos` de arriba (que incluye `precio`)?
+
+<Respuesta>
+
+No. Las propiedades que vienen de un spread no se comprueban como exceso. Si escribieras
+`{ ...datos, descuento: 5 }`, `descuento` sí daría TS2353.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-obj-excess-literal-vs-variable" />
+
+### Tipos «débiles»: la red para los typos en variables
+
+Si todas las propiedades del destino son opcionales, el tipo es *débil*, y desde TypeScript 2.4 asignarle
+algo **sin ninguna propiedad en común** es un error aunque venga de una variable. Es la red que cubre el
+caso de `colour` frente a `color`.
+
+<Pregunta id="ts-est-weak-type" />
+
+### Un adelanto: ids con marca
+
+Si dos ids son `string`, el compilador no puede distinguirlos. Una técnica de la comunidad (no una
+característica del lenguaje) es **marcar** el tipo con una propiedad que existe solo en el sistema de
+tipos:
+
+```ts
+type OrderId = string & { readonly __marca: "OrderId" };
+```
+
+La marca no existe en ejecución; sigue siendo un `string`. Lo único que hace es convertir lo que era
+estructuralmente idéntico en incompatible. Lo retomaremos con más detalle más adelante.
+
+<Pregunta id="ts-est-marca" />
+
+<Callout type="clave">
+
+Los tipos se borran al compilar: ni `readonly`, ni las marcas, ni el exceso de propiedades existen en
+ejecución. El objeto con `densidad` sigue ahí aunque el compilador no lo conozca.
+
+</Callout>
+
+<Pregunta id="ts-obj-runtime-alias" />
+
+---
+
+## El caso, resuelto
+
+1. **¿Por qué el literal da error y la variable no?** Porque solo los literales escritos directamente
+   en el destino pasan la comprobación de exceso. `preset` es un objeto con `pageSize` y no le falta
+   nada que `OpcionesTabla` pida. Y `densidad` no está en el tipo: la tabla nunca la leyó. Es una
+   propiedad que nadie declaró, no un bug del compilador.
+2. **¿`type` o `interface`?** Aquí da igual para el error. Para el equipo: `interface` para las formas de
+   objeto que se extienden, `type` para uniones y alias de primitivos, y una convención escrita.
+3. **¿Qué es estructural?** Que el compilador compara miembros, no nombres. Útil con JavaScript, con el
+   riesgo de confundir ids; las marcas lo evitan.
+4. **¿Cómo se modela?** `?` para opcionales, `readonly` para promesas en el tipo, una index signature
+   para diccionarios.
+
+La corrección del ticket: añadir `densidad?: "normal" | "compacta"` a `OpcionesTabla`, y hacer que la
+tabla la lea. El error en la llamada de Marta era la pista correcta.
+
+---
+
+## Práctica: cuatro tickets
+
+Primero, tipa la configuración de la tabla del ticket.
+
+<Ejercicio id="ts-obj-tipar-config" />
+
+Ahora provoca y evita el exceso de propiedades a voluntad.
+
+<Ejercicio id="ts-est-excess-provocar-evitar" />
+
+Para que `UserId` y `OrderId` dejen de ser intercambiables:
+
+<Ejercicio id="ts-est-ids-con-marca" />
+
+Y para entender qué hace el compilador, modela en ejecución la comprobación estructural.
+
+<Ejercicio id="ts-est-forma-en-ejecucion" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Describes la forma de un objeto con `type` o `interface`, con propiedades opcionales (cuyo tipo incluye
+`undefined` al leerlas), `readonly` (solo en el tipo) y diccionarios con index signatures. Sabes qué
+diferencia de verdad a ambos, y por qué TypeScript acepta un objeto con propiedades de más desde una
+variable pero no escrito como literal. Entiendes que dos tipos con la misma forma son el mismo tipo.
+
+Falta combinar tipos en una sola declaración: valores que pueden ser una cosa **u otra**. La siguiente
+lección trata de uniones, literales y de cómo TypeScript va afinando el tipo mientras lees el código.

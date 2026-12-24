@@ -1,7 +1,12 @@
+import { findImports } from "./imports";
+import { externalModules, needsTranspile, type LanguageEnv } from "./lang";
+import type { Diagnostic, DiagnoseOptions } from "./typecheck";
+
 /**
  * Mini runner de tests compatible con el subconjunto de Jest/Vitest que usan los ejercicios.
- * Ejecuta los módulos de forma nativa (sin transpilar): en el navegador dentro de un Web Worker
- * con URLs blob, y en Node (validación) con URLs data.
+ * Ejecuta los módulos de forma nativa: en el navegador dentro de un Web Worker con URLs blob, y
+ * en Node (validación) con URLs data. Los archivos .ts/.tsx/.jsx se transpilan antes (sucrase) y
+ * los tests pueden comprobar tipos con el compilador real (ver lang.ts y typecheck.ts).
  */
 
 export type TestResult = { name: string; passed: boolean; error?: string };
@@ -16,9 +21,11 @@ export type RunOptions = {
   makeUrl: (code: string) => string;
   importModule: (url: string) => Promise<unknown>;
   testTimeoutMs?: number;
+  /** Soporte de TypeScript/React. Sin él, solo se admite JavaScript. */
+  env?: LanguageEnv;
 };
 
-export const isTestFile = (path: string) => /\.test\.[jt]s$/.test(path);
+export const isTestFile = (path: string) => /\.test\.[jt]sx?$/.test(path);
 
 // ---------------------------------------------------------------------------
 // Formato y comparación
@@ -213,23 +220,65 @@ function normalize(path: string): string {
   return `/${out.join("/")}`;
 }
 
-function linkModules(files: Files, makeUrl: (code: string) => string, prelude: string) {
+const EXTENSIONS = ["", ".js", ".ts", ".tsx", ".jsx", "/index.js", "/index.ts", "/index.tsx"];
+
+const identifier = /^[A-Za-z_$][\w$]*$/;
+
+/** Módulo shim que reexporta un módulo ya cargado en el worker (react, react-dom/server…). */
+function externalShim(registryKey: string, name: string, module: Record<string, unknown>): string {
+  const keys = Object.keys(module).filter((k) => k !== "default" && identifier.test(k));
+  return [
+    `const m = globalThis.${registryKey}[${JSON.stringify(name)}];`,
+    `export default m.default ?? m;`,
+    ...keys.map((k) => `export const ${k} = m.${k};`),
+  ].join("\n");
+}
+
+let runCounter = 0;
+const nextRunId = () => `${Date.now().toString(36)}-${(runCounter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+function linkModules(
+  runId: string,
+  files: Files,
+  code: Readonly<Record<string, string>>,
+  makeUrl: (code: string) => string,
+  prelude: string,
+  externalUrls: ReadonlyMap<string, string>,
+  missing: string[],
+) {
   const urls = new Map<string, string>();
   const resolve = (from: string, spec: string) => {
     const base = normalize(`${from.slice(0, from.lastIndexOf("/") + 1)}${spec}`);
-    const found = [base, `${base}.js`, `${base}/index.js`].find((p) => p in files);
-    if (!found) throw new Error(`${from}: no existe el archivo importado "${spec}"`);
-    return found;
+    const candidates = EXTENSIONS.map((e) => `${base}${e}`);
+    // `./util.js` puede referirse a `util.ts` (convención de TypeScript con ESM).
+    if (/\.jsx?$/.test(base)) candidates.push(`${base.replace(/\.jsx?$/, "")}.ts`, `${base.replace(/\.jsx?$/, "")}.tsx`);
+    return candidates.find((p) => p in files);
   };
   const link = (path: string, stack: string[]): string => {
     const cached = urls.get(path);
     if (cached) return cached;
     if (stack.includes(path)) throw new Error(`Import circular: ${[...stack, path].join(" → ")}`);
-    const code = files[path].replace(
-      /(\bfrom\s*|\bimport\s*\(?\s*)(["'])(\.{1,2}\/[^"']*)\2/g,
-      (_m, pre: string, quote: string, spec: string) => `${pre}${quote}${link(resolve(path, spec), [...stack, path])}${quote}`,
-    );
-    const url = makeUrl(isTestFile(path) ? `${prelude}\n${code}` : code);
+    // Solo se reescriben los imports reales: el texto dentro de cadenas, plantillas y comentarios
+    // (p. ej. código que se pasa a `diagnostics`) se deja intacto.
+    let linked = "";
+    let last = 0;
+    for (const { spec, start, end } of findImports(code[path])) {
+      let replacement: string | undefined;
+      if (/^\.{1,2}\//.test(spec)) {
+        const target = resolve(path, spec);
+        if (target) replacement = link(target, [...stack, path]);
+        else missing.push(`${path}: no existe el archivo importado "${spec}"`);
+      } else replacement = externalUrls.get(spec);
+      if (replacement === undefined) continue;
+      const quote = code[path][start];
+      linked += `${code[path].slice(last, start)}${quote}${replacement}${quote}`;
+      last = end;
+    }
+    linked += code[path].slice(last);
+    // El comentario final es único por ejecución: evita que Node reutilice un módulo `data:` ya
+    // evaluado (y con él sus tests registrados y su estado) cuando el texto coincide.
+    const body = isTestFile(path) ? `${prelude}\n${linked}` : linked;
+    const url = makeUrl(`${body}\n//# run=${runId}`);
     urls.set(path, url);
     return url;
   };
@@ -241,11 +290,21 @@ function linkModules(files: Files, makeUrl: (code: string) => string, prelude: s
 
 const message = (error: unknown) => (error instanceof Error ? error.message : format(error));
 
+const EXTERNALS_KEY = "__learnReactExternals";
+const usesTypeChecker = (code: string) => /\b(?:diagnostics|expectTypeError|expectNoTypeErrors)\s*\(/.test(code);
+
 export async function runTestFiles(files: Files, options: RunOptions): Promise<RunResult> {
-  const { makeUrl, importModule, testTimeoutMs = 5000 } = options;
+  const { makeUrl, importModule, testTimeoutMs = 5000, env } = options;
   const tests: TestCase[] = [];
   const logs: string[] = [];
   const scope = { names: [] as string[], before: [] as Hook[], after: [] as Hook[] };
+  /** Comprobaciones asíncronas (tipos) lanzadas por el test en curso: se esperan al terminar. */
+  let pending: Promise<unknown>[] = [];
+  const track = <T,>(promise: Promise<T>) => {
+    pending.push(promise);
+    promise.catch(() => {});
+    return promise;
+  };
 
   const api = {
     describe(name: string, fn: () => void) {
@@ -264,15 +323,82 @@ export async function runTestFiles(files: Files, options: RunOptions): Promise<R
     afterEach: (fn: Hook) => void scope.after.push(fn),
     expect,
   };
-  const key = "__learnReactTests";
-  (globalThis as Record<string, unknown>)[key] = { ...api, it: api.test };
-  const prelude = `const { describe, test, it, expect, beforeEach, afterEach } = globalThis.${key};`;
 
+  const studentFiles = Object.fromEntries(Object.entries(files).filter(([p]) => !isTestFile(p)));
+  const asFileMap = (input: string | Files): Files => (typeof input === "string" ? { "/main.ts": input } : input);
+  const diagnostics = (input: string | Files, opts?: DiagnoseOptions): Promise<Diagnostic[]> =>
+    track(
+      (async () => {
+        if (!env) throw new Error("La comprobación de tipos no está disponible en este entorno");
+        return (await env.loadTypeChecker()).diagnose(asFileMap(input), opts);
+      })(),
+    );
+  const fmtDiagnostics = (d: readonly Diagnostic[]) => d.map((x) => `TS${x.code} (línea ${x.line}): ${x.message}`).join("\n");
+  const typeTools = {
+    diagnostics,
+    /** Los archivos del alumno (sin tests), para pasarlos a `diagnostics`. */
+    studentFiles: () => ({ ...studentFiles }),
+    expectNoTypeErrors: (input: string | Files, opts?: DiagnoseOptions) =>
+      track(
+        diagnostics(input, opts).then((d) => {
+          if (d.length > 0) throw new AssertionError(`se esperaba que compilara sin errores de tipos y hay ${d.length}:\n${fmtDiagnostics(d)}`);
+        }),
+      ),
+    expectTypeError: (input: string | Files, code: number, opts?: DiagnoseOptions) =>
+      track(
+        diagnostics(input, opts).then((d) => {
+          if (!d.some((x) => x.code === code))
+            throw new AssertionError(
+              d.length === 0
+                ? `se esperaba el error de tipos TS${code} y el código compila sin errores`
+                : `se esperaba el error de tipos TS${code} y se obtuvo:\n${fmtDiagnostics(d)}`,
+            );
+        }),
+      ),
+  };
+  const key = "__learnReactTests";
+  (globalThis as Record<string, unknown>)[key] = { ...api, it: api.test, ...typeTools };
+  const prelude = `const { describe, test, it, expect, beforeEach, afterEach, diagnostics, studentFiles, expectNoTypeErrors, expectTypeError } = globalThis.${key};`;
+
+  const missing: string[] = [];
   try {
-    const urlOf = linkModules(files, makeUrl, prelude);
-    for (const path of Object.keys(files).filter(isTestFile)) await importModule(urlOf(path));
+    // 1. TS/JSX → JS
+    const code: Record<string, string> = {};
+    const paths = Object.keys(files);
+    if (paths.some(needsTranspile)) {
+      if (!env) throw new Error("Este ejercicio usa TypeScript/JSX y el entorno no lo admite");
+      const transpile = await env.loadTranspiler();
+      for (const path of paths) {
+        try {
+          code[path] = needsTranspile(path) ? transpile(path, files[path]) : files[path];
+        } catch (error) {
+          throw new Error(`${path}: ${message(error)}`);
+        }
+      }
+    } else Object.assign(code, files);
+
+    // 2. Módulos externos (react, react-dom/server…): se cargan una vez y se reexportan por URL.
+    const externalUrls = new Map<string, string>();
+    const wanted = new Set<string>();
+    for (const c of Object.values(code))
+      for (const { spec } of findImports(c)) if ((externalModules as readonly string[]).includes(spec)) wanted.add(spec);
+    if (wanted.size > 0) {
+      if (!env) throw new Error("Este ejercicio importa React y el entorno no lo admite");
+      const registry: Record<string, Record<string, unknown>> = {};
+      (globalThis as Record<string, unknown>)[EXTERNALS_KEY] = registry;
+      for (const name of wanted) {
+        registry[name] = await env.loadExternal(name);
+        externalUrls.set(name, makeUrl(externalShim(EXTERNALS_KEY, name, registry[name])));
+      }
+    }
+    // 3. El compilador es pesado: se carga antes de medir el tiempo de cada test.
+    if (env && Object.entries(files).some(([p, c]) => isTestFile(p) && usesTypeChecker(c))) await env.loadTypeChecker();
+
+    const urlOf = linkModules(nextRunId(), files, code, makeUrl, prelude, externalUrls, missing);
+    for (const path of paths.filter(isTestFile)) await importModule(urlOf(path));
   } catch (error) {
-    return { results: [], logs, error: `No se pudo cargar el código: ${message(error)}` };
+    const detail = missing.length > 0 ? `${missing.join("; ")} (${message(error)})` : message(error);
+    return { results: [], logs, error: `No se pudo cargar el código: ${detail}` };
   }
 
   const results: TestResult[] = [];
@@ -280,8 +406,11 @@ export async function runTestFiles(files: Files, options: RunOptions): Promise<R
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       for (const hook of t.before) await hook();
+      pending = [];
       await Promise.race([
-        Promise.resolve().then(t.fn),
+        Promise.resolve()
+          .then(t.fn)
+          .then(() => Promise.all(pending)),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new Error(`el test tardó más de ${testTimeoutMs / 1000} s`)), testTimeoutMs);
         }),

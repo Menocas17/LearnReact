@@ -1,0 +1,352 @@
+## Un test que falla "a veces" y un error que nadie entiende
+
+Dos tickets el mismo lunes:
+
+> **#388 — "El test del buscador falla en CI una de cada veinte".** El buscador tiene un *debounce*: espera
+> 300 ms desde la última tecla antes de llamar a la API. El test escribe, espera "un poco más de 300 ms" con
+> un `setTimeout` real y comprueba que se llamó una sola vez. En mi máquina pasa siempre. En el CI, a veces
+> no. Además, anteayer alguien actualizó los snapshots con `-u` "para que pasara".
+
+> **#391 — "Error en producción, no hay forma de saber dónde".** El monitor registra esto y nada más:
+> `TypeError: Cannot read properties of undefined (reading 'precio') at a (main.8f3a1c.js:1:20931)`.
+> El archivo mide una sola línea.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo se escribe un test que no depende del tiempo real, de la red ni de la suerte?
+2. ¿Qué son un mock, un espía y un snapshot, y cuándo se vuelven un riesgo?
+3. ¿Qué herramientas tiene un dev para mirar dentro de un programa en marcha?
+4. ¿Cómo se lee un stack trace de un código minificado y cómo se encuentra el commit que rompió algo?
+
+---
+
+## Para qué sirve un test
+
+Un test es un **experimento reproducible**: preparas una situación, ejecutas una parte del código y
+compruebas que el resultado es el esperado. Ejecutar la aplicación a mano y mirarla comprueba lo que
+miras; un test comprueba lo mismo cada vez, en cada commit, sin que nadie se acuerde.
+
+**Vitest** es el ejecutor de tests de este proyecto (`pnpm test` ejecuta `vitest run`). Se apoya en Vite y en su
+configuración: el `vitest.config.ts` del repo solo declara un alias
+`@` y qué archivos son tests (`src/**/*.test.ts` y `scripts/**/*.test.ts`).
+
+### Una película y su doble de acción
+
+Para esta lección usarás una sola imagen: **una escena de acción**. El código que pruebas es el actor
+principal. Lo que le rodea (la API, el reloj, el servidor de pagos) es la parte peligrosa o impredecible,
+y en cine se rueda con **dobles**: un doble que ocupa su lugar y **anota todo lo que le pidieron** (los
+mocks y espías). El **reloj falso** es el reloj del plató, que el director mueve a mano. Y depurar es el
+trabajo del montador: **pausar la película fotograma a fotograma** para ver qué pasó.
+
+### Lo básico: describe, test, expect
+
+```ts
+import { describe, expect, it } from "vitest";
+import { moduleCounts } from "./summary";
+
+describe("progress summary", () => {
+  it("cuenta estados por módulo", () => {
+    const counts = moduleCounts(modulo, new Map([["a", "dominado"]]));
+    expect(counts).toEqual({ dominado: 1, fragil: 0, hueco: 0, "sin-evaluar": 1 });
+  });
+});
+```
+
+`describe` agrupa, `it` o `test` define un caso y `expect(valor)` devuelve un objeto con *matchers*
+(`toBe`, `toEqual`, `toThrow`…). Un test pasa si termina sin lanzar un error; un matcher fallido lanza.
+Esa es toda la mecánica, y la vas a construir tú en el primer ejercicio.
+
+La orden `vitest` a secas se queda en modo watch (vuelve a ejecutar al guardar) en desarrollo, y hace
+una sola pasada en CI o en una terminal no interactiva. Para ejecutar solo ciertos tests: `-t` filtra por
+el nombre completo del test con una expresión regular.
+
+<Pregunta id="tools-vitest-run-ci" />
+
+---
+
+## Dobles: mocks y espías
+
+`vi.fn()` crea una función falsa que registra cada llamada: sus argumentos en `mock.calls` y lo que
+devolvió en `mock.results`. Puedes darle valor de retorno con `mockReturnValue(...)` o una implementación
+con `mockImplementation(...)`. `vi.spyOn(objeto, "método")` hace lo mismo sobre un método que ya existe:
+por defecto sigue llamando al original (se registra y se ejecuta) y se puede sustituir su resultado; con
+`mockRestore()` el original vuelve a su sitio.
+
+```ts
+const enviar = vi.fn().mockReturnValue(true);
+guardarPedido(enviar);
+expect(enviar).toHaveBeenCalledTimes(1);
+expect(enviar.mock.calls[0]).toEqual([{ id: 12 }]);
+```
+
+<Pregunta id="tools-vitest-mock-calls" />
+
+### vi.mock y el hoisting
+
+`vi.mock("./api")` sustituye un **módulo entero**. Como el módulo ya debería estar sustituido cuando
+otro lo importe, Vitest **eleva** (hoist) esa llamada al principio del archivo: la guía de mocking lo
+advierte expresamente, diciendo que se ejecuta antes que todos los imports. Esa es la causa de un
+error clásico: el *factory* de `vi.mock` no puede usar variables normales declaradas en el archivo,
+porque todavía no existen.
+
+<Pregunta id="tools-vitest-mock-hoisting" />
+
+<Callout type="cuidado">
+
+Un mock es una **mentira controlada**. Si lo usas para todo, el test pasa aunque el código real esté
+roto (por ejemplo, si el mock devuelve una forma de datos que la API real ya no devuelve). Mockea las
+fronteras (red, tiempo, azar, disco) y deja el código propio sin sustituir.
+
+</Callout>
+
+---
+
+## Fake timers: el reloj del plató
+
+El ticket #388 depende del tiempo real, la peor dependencia posible: un CI cargado puede tardar más que
+un portátil, y un test que "espera un poco más" se vuelve intermitente. La solución es quitarle el reloj
+a la máquina:
+
+```ts
+import { afterEach, expect, it, vi } from "vitest";
+
+afterEach(() => vi.useRealTimers());
+
+it("busca una sola vez tras 300 ms sin teclear", () => {
+  vi.useFakeTimers();
+  const buscar = vi.fn();
+  const escribir = debounce(buscar, 300);
+  escribir("re");
+  escribir("rea");
+  vi.advanceTimersByTime(299);
+  expect(buscar).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(buscar).toHaveBeenCalledTimes(1);
+  expect(buscar).toHaveBeenCalledWith("rea");
+});
+```
+
+`vi.useFakeTimers()` envuelve `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`,
+`setImmediate`, `clearImmediate` y `Date`. Según la API, `vi.advanceTimersByTime(ms)` ejecuta cada
+timer iniciado hasta que pasan los milisegundos indicados o se vacía la cola. Dos detalles que
+importan:
+
+- Por defecto **no** se falsean `process.nextTick` ni `queueMicrotask`: las promesas y los microtasks
+  siguen corriendo con normalidad (se comprobó con Vitest 5.0.4).
+- Los timers falsos **no se restauran solos** entre tests. Se comprobó: sin `vi.useRealTimers()`, el
+  siguiente test del archivo sigue con el reloj falso. De ahí el `afterEach`.
+
+<Pregunta id="tools-vitest-fake-timers-persisten" />
+
+<AntesDeSeguir>
+
+Con fake timers, ¿qué crees que ocurre con un `setInterval(cb, 10)` y un `vi.advanceTimersByTime(35)`?
+¿Y qué pasa si, para "vaciarlo todo", llamas a `vi.runAllTimers()` con ese `setInterval` activo?
+
+<Respuesta>
+
+Con `advanceTimersByTime(35)` el callback se ejecuta en los instantes 10, 20 y 30 (tres veces): el cuarto
+caería en el 40, fuera de la ventana. Con `runAllTimers()` el intervalo nunca se vacía, así que un
+ejecutor de timers tiene que **cortar** de algún modo para no colgar la máquina. En el ejercicio del
+reloj falso pondrás ese límite tú mismo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Snapshots, cobertura y entornos
+
+### Snapshots
+
+`expect(valor).toMatchSnapshot()` guarda una representación serializada del valor en un archivo junto al
+test, y las ejecuciones siguientes comparan con él. `toMatchInlineSnapshot()` escribe el valor dentro del
+propio archivo del test. Cuando el cambio es intencionado, `vitest -u` (o la tecla `u` en watch) actualiza
+los snapshots.
+
+El riesgo está en cómo se usan. Un snapshot de 800 líneas se acepta con `-u` sin leerlo y se convierte en
+un test que solo dice "ha cambiado algo". La guía de Vitest pide lo contrario: el snapshot se commitea
+**y se revisa como parte del code review**. Además, por defecto Vitest **no escribe snapshots en CI**: los
+que no coinciden, faltan u están obsoletos hacen fallar la ejecución (se comprobó).
+
+<Pregunta id="tools-vitest-snapshot-ci" />
+
+Una regla práctica: snapshots pequeños y con intención (el mensaje de un error, un objeto de 5 campos),
+y `expect` explícito para todo lo demás.
+
+### Cobertura
+
+`vitest run --coverage` (o `coverage.enabled` en la configuración) mide qué líneas ejecutaron los
+tests. El proveedor por defecto es `v8`; `istanbul` se elige con `coverage.provider` y requiere su propio
+paquete de soporte (Vitest ofrece instalar el correspondiente). Lo que mide es **ejecución**, no
+verificación: una línea cubierta es una línea que se ejecutó, no una línea cuyo resultado alguien
+comprobó. Un test sin `expect` da cobertura y cero garantías. Úsala para descubrir qué **no** se prueba,
+no como nota.
+
+### Entornos
+
+El entorno por defecto de Vitest es `node`. `jsdom` y `happy-dom` simulan las APIs del navegador
+(`document`, `window`); `happy-dom` es más rápido pero le faltan algunas APIs. Se elige en la
+configuración (para todo) o en cada archivo con el comentario `// @vitest-environment jsdom`. Con el
+entorno por defecto, `document.createElement` lanza `ReferenceError: document is not defined`: se
+comprobó.
+
+<Pregunta id="tools-vitest-entorno" />
+
+---
+
+## Depuración: pausar la película
+
+Un test dice **que** algo falla. Depurar descubre **por qué**. Y el orden de las herramientas va de lo
+barato a lo potente.
+
+### console, bien usado
+
+`console.log` no es una vergüenza; es la herramienta más rápida cuando se usa con cabeza. Además de `log`,
+MDN documenta varias que casi nadie usa:
+
+- `console.table(datos)` muestra datos tabulares como tabla: ideal para arrays de objetos.
+- `console.group(titulo)` / `console.groupEnd()` indentan lo que va entre medias: sirve para seguir un
+  flujo con varios pasos.
+- `console.trace()` imprime la pila de llamadas hasta ese punto: responde a "¿quién me llamó?".
+- `console.assert(condicion, ...)` escribe un error solo si la condición es falsa.
+- `console.time(nombre)` inicia un temporizador con nombre.
+
+<Pregunta id="tools-debug-console-group" />
+
+### La sentencia debugger y los breakpoints
+
+Un `console.log` muestra un instante. Un **breakpoint** detiene la ejecución y te deja inspeccionar todo
+lo que hay en ese momento: variables, la pila de llamadas, y avanzar paso a paso. La sentencia
+`debugger;` invoca el depurador disponible y se comporta como un breakpoint; según MDN, si no hay
+funcionalidad de depuración disponible, no tiene ningún efecto. La documentación de Chrome DevTools
+describe las variantes que se crean desde la pestaña **Sources**:
+
+- **Breakpoint de línea**: clic en el número de línea; se detiene antes de ejecutarla.
+- **Breakpoint condicional**: clic derecho en el número de línea, «Add conditional breakpoint» y una
+  condición; solo se detiene si se cumple.
+- **Logpoint**: clic derecho, «Add logpoint»; imprime un mensaje (con la sintaxis de `console.log`) sin
+  detener nada y sin tocar el código.
+- **Pausa en excepciones**: en la sección *Breakpoints*, «Pause on uncaught exceptions» y/o «Pause on
+  caught exceptions».
+
+<Pregunta id="tools-debug-breakpoint-condicional" />
+
+### Depurar Node
+
+Para código que corre en Node (un script, un test, un Route Handler en desarrollo), la guía oficial
+indica que `node --inspect archivo.js` hace que el proceso espere a un cliente de depuración,
+escuchando por defecto en `127.0.0.1:9229`; `--inspect-brk` detiene antes de ejecutar tu primera línea.
+Se conecta abriendo `chrome://inspect` y eligiendo el proceso, o desde el editor.
+
+<Callout type="cuidado">
+
+El inspector da **control total** del proceso: la propia guía de Node advierte de que quien pueda
+conectarse a ese puerto puede ejecutar código arbitrario, y de que enlazarlo a una IP pública o a
+`0.0.0.0` lo deja abierto a cualquiera que llegue a ella. Nunca lo expongas; para depuración remota usa
+un túnel SSH.
+
+</Callout>
+
+---
+
+## Leer un stack trace y los source maps
+
+Un stack trace es el recorrido de llamadas en el momento de un error. En V8 (Chrome y Node) la primera
+línea es `Nombre: mensaje` y cada línea siguiente es un frame con la función y la posición
+`archivo:línea:columna`. El frame de **arriba** es donde nació el error; los de abajo, quién llamó a
+quién. (El formato de `stack` no es un estándar del lenguaje: úsalo para mirar, no para programar contra
+él.)
+
+<Pregunta id="tools-debug-stack-lectura" />
+
+Eso funciona cuando el código que corre es el que escribiste. En producción, el bundler lo ha
+transformado, unido y minificado: de ahí `a (main.8f3a1c.js:1:20931)`. Un **source map** es el archivo que
+relaciona las posiciones del código generado con las del original. La documentación de DevTools explica
+que, con él, la pestaña Sources muestra tu código y la pila usa los nombres originales; el archivo generado
+indica su mapa con un comentario `//# sourceMappingURL`. En Node, `--enable-source-maps` pide que los
+stack traces se informen, en lo posible, con las posiciones del código fuente original (la propia
+documentación advierte que puede añadir latencia al acceder a `Error.stack`).
+
+<Pregunta id="tools-debug-source-maps" />
+
+Mira el ejercicio de esta lección: una versión simplificada de este mecanismo, que parte el stack en
+frames y los traduce con una tabla de segmentos.
+
+### Depurar con método
+
+Las herramientas no sustituyen a la estrategia:
+
+1. **Reproduce.** Si no puedes provocar el fallo a voluntad, todavía no estás depurando.
+2. **Reduce.** Quita todo lo que no haga falta hasta tener el caso más pequeño que sigue fallando: es el
+   mejor ticket, la mejor pregunta y el mejor test de regresión.
+3. **Biseca.** Divide el problema por la mitad: ¿falla con la mitad de los datos? ¿con la mitad del
+   flujo desactivada? ¿en este commit o en el de hace una semana? `git bisect` automatiza esto con los
+   commits: marcas uno bueno y uno malo y Git te va dejando en el punto medio.
+4. **Cambia una sola cosa a la vez** y apunta lo que ves: depurar es un experimento, no una
+   intuición.
+
+<Pregunta id="tools-debug-biseccion" />
+
+<Profundiza titulo="¿Por qué no basta con 'funciona en mi máquina'?">
+
+Porque un fallo intermitente es, casi siempre, una dependencia oculta: el tiempo real, el orden de
+ejecución, el azar, un valor en el entorno, un recurso compartido entre tests. El tratamiento es siempre
+el mismo: hacer explícita la dependencia (un reloj falso, una semilla fija, un entorno limpio por test) y
+volver a ejecutar. Un test que a veces falla es información: dice que hay algo que no controlas.
+
+</Profundiza>
+
+---
+
+## Los tickets, resueltos
+
+**#388.** El test dependía del reloj real. Con `vi.useFakeTimers()` y `vi.advanceTimersByTime(299)` /
+`(1)`, el debounce se comprueba al milisegundo, sin esperar nada y sin que el CI pueda interferir; y un
+`afterEach` con `vi.useRealTimers()` evita contaminar al resto. Lo de los snapshots actualizados con `-u`
+sin mirar se resuelve en la revisión: un snapshot se lee y se discute como código.
+
+**#391.** `a (main.8f3a1c.js:1:20931)` es una posición del código minificado. Con source maps (subidos al
+servicio de errores o cargados por el navegador), el frame pasa a ser algo como `total (src/carrito.ts:41:17)`:
+una línea concreta de tu código. Desde ahí reproduces, reduces el caso a un test mínimo y, si el fallo
+apareció con una versión, bisecas.
+
+---
+
+## Práctica: las herramientas, por dentro
+
+Vitest no se puede importar en el sandbox del runner, así que **modelas** sus piezas con código propio
+(cada enunciado declara la simplificación). Los tests de los ejercicios no usan el tiempo real.
+
+Empieza por el núcleo de cualquier ejecutor de tests: registrar, ejecutar y reportar.
+
+<Ejercicio id="tools-mini-test-runner" />
+
+Ahora los dobles: una función falsa que anota sus llamadas y un espía que se puede restaurar.
+
+<Ejercicio id="tools-vi-fn-propio" />
+
+El reloj del plató: avanzar el tiempo sin esperar y sin colgar la máquina.
+
+<Ejercicio id="tools-reloj-falso" />
+
+Y para el ticket de producción: leer un stack trace y traducirlo con un source map simplificado.
+
+<Ejercicio id="tools-parsear-stack-trace" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora sabes que un test es un experimento reproducible y que sus enemigos son las dependencias que no
+controlas: por eso se usan mocks para las fronteras, espías para observar y un reloj falso para el
+tiempo, sabiendo que cada uno puede esconder un bug si se usa sin cuidado. Sabes qué ofrece Vitest
+(`run` frente a watch, snapshots que se revisan, cobertura que mide ejecución y no verificación, entornos
+`node` y `jsdom`), y que depurar tiene un orden: `console` bien usado, `debugger`, breakpoints
+condicionales y logpoints, el inspector de Node (sin exponerlo) y, para producción, source maps. Y que lo
+que más ahorra tiempo es la estrategia: reproducir, reducir y bisecar.
+
+Con eso queda cubierto lo que ocurre dentro de tu máquina. Lo que sigue en el módulo es lo que ocurre
+**alrededor** del código: las dependencias que instalas y sus versiones, las variables de entorno y el
+servidor de CI que ejecuta todo esto en cada PR.

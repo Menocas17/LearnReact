@@ -1,0 +1,329 @@
+## Un `null` que el compilador dejó pasar
+
+Un martes el checkout de la tienda se cae para ciertos clientes. Hay dos tickets:
+
+> **#2041 — "El resumen del pedido se rompe con los borradores".** Error en producción:
+> `TypeError: Cannot read properties of null (reading 'toFixed')`.
+>
+> **#2043 — "Falla la página del último pedido de clientes nuevos".** Error:
+> `TypeError: Cannot read properties of undefined (reading 'id')`.
+
+El código es corto y perfectamente razonable a primera vista:
+
+```ts
+interface Pedido {
+  id: number;
+  total: number; // la API devuelve null en los borradores
+}
+
+function formatear(p: Pedido) {
+  return p.total.toFixed(2);
+}
+
+function ultimoPedido(pedidos: Pedido[]) {
+  return pedidos[pedidos.length - 1].id;
+}
+```
+
+El tipo dice `total: number`, pero la API manda `null`. Y si el array está vacío, `pedidos[-1]` es `undefined`.
+TypeScript no protestó en ninguno de los dos casos. La tech lead propone: "activemos `strict`". Al probarlo,
+la rama se llena de errores. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué activa exactamente `strict`, y qué se queda fuera?
+2. ¿Qué opción habría detectado cada uno de los dos bugs?
+3. ¿Cómo se adopta `strict` en un proyecto con cientos de errores sin parar al equipo?
+4. ¿Qué significa cada línea del `tsconfig.json` que genera Next.js?
+
+---
+
+## Qué es el `tsconfig.json`
+
+El `tsconfig.json` marca la raíz de un proyecto de TypeScript y le dice al compilador **qué archivos mirar** y
+**con qué reglas**. Si no declaras una opción, el compilador usa su valor por defecto, y **los valores por
+defecto dependen de la versión**. En la versión que usa este proyecto (TypeScript 5.9.3, comprobado en el propio
+compilador) `strict` es `false` por defecto y `target` es ES5. La documentación actual de typescriptlang.org
+cuenta otra historia: indica que a partir de TypeScript 6.0 `strict` está activado por defecto. Aquí no
+trabajamos con la 6.0, así que todo lo que verás sobre defaults se refiere a la 5.9; y por eso lo mejor es
+declarar siempre `strict` de forma explícita.
+
+Para esta lección usarás una sola imagen: el `tsconfig.json` es **una regleta con un interruptor maestro**.
+`strict` es el interruptor maestro de una regleta con **nueve enchufes**; cada enchufe también tiene su propio
+interruptor, y el individual, si lo fijas, manda sobre el maestro. Y hay **otros interruptores sueltos fuera de
+la regleta** (como `noUncheckedIndexedAccess`) que el maestro nunca enciende.
+
+Las opciones se agrupan por lo que controlan:
+
+- **Cuánto comprueba el compilador** (la regleta `strict` y los interruptores sueltos).
+- **Cómo se leen los módulos** (`module`, `moduleResolution`, `paths`, `isolatedModules`,
+  `verbatimModuleSyntax`).
+- **Qué entorno se asume** (`target`, `lib`, `jsx`).
+- **Qué archivos entran** (`include`, `exclude`, `files`).
+
+## La regleta `strict`
+
+La documentación dice que `strict` activa "toda la familia de opciones del modo estricto" y advierte que las
+versiones futuras de TypeScript pueden añadir comprobaciones nuevas a la familia, por lo que actualizar el
+compilador puede traer errores nuevos. En TypeScript 5.9.3 la familia son estas nueve opciones (la lista se
+comprueba preguntándosela al propio compilador):
+
+| Opción | Qué cambia | Ejemplo y error |
+|---|---|---|
+| `noImplicitAny` | Un parámetro o variable sin tipo inferible es error en vez de `any` silencioso | `function eco(x) {…}`: TS7006 |
+| `strictNullChecks` | `null` y `undefined` dejan de pertenecer a todos los tipos | `s.length` con `s: string \| null`: TS18047 |
+| `strictFunctionTypes` | Los parámetros de funciones se comparan de forma contravariante | Asignar `(x: string) => void` a `(x: string \| number) => void`: TS2322 |
+| `strictBindCallApply` | `bind`, `call` y `apply` comprueban los argumentos | `f.call(undefined, "x")` con `f(a: number)`: TS2345 |
+| `strictPropertyInitialization` | Las propiedades de clase deben inicializarse (necesita `strictNullChecks`) | `class A { nombre: string }`: TS2564 |
+| `strictBuiltinIteratorReturn` | El tipo de retorno de los iteradores nativos es `undefined` en vez de `any` | `[1].values().next()` pasa a `IteratorResult<number, undefined>` |
+| `noImplicitThis` | `this` sin tipo claro es error | `function f() { return this.x }`: TS2683 |
+| `useUnknownInCatchVariables` | La variable de `catch` es `unknown` y no `any` | `catch (e) { e.message }`: TS18046 |
+| `alwaysStrict` | Analiza en modo estricto de JavaScript y emite `"use strict"` | — |
+
+Cada código de error de la tabla es el que da la versión instalada; si cambias de versión, comprueba el
+tuyo. La fila que más cambia la vida es `strictNullChecks`: sin ella, `null` y `undefined` son valores
+válidos de **cualquier** tipo, que es justo lo que dejó pasar el ticket #2041.
+
+<Pregunta id="ts-cfg-familia-strict" />
+
+Como cada enchufe tiene su interruptor, puedes encender `strict` y apagar uno solo:
+
+```json
+{ "compilerOptions": { "strict": true, "strictNullChecks": false } }
+```
+
+o al revés: dejar `strict` apagado y encender solo `noImplicitThis`. La opción explícita siempre gana.
+
+<Pregunta id="ts-cfg-strict-override" />
+
+<Callout type="cuidado">
+
+`strictPropertyInitialization` solo tiene efecto con `strictNullChecks` activo: sin él, una propiedad de clase
+sin inicializar no genera error. Cuando adoptes `strict` por piezas, enciende `strictNullChecks` antes que ella.
+
+</Callout>
+
+### Fuera de la regleta
+
+Cuatro opciones que **no** activa `strict` y que merecen decisión propia:
+
+| Opción | Qué hace | Error típico |
+|---|---|---|
+| `noUncheckedIndexedAccess` | Añade `\| undefined` a las lecturas por firma de índice (`arr[i]`, `Record<string, T>`) | `arr[5].length`: TS2532 |
+| `exactOptionalPropertyTypes` | `tema?: T` ya no admite `undefined` explícito | `{ tema: undefined }`: TS2375 |
+| `noImplicitOverride` | Obliga a escribir `override` al sobrescribir un método | TS4114 |
+| `noPropertyAccessFromIndexSignature` | Obliga a `obj["clave"]` en vez de `obj.clave` si viene de una firma de índice | TS4111 |
+
+`noUncheckedIndexedAccess` es la que habría detectado el ticket #2043: `pedidos[pedidos.length - 1]` pasa a
+ser `Pedido | undefined` y hay que decidir qué hacer con el array vacío. La tupla es la excepción: sus
+posiciones son conocidas, así que `par[1]` sigue siendo `number`. Y si ya comprobaste el valor
+(`if (pedidos[0]) {…}`), el estrechamiento funciona igual.
+
+<Pregunta id="ts-cfg-unchecked-index" />
+
+<AntesDeSeguir>
+
+Con `noUncheckedIndexedAccess` activada, ¿qué tipo tiene `x` en `const x = nombres.at(0);` si
+`nombres: string[]`? ¿Cambia algo respecto a no tener la opción?
+
+<Respuesta>
+
+Es `string | undefined`, **con o sin** la opción: `at` siempre puede devolver `undefined` porque admite
+índices fuera de rango y negativos, así que su tipo ya lo refleja. La opción solo cambia las lecturas
+con corchetes, que en JavaScript también devuelven `undefined` fuera de rango pero que TypeScript, por
+comodidad, tipa sin él.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-cfg-index-runtime" />
+
+`exactOptionalPropertyTypes` protege una distinción real de JavaScript: una propiedad **ausente** no es lo mismo
+que una propiedad **presente con valor `undefined`**. La documentación pone el ejemplo de un ajuste de tema
+cuya ausencia significa "usar el del sistema". Con la opción activa, `ajustes.tema = undefined` es un error,
+y para permitirlo hay que escribirlo en el tipo: `tema?: "dark" | "light" | undefined`.
+
+<Pregunta id="ts-cfg-exact-optional-strict" />
+
+<Pregunta id="ts-cfg-exact-runtime" />
+
+## Los módulos: `module`, `moduleResolution` y compañía
+
+Esta parte del `tsconfig.json` responde a "cómo se encuentra lo que importo":
+
+- **`module`** indica el formato de módulos que se asume (y se emite). En un proyecto con bundler suele ser
+  `esnext` (o `preserve`).
+- **`moduleResolution`** indica cómo se busca cada import. Con `bundler` (pensado para proyectos que pasan por
+  un empaquetador como Vite, webpack o el de Next.js) se respetan `exports` e `imports` de `package.json`, pero no se
+  exigen extensiones en los imports relativos: `./utils` basta. Los modos `node16` y `nodenext` son para código
+  que Node ejecuta directamente.
+- **`paths`** (con `baseUrl` opcional) asocia prefijos con carpetas: `"@/*": ["./src/*"]`. Es una pista
+  para el comprobador de tipos, **no** una reescritura: `tsc` emite el import tal cual, y algo más (el bundler)
+  tiene que resolver el alias.
+
+<Pregunta id="ts-cfg-paths" />
+
+- **`isolatedModules`** hace que TypeScript avise de lo que un transpilador de archivo a archivo (SWC, esbuild,
+  Babel) no sabría traducir, como reexportar un tipo sin `export type` (TS1205) o usar un `const enum`
+  ambiental (TS2748).
+- **`verbatimModuleSyntax`** (TypeScript 5.0 o posterior) exige que lo que escribes sea lo que se emite: los
+  `import` sin `type` se conservan, los que llevan `type` se borran.
+
+<Pregunta id="ts-cfg-verbatim" />
+
+## Entorno y archivos
+
+**`target`** es la versión de JavaScript de la salida: decide qué sintaxis moderna se reescribe. **`lib`**
+decide qué APIs existen **en los tipos**, pero no añade nada en ejecución (la documentación recalca que no
+hay polyfills: el entorno debe tener las APIs que declaras). Si no indicas `lib`, se toma el valor por defecto
+del `target`. En un proyecto como este, con `noEmit`, `tsc` no genera JavaScript: quien lo hace es el
+compilador de Next.js (SWC). El `tsconfig.json` sirve para comprobar tipos y para configurar herramientas.
+
+<Pregunta id="ts-cfg-lib" />
+
+**`include`**, **`exclude`** y **`files`** fijan los archivos de partida. Sin `include` ni `files`, se
+toman todos los `.ts` y `.tsx` de la carpeta (sin `node_modules`). Pero `exclude` no es una prohibición:
+si un archivo incluido importa uno excluido, el excluido entra en el programa igualmente.
+
+<Pregunta id="ts-cfg-exclude-import" />
+
+**`skipLibCheck`** salta la comprobación de los archivos de declaración (`.d.ts`) de las librerías. Ahorra
+tiempo y evita errores ajenos, a costa de que dos librerías con tipos incompatibles pasen desapercibidas.
+Tu propio código se comprueba igual.
+
+## El `tsconfig.json` de este proyecto
+
+Esta es la configuración de este repositorio, línea a línea:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts", "**/*.mts"],
+  "exclude": ["node_modules"]
+}
+```
+
+| Opción | Qué significa aquí |
+|---|---|
+| `target`, `lib` | Qué sintaxis y qué APIs (navegador y ES más reciente) acepta el comprobador |
+| `allowJs` | Permite importar archivos `.js` |
+| `skipLibCheck` | No revisa los `.d.ts` de las dependencias |
+| `strict` | La regleta completa encendida |
+| `noEmit` | `tsc` solo comprueba; no escribe JavaScript |
+| `esModuleInterop`, `resolveJsonModule` | Importar módulos CommonJS como `import x from` y archivos `.json` |
+| `module`, `moduleResolution` | `esnext` y `bundler`: el empaquetador de Next resuelve los imports |
+| `isolatedModules` | Avisa de lo que SWC no podría traducir archivo a archivo |
+| `jsx` | `react-jsx`: transformación automática de JSX, sin `import React` |
+| `incremental` | Guarda información para que las siguientes comprobaciones sean más rápidas |
+| `plugins` | El plugin de Next.js para el editor (comprueba, por ejemplo, el uso de `'use client'`) |
+| `paths` | El alias `@/` que usas en los imports |
+| `include` | Los archivos de código, de pruebas y los tipos generados por Next |
+
+No todas las opciones las eliges tú. El código de Next.js (`writeConfigurationDefaults`, en
+`node_modules/next/dist/lib/typescript/`) ajusta el `tsconfig.json` al arrancar: **sugiere** valores que añade
+solo si faltan (`target: ES2017`, `lib`, `allowJs`, `skipLibCheck`, `strict: false`, `noEmit`, `incremental`) y
+**requiere** otros (`module` compatible, `esModuleInterop`, `moduleResolution` y `resolveJsonModule`
+(estos tres, salvo que uses `module: preserve`), `isolatedModules` salvo que uses `verbatimModuleSyntax`, y
+`jsx: react-jsx`). Fíjate en el detalle: si el archivo
+no declara `strict`, Next lo escribe como **`false`**. Este proyecto lo declara a `true` expresamente.
+
+<Callout type="clave">
+
+Si tu `tsconfig.json` usa `extends`, Next.js no lo modifica automáticamente (el propio código lo advierte):
+tendrás que mantener a mano `plugins` y el resto de opciones que necesita.
+
+</Callout>
+
+## Adoptar `strict` en un proyecto existente
+
+Volvamos a la rama con cientos de errores. Activarlo todo de golpe y arreglarlo en un solo PR bloquea al
+equipo. Hay una vía más amable:
+
+1. **Una opción cada vez.** Deja `strict` en `false` y activa una opción de la familia por PR:
+   `alwaysStrict`, `noImplicitThis`, `strictBindCallApply`, `strictFunctionTypes`, `useUnknownInCatchVariables`, y
+   después las caras: `noImplicitAny` y `strictNullChecks`. Cuando todas estén encendidas, sustituyes la lista
+   por `"strict": true`. Cada paso es un cambio pequeño de revisar.
+2. **Deuda marcada con `// @ts-expect-error`.** Si un error no se puede arreglar hoy, márcalo. A diferencia de
+   `@ts-ignore`, cuando la línea deje de fallar el compilador te avisará (TS2578) y podrás borrar el comentario.
+3. **Un `tsconfig` más estricto para lo ya migrado.** Un segundo archivo que haga `extends` del principal,
+   active las opciones nuevas y use `include` solo para las carpetas ya limpias. La integración continua lo
+   ejecuta, y el listado de carpetas crece con cada PR.
+4. **No empeorar.** Las carpetas nuevas nacen con todo activado.
+
+<Pregunta id="ts-cfg-expect-error" />
+
+<Profundiza titulo="Qué cambia a partir de TypeScript 6.0">
+
+La documentación actual de TypeScript indica que, **desde la 6.0**, `strict` está activado por defecto; en la
+5.9.3 de este curso es `false`. Tampoco podemos dar por universal el resto de valores por defecto: por ejemplo,
+la página de `target` de la documentación actual (que ya describe TypeScript 7.x) dice que por defecto se apunta a la
+última versión estable de ECMAScript y que desde la 7.0 ya no se admiten `ES3` ni `ES5`; nada de eso corresponde a la
+5.9.3, donde `target` por defecto es ES5. La moraleja práctica es declarar explícitamente
+lo que te importa (`strict`, `target`, `module`, `moduleResolution`) para que el comportamiento no cambie con
+la versión instalada.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+**#2041.** El tipo `total: number` era una mentira de la interfaz: la API devuelve `null` en los
+borradores. Sin `strictNullChecks`, `null` encaja en `number`. Con ella, el tipo honesto es
+`total: number | null` y `p.total.toFixed(2)` da TS18047 hasta que decides qué mostrar en un borrador.
+
+**#2043.** `pedidos[pedidos.length - 1]` tiene tipo `Pedido` aunque el array esté vacío. Con
+`noUncheckedIndexedAccess` pasa a `Pedido | undefined` y `.id` deja de compilar hasta que lo gestionas
+(`pedidos.at(-1)?.id`, o una comprobación explícita).
+
+**¿Y la adopción?** Una opción por PR, la deuda restante marcada con `@ts-expect-error`, y un tsconfig estricto
+para las carpetas ya migradas.
+
+## Práctica
+
+Cuatro ejercicios para quitar la deuda del proyecto de la tienda.
+
+Empieza por el módulo que el PR de `strict` llenó de errores.
+
+<Ejercicio id="ts-cfg-migrar-a-strict" />
+
+Después, el helper que sustituye al acceso por índice.
+
+<Ejercicio id="ts-cfg-leer-con-indice" />
+
+Ahora un lector de `tsconfig` que dice qué opciones de la familia quedan activas.
+
+<Ejercicio id="ts-cfg-flags-activas" />
+
+Y para terminar, comprueba que entiendes qué es lo que `strict` realmente cambia.
+
+<Ejercicio id="ts-cfg-solo-en-strict" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves el `tsconfig.json` como una regleta: sabes cuáles son los nueve enchufes de `strict` en la versión
+instalada, que cada uno tiene su interruptor y que el explícito gana, y que `noUncheckedIndexedAccess`,
+`exactOptionalPropertyTypes` y compañía están fuera. Sabes leer línea a línea el `tsconfig.json` de Next.js
+(qué pone el proyecto y qué escribe Next por su cuenta), por qué `paths` es solo una pista para el comprobador
+y por qué `exclude` no impide que un archivo importado se compruebe. Y tienes un plan para adoptar `strict` sin
+parar al equipo.
+
+Con el módulo de fundamentos de TypeScript completo, el siguiente paso es usar estas piezas para escribir
+tipos más expresivos: genéricos, tipos utilitarios y estrechamiento, el material del resto del bloque de TypeScript.

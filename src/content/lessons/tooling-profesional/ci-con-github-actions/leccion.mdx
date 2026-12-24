@@ -1,0 +1,482 @@
+## Un viernes con la rama principal rota
+
+El lunes, el equipo de la tienda abre la cola de tickets y encuentra esto:
+
+> **#1388 — "`main` está roto y nadie lo vio hasta el despliegue".**
+> El viernes se fusionó una PR que rompía el build. El CI "estaba en rojo", pero el botón de fusionar
+> seguía activo y la PR entró. Además, cada vez que empujas un commit a una PR el CI se relanza entero
+> aunque ya haya otra ejecución más nueva, y tarda unos catorce minutos. Y una persona de fuera del equipo
+> ha propuesto una PR desde un fork que "añade un workflow que comente el resultado de los tests",
+> usando `pull_request_target` y una clave nuestra.
+
+Cada frase es un problema distinto de un CI mal gobernado: lo que **corre**, lo que **bloquea**, lo que
+**cuesta** y lo que **se puede abusar**. Tu proyecto ya tiene un workflow real en
+`.github/workflows/ci.yml`; esta lección lo lee línea a línea y lo mejora. Al terminar podrás responder:
+
+1. ¿De qué se compone un workflow de GitHub Actions y qué corre cada parte?
+2. ¿Cómo evitas que lo rojo pueda fusionarse?
+3. ¿Cómo se ordenan, se multiplican y se aceleran los jobs (needs, matrices, caché, concurrencia)?
+4. ¿Qué riesgos tiene ejecutar código ajeno en tu CI y cómo se reducen (permisos mínimos, SHA, forks)?
+
+---
+
+## Por qué existe el CI
+
+La **integración continua** (CI) es la práctica de integrar los cambios de todo el equipo en la rama
+principal **con frecuencia** y de **comprobar cada integración automáticamente**. Sin ella, es habitual que cada
+persona trabaje semanas por su cuenta, que la unión termine en un día de conflictos y que
+"funciona en mi máquina" sea el único control. Hoy el control lo hace una máquina limpia, siempre igual, en
+cada cambio.
+
+**GitHub Actions** es el sistema de automatización integrado en GitHub. Un **workflow** es un archivo YAML
+guardado en el repositorio, en la carpeta `.github/workflows`; se ejecuta cuando ocurre un **evento**
+(un push, una PR abierta, una hora del día…).
+
+## Una cinta de control de calidad
+
+Para esta lección, una imagen: **la cinta de control de calidad de una fábrica**, a la entrada del almacén
+(la rama `main`).
+
+- El **evento** es la caja que llega a la cinta (una PR, un push).
+- El **workflow** es **la cinta completa**; cada **job** es **una estación** de la cinta.
+- Cada estación es **una nave limpia** (una máquina virtual nueva): no hereda nada de la anterior. Dentro
+  de la nave, los **pasos** (`steps`) son los operarios que trabajan **en orden** sobre la misma mesa.
+- La **protección de rama** es **la puerta del almacén**: solo se abre con el sello verde de las estaciones
+  que marques como obligatorias.
+
+La documentación de GitHub lo confirma: por defecto los jobs no tienen dependencias y corren en paralelo;
+cada job se ejecuta en su propia máquina virtual (o contenedor) y cada ejecución en un runner alojado por
+GitHub arranca en una máquina recién creada.
+
+---
+
+## La anatomía de un workflow
+
+```yaml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "hola"
+```
+
+- **`on`** define qué eventos lo disparan. Con varios eventos basta que ocurra uno. Aquí: un push a `main`
+  o una pull request (por defecto, solo cuando se **abre**, se **actualiza** con commits nuevos o se
+  **reabre**).
+- **`jobs`** es un mapa de jobs. Cada uno tiene un id (`check`) y, como mínimo, **`runs-on`** (el tipo de
+  máquina: `ubuntu-latest`) y **`steps`**.
+- Cada **paso** hace una de dos cosas: `run` ejecuta un comando de shell, o `uses` ejecuta una **acción**,
+  código reutilizable publicado en otro repositorio (`actions/checkout` descarga tu código; **sin él, la
+  máquina nueva no tiene el repositorio**).
+- Si un paso falla, los siguientes del mismo job **no se ejecutan** por defecto, y el job queda en rojo.
+
+---
+
+## El CI real de este proyecto
+
+Este es el `ci.yml` de LearnReact tal como estaba al escribir esta lección (el archivo real puede haber
+evolucionado desde entonces: compáralo con el tuyo). Léelo antes del comentario:
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Validar contenido (grafo, snippets ejecutados, ejercicios)
+        run: pnpm validate:content
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+
+  videos:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      # (mismos pasos de preparación) …
+      - run: pnpm validate:content --videos
+```
+
+**Lo que hace bien.**
+
+- Se dispara en cada PR **y** en cada push a `main`, para pillar también lo que llegue por otra vía.
+- `pnpm/action-setup` no indica versión: según su documentación, la versión es opcional cuando el
+  `package.json` declara `packageManager`, y aquí lo declara (`pnpm@10.28.0`). Una sola fuente de verdad.
+- `actions/setup-node` instala Node 22 (lo que exige `engines`) y, con `cache: pnpm`, **guarda y
+  restaura** los paquetes descargados usando el lockfile para la clave de la caché: una instalación nueva es
+  mucho más rápida mientras el lockfile no cambie.
+- `pnpm install --frozen-lockfile` falla si el lockfile no concuerda con el `package.json`: el CI usa lo que
+  se decidió, no lo que "resuelve hoy".
+- El orden va de lo **barato a lo caro**: lint, tipos y tests unitarios fallan en segundos; el build y
+  los E2E (que además instalan un navegador) van al final. Un fallo en lint ahorra minutos.
+- Es el mismo `pnpm check` (lint, tipos, tests y validación de contenido) que se ejecuta en local antes de
+  cada commit, con el build y los E2E añadidos: lo que el CI exige es lo que tú puedes probar antes.
+- El job `videos` depende de YouTube. Con **`continue-on-error: true`** a nivel de job, su fallo no hace
+  fallar la ejecución del workflow: **no bloquea**. Y como no tiene `needs`, corre en paralelo a `check`.
+
+<Pregunta id="ci-continue-on-error-videos" />
+
+**Lo que mejoraría** (y volveremos al final):
+
+1. **`permissions` explícitos.** Un workflow que no los declara deja el `GITHUB_TOKEN` con el valor por
+   defecto del repositorio u organización, que puede ser más amplio de lo que un CI necesita. Declarar
+   `contents: read` lo deja por escrito (comprueba si tu `ci.yml` ya lo hace).
+2. Usa acciones por **etiqueta** (`@v4`), que es un puntero que se puede mover.
+3. **Sin `concurrency`**: dos pushes seguidos a una PR corren las dos ejecuciones completas.
+4. **Sin `timeout-minutes`**: el valor por defecto de un job es 360 minutos; un E2E colgado ocuparía seis horas.
+5. Si el E2E falla en CI, **no se guarda nada** para investigarlo.
+6. Es **un solo job secuencial**: es sencillo y reutiliza una sola instalación, pero no aprovecha el paralelismo.
+   Separar en varios jobs (lint, tipos, tests, build) corre antes pero repite la instalación en cada
+   máquina (la caché la acelera). No hay una respuesta única: depende de cuánto tarde cada parte.
+
+---
+
+## Ordenar jobs: needs y if
+
+Cuando partes la cinta en estaciones, necesitas decir cuáles esperan a cuáles. Eso es **`needs`**:
+
+```yaml
+jobs:
+  lint: { runs-on: ubuntu-latest, steps: [...] }
+  test: { runs-on: ubuntu-latest, steps: [...] }
+  build:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps: [...]
+```
+
+`build` no empieza hasta que `lint` y `test` terminan **con éxito**. Y lo importante: si uno falla o se
+salta, **los dependientes se saltan**, y el salto se propaga por toda la cadena. Cada job tiene además un
+**`if`** con una condición. Si no pones ninguna función de estado, GitHub aplica un `success()`
+implícito ("todo lo anterior fue bien"). Las funciones de estado cambian eso:
+
+- **`always()`**: ejecuta pase lo que pase (incluso si se cancela la ejecución; la documentación
+  recomienda `!cancelled()` para lo que no sea crítico).
+- **`failure()`**: verdadero si algo anterior falló; en jobs encadenados, si **falla cualquier antepasado**.
+- **`cancelled()`**: verdadero si se canceló la ejecución.
+
+<Pregunta id="ci-needs-fallo" />
+
+Para ver cómo se evalúa un grafo de `needs`, lo vas a modelar tú:
+
+<Ejercicio id="ci-planificar-jobs" />
+
+---
+
+## Multiplicar jobs: la matriz
+
+Si tu librería debe funcionar en varias versiones de Node y sistemas, no escribes un job por combinación.
+Una **matriz** (`strategy.matrix`) genera un job por cada combinación de los valores de sus ejes:
+
+```yaml
+strategy:
+  matrix:
+    os: [ubuntu-latest, windows-latest]
+    node: [20, 22]
+    exclude:
+      - { os: windows-latest, node: 20 }
+    include:
+      - { os: ubuntu-latest, node: 24 }
+runs-on: ${{ matrix.os }}
+```
+
+- Los ejes forman el **producto cartesiano**. **`exclude`** elimina combinaciones (basta nombrar
+  una parte de las claves). **`include`** las amplía o añade: si una entrada puede unirse a combinaciones
+  originales sin sobrescribir sus valores, **les añade** sus claves nuevas; si no, **crea una combinación
+  nueva**. Todos los `include` se procesan **después** de `exclude`.
+- **`fail-fast`** vale `true` por defecto: si un job de la matriz falla, se cancelan los que están en
+  curso o en cola. Ponlo a `false` para ver todos los resultados.
+- Una matriz genera como máximo **256 jobs** por ejecución, y `max-parallel` limita cuántos corren a la vez.
+- `if` de un job se evalúa **antes** de aplicar la matriz.
+
+<Pregunta id="ci-fail-fast" />
+
+<Pregunta id="ci-matriz-conteo" />
+
+<Ejercicio id="ci-expandir-matriz" />
+
+---
+
+## Rápido y con pruebas: caché y artefactos
+
+**Caché de dependencias.** Instalar paquetes en una máquina nueva en cada ejecución es lo más lento de un CI.
+`setup-node` con `cache: pnpm` (o la acción `actions/cache` para casos propios) guarda lo descargado con una
+clave basada en el hash del lockfile. Dos cuidados: las cachés se comparten según la rama o etiqueta de
+la ejecución, y la documentación avisa de que **lo que se restaura debe tratarse como entrada no
+confiable**: una caché es un archivo que alguien pudo haber escrito.
+
+**Artefactos.** Cuando un job termina, su máquina desaparece. Si un test E2E falla y quieres ver el informe,
+tienes que **subirlo** como artefacto con `actions/upload-artifact`: un paso con `name`, `path` y, si
+quieres, `retention-days` (el valor no puede superar el límite del repositorio u organización; por defecto
+GitHub guarda logs y artefactos 90 días). Los artefactos también sirven para **pasar archivos entre jobs**
+(`actions/download-artifact` en un job que depende del primero mediante `needs`).
+
+Y un detalle que se olvida: un paso posterior a uno fallido **no se ejecuta** (por el `success()` implícito).
+Para subir el informe cuando los tests fallan hay que decírselo. La documentación de Playwright usa
+`if: ${{ !cancelled() }}` justo para eso.
+
+```yaml
+- run: pnpm test:e2e
+- name: Subir resultados de Playwright
+  if: ${{ !cancelled() }}
+  uses: actions/upload-artifact@<sha-de-40-caracteres>
+  with:
+    name: resultados-e2e
+    path: test-results/
+    retention-days: 7
+```
+
+(`test-results/` es el `outputDir` por defecto de Playwright.)
+
+---
+
+## Seguridad: tu CI ejecuta código
+
+Un CI es una máquina que ejecuta comandos por ti, con un token y quizá secretos. Por eso es objetivo de
+ataques. Las defensas, de más básica a más fina:
+
+### Permisos mínimos para el token
+
+`permissions` controla qué puede hacer el `GITHUB_TOKEN`. Se puede poner a nivel de workflow o por job, con
+niveles `read`, `write` o `none`. La regla que sorprende: **si especificas cualquier permiso, los que no
+nombres pasan a `none`**. Es una virtud: empieza por lo mínimo y sube solo en el job que lo necesita.
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  comentar:
+    permissions:
+      contents: read
+      pull-requests: write
+    # …
+```
+
+<Pregunta id="ci-permissions-minimos" />
+
+### Secretos y forks
+
+Los **secretos** (`${{ secrets.NOMBRE }}`) se configuran en GitHub, no en el repositorio. En una PR desde un
+**fork**, el trigger `pull_request` es deliberadamente restrictivo: por defecto el `GITHUB_TOKEN` es de solo lectura y
+**no se pasan secretos** (salvo el propio token). Por eso un buen CI debe poder ejecutar lint, tipos y tests
+**sin secretos**: el nuestro no los usa.
+
+<Pregunta id="ci-secretos-en-forks" />
+
+### pull_request frente a pull_request_target
+
+`pull_request_target` existe para tareas que sí necesitan permisos (etiquetar una PR, comentarla). Corre en
+el contexto de la rama por defecto del repositorio base, y según la referencia de `permissions` su
+`GITHUB_TOKEN` tiene permisos de lectura y escritura incluso con PR de forks públicos. Si, además,
+haces `checkout` del código de la PR y lo ejecutas (`pnpm install`, `pnpm test`), le entregas esos privilegios
+a quien escribió ese código. La documentación de GitHub lo resume: evita este evento si necesitas compilar o
+ejecutar código de la PR. Esto responde a la tercera petición del ticket: **no**, no con ese trigger.
+
+<Pregunta id="ci-pull-request-target" />
+
+### Inyección de scripts
+
+El texto de las expresiones `${{ ... }}` de un `run` pasa a formar parte del script que se genera. Si la expresión contiene datos que controla otra persona (el título de
+una PR, el nombre de una rama), esa persona puede **añadir comandos**.
+
+<AntesDeSeguir>
+
+Un modelo del texto que recibe el shell cuando el título de la PR es `"; echo FILTRADO; echo "`. ¿Qué
+ves?
+
+```js
+const titulo = '"; echo FILTRADO; echo "';
+const guion = 'echo "' + titulo + '"';
+console.log(guion);
+```
+
+<Respuesta>
+
+```text
+echo ""; echo FILTRADO; echo ""
+```
+
+Son tres comandos, no uno: el título cerró la cadena y metió el suyo. La guía de seguridad de GitHub
+recomienda asignar el valor de la expresión a una **variable de entorno intermedia** (`env:`) y usarla
+en el script como variable (`"$TITULO"`): así es un dato, no parte del código del script.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ci-inyeccion-run" />
+
+### Acciones de terceros: fija el SHA
+
+Una acción es código ajeno que corre en tu CI, con tu token. La guía de seguridad recomienda **fijar las
+referencias a un SHA de commit**, porque una etiqueta puede reapuntarse a otro código si el repositorio
+de la acción se compromete. El SHA ha de ser **completo** (40 caracteres hexadecimales); la
+convención es dejar la versión como comentario (`actions/checkout@<sha> # v4`). Dependabot puede mantener las
+acciones al día: en `dependabot.yml`, una entrada con `package-ecosystem: "github-actions"` y
+`directory: "/"`.
+
+<Pregunta id="ci-accion-sha" />
+
+Reunamos todo en un comprobador. Con un workflow ya convertido a objeto, harás de revisor de PR:
+
+<Ejercicio id="ci-auditar-workflow" />
+
+---
+
+## Que lo rojo no pueda pasar: protección de rama
+
+Un CI que se puede ignorar es una sugerencia. La **protección de rama** tiene el ajuste
+**"Require status checks to pass before merging"**: eliges qué checks (por nombre de job) son
+obligatorios y GitHub bloquea la fusión hasta que tengan estado correcto. También existe
+**"Require branches to be up to date before merging"** (la rama debe incluir lo último de la base).
+
+Dos matices:
+
+- El nombre del check es el del **job**; la documentación recomienda que los nombres de jobs sean
+  **únicos entre todos los workflows**, o los resultados pueden ser ambiguos y bloquear fusiones.
+- Un check **saltado** o **neutral** cuenta como superado para la protección, igual que uno correcto. Un
+  job requerido que a veces se salta por su `if` no te protege cuando se salta.
+
+<Pregunta id="ci-check-saltado-requerido" />
+
+### Concurrencia: no pagues por lo obsoleto
+
+El segundo síntoma del ticket (catorce minutos y ejecuciones duplicadas). **`concurrency`** garantiza que solo
+una ejecución de un mismo **grupo** corra a la vez, y con `cancel-in-progress: true` cancela la que
+estaba en curso:
+
+```yaml
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+```
+
+Con el grupo por referencia, cada rama cancela sus propias ejecuciones antiguas y no interfiere con las
+demás. Cuidado con aplicarlo a **despliegues**: cancelar uno a medias puede dejar el entorno a medio hacer.
+
+<Pregunta id="ci-concurrency" />
+
+---
+
+## Qué debe correr el CI de un proyecto web
+
+Una receta razonable, de barato a caro: **instalar con lockfile congelado**; **lint** (reglas que evitan bugs);
+**typecheck** (el compilador de TypeScript); **tests unitarios**; **build** (¿el proyecto compila de verdad,
+con Next o Vite?); y **E2E** sobre el build o el servidor (el recorrido real en un navegador). Se suman
+según el proyecto: validar contenido o esquemas (como hace `pnpm validate:content` aquí), auditar
+dependencias, comprobar el formato. Una norma útil: **lo que el CI exige debe poder ejecutarse con un solo
+comando en local** (en este proyecto, `pnpm check` cubre casi todo), para que "me falla en el CI" tenga
+solución en tu máquina.
+
+### Despliegue y previews, a vista de pájaro
+
+El CI **verifica**; el CD (entrega o despliegue continuos) **publica**. La práctica habitual es que
+desplegar no se haga a mano sino desde la rama principal **solo después de que el CI esté en verde**, y que
+cada PR pueda tener un **entorno de previsualización** con su propia URL para revisarla antes de fusionar.
+Las plataformas de alojamiento lo ofrecen conectándose a GitHub, o puedes montarlo en un job con `needs`
+sobre los jobs de verificación. Todo lo anterior aplica con más motivos: un despliegue tiene secretos
+más valiosos, así que los permisos y las acciones se revisan aún más.
+
+---
+
+## El ticket #1388, resuelto
+
+**1. Lo rojo se fusionó.** El check no era obligatorio: se activa **Require status checks** sobre `main` con
+el job `check`. Se comprueba, además, que no se salte por un `if`.
+
+**2. Catorce minutos y duplicados.** Se añade `concurrency` por rama con `cancel-in-progress`, se mantiene la
+caché de pnpm y se valora separar el job único en estaciones paralelas con `needs` para el build y el E2E.
+
+**3. El workflow del fork.** `pull_request_target` con `checkout` del código del fork es justo lo que
+**no** se debe hacer: se rechaza. Si de verdad hace falta comentar resultados, se hace en un workflow
+separado que no ejecute código de la PR; la guía de seguridad de GitHub propone `workflow_run` para separar
+privilegios, siempre con permisos mínimos. Mientras tanto, `pull_request` con permisos de solo lectura es suficiente para ver el
+resultado en la propia pestaña de checks.
+
+El `ci.yml` del proyecto, tras las mejoras que hemos ido nombrando, quedaría así (los SHA están como
+marcadores: se obtienen del repositorio de cada acción, y las versiones mayores `v4` son las del workflow
+actual; consulta la vigente de cada acción antes de fijarla):
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@<sha-de-40-caracteres> # v4
+      - uses: pnpm/action-setup@<sha-de-40-caracteres> # v4
+      - uses: actions/setup-node@<sha-de-40-caracteres> # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm validate:content
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - name: Subir resultados de Playwright
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@<sha-de-40-caracteres> # v4
+        with:
+          name: resultados-e2e
+          path: test-results/
+          retention-days: 7
+```
+
+Tres cambios en una línea cada uno: permisos mínimos, una cancelación que ahorra minutos y un tope de
+tiempo razonable; más acciones fijadas y un informe que sobrevive al fallo. Son cambios de **seguridad y
+eficiencia**; la lógica (lint, tipos, tests, build, E2E) no cambia.
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes leer un workflow: qué disparan `on`, qué es un job y dónde corre, qué hace cada paso, cómo se ordenan con `needs`
+y qué se salta cuando algo falla, cómo una matriz multiplica los jobs con `include` y `exclude`, y por qué
+`fail-fast` te puede esconder resultados. Entiendes por qué un CI acelera con caché y guarda lo que importa como
+artefacto, por qué el token lleva los permisos mínimos, cuál es el peligro de `pull_request_target`, de las
+expresiones dentro de `run` y de las acciones sin fijar, y por qué protección de rama más checks obligatorios
+es lo que convierte un CI en una garantía. Con esto, el módulo de herramientas ya tiene su cierre natural:
+un proyecto que cualquiera instala igual, configura sin filtrar secretos y verifica en cada cambio. Lo
+siguiente es llevar esa disciplina a React.

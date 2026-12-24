@@ -1,0 +1,445 @@
+## Tres síntomas después de un despliegue
+
+Un viernes, tras desplegar una nueva versión de la tienda, el equipo recibe un único ticket con tres líneas:
+
+> **#1417 — "Después del despliegue, tres cosas raras".**
+> 1. La web de **staging** está llamando a la API de **producción**, aunque en el contenedor de staging
+>    pusimos `NEXT_PUBLIC_API_URL=https://staging.api.ejemplo.dev`.
+> 2. El job de seguridad marca una vulnerabilidad **alta** en `parser-x`, un paquete que no aparece en
+>    nuestro `package.json`.
+> 3. Alguien miró el JavaScript que descarga el navegador y encontró una cadena que se parece mucho a nuestra
+>    clave secreta del servicio de pagos. En el código la leemos con `process.env.NEXT_PUBLIC_STRIPE_SECRET`.
+
+Los tres síntomas nacen de lo mismo: **tu aplicación no es solo el código que escribes, sino también lo que
+instalas y la configuración con la que arranca**. La lección de Node y npm te enseñó qué son un rango, un
+lockfile y un `npm ci`. Aquí damos el siguiente paso: cómo mantener un árbol de dependencias sano con el
+tiempo y cómo manejar la configuración sin filtrarla. Al terminar podrás responder:
+
+1. ¿Por qué el valor de una variable `NEXT_PUBLIC_` no cambió al cambiar el entorno del contenedor?
+2. ¿Qué haces con un aviso de seguridad en una dependencia que ni siquiera conocías?
+3. ¿Qué hizo mal quien nombró así la clave, y cómo se evita que se repita?
+4. ¿Cómo se mantienen al día las dependencias sin romper el proyecto cada semana?
+
+---
+
+## Una cocina con proveedores y una carta
+
+Para toda la lección, una imagen: **la cocina de un restaurante**.
+
+- Cada **dependencia** es un **proveedor**. Y tus proveedores tienen los suyos: el pan lo hace alguien que
+  compra harina a otro. Tu proyecto depende de un **árbol** de proveedores que no ves entero.
+- El **lockfile** es el **albarán** de lo que llegó exactamente; el **audit** es la **inspección sanitaria**
+  (solo conoce los problemas ya denunciados); un **override** es **decirle al cocinero que use otra harina**
+  aunque el proveedor de pan no lo sepa.
+- La **configuración** son las **instrucciones de la cocina**: dónde está el almacén, la clave de la caja
+  fuerte. Todo eso se queda **dentro de la cocina** (el servidor).
+- **Lo que se imprime en la carta** (las variables `NEXT_PUBLIC_`) **lo lee cualquier cliente**, y una
+  carta impresa **no se corrige con un rotulador**: hay que reimprimirla (volver a construir).
+
+El ticket #1417 es una cocina con tres problemas: una carta impresa con el precio equivocado, un proveedor
+de un proveedor con un lote retirado, y la clave de la caja fuerte escrita en la carta.
+
+---
+
+## Dependencias: un árbol, no una lista
+
+Cuando instalas `ui-kit`, el gestor lee su `package.json`, descubre qué necesita, y de cada una de esas
+dependencias lee las suyas, y así sucesivamente. El resultado se escribe en el lockfile. Cada nodo es un
+**paquete en una versión concreta**, y un mismo paquete puede aparecer **varias veces con versiones
+distintas** si quienes lo piden tienen rangos incompatibles.
+
+Dos herramientas para mirarlo. `npm ls <paquete>` imprime el árbol de lo que hay instalado y es lo que
+la propia guía de React recomienda ejecutar cuando sospechas de React duplicado. `pnpm why <paquete>`
+muestra el sentido contrario: **quién depende de él**, hasta llegar a los proyectos raíz.
+
+<AntesDeSeguir>
+
+Esta es la idea de "hay duplicados" en pequeño. ¿Qué paquetes aparecen con más de una versión?
+
+```js
+const porNombre = {};
+for (const id of ["react@18.2.0", "react@19.0.0", "dayjs@1.9.0", "dayjs@1.9.0"]) {
+  const [nombre, version] = id.split("@");
+  (porNombre[nombre] ??= new Set()).add(version);
+}
+console.log(Object.entries(porNombre).filter(([, v]) => v.size > 1).map(([n]) => n).join());
+```
+
+<Respuesta>
+
+```text
+react
+```
+
+`dayjs` aparece dos veces, pero **con la misma versión**: es un único paquete compartido, no un duplicado.
+`react` tiene dos versiones distintas. Un duplicado es "mismo nombre, distinta versión", y es lo que
+conviene vigilar.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Por qué importan los duplicados
+
+Cuesta peso: dos copias de una librería grande van dos veces al bundle del navegador. Y en algunos
+paquetes cuesta **corrección**. La guía de React sobre el aviso "Invalid hook call" explica una de sus
+causas: para que los hooks funcionen, el `react` que importa tu código tiene que resolver al **mismo
+módulo** que el `react` que importa `react-dom`. Si hay dos copias, falla. La guía cita como ejemplo una
+librería que declara `react` como dependencia normal en vez de como _peer dependency_.
+
+Y aquí entra un concepto que no hemos visto: **`peerDependencies`**. Una librería de componentes dice con ellas:
+"yo no instalo mi propio React; **usa el tuyo**, y es obligatorio que sea compatible con este rango". Desde
+npm 7, las peer dependencies se instalan por defecto, y si el árbol no se puede resolver, la instalación
+puede fallar con error. Una librería que respeta esto deja que el proyecto tenga **un único** React.
+
+<Pregunta id="dep-dos-react" />
+
+<Ejercicio id="tooling-dependencias-duplicadas" />
+
+---
+
+## Overrides: decirle al gestor que use otra versión
+
+¿Y si el aviso es sobre una dependencia **transitiva** y el padre aún no la ha actualizado? No puedes editar
+el `package.json` de tu dependencia, pero sí decirle al gestor, **desde tu proyecto raíz**, qué versión debe
+instalar.
+
+- En **npm**, el campo `overrides` del `package.json` raíz (la documentación aclara que solo se considera el
+  del proyecto raíz). Las claves se pueden anidar para limitar el cambio a un padre concreto.
+- En **pnpm**, el ajuste `overrides` en `pnpm-workspace.yaml` (también solo en la raíz del proyecto). Admite
+  selectores como `"foo@^1.0.0"` (solo cuando el rango pedido es ese), `"padre>foo"` (solo bajo ese padre) y
+  el valor `"-"` para **quitar** una dependencia que no necesitas.
+- En **Yarn**, el mecanismo se llama `resolutions`.
+
+```yaml
+# pnpm-workspace.yaml (ejemplo)
+overrides:
+  "parser-x@<2.3.1": "2.3.1"
+  "ui-kit>react": "19.3.0"
+```
+
+En este proyecto, el `pnpm-workspace.yaml` ya declara los paquetes del workspace y qué dependencias pueden
+ejecutar scripts de instalación; ábrelo para ver si además tiene una sección `overrides`. Es el sitio exacto
+donde irían.
+
+<Callout type="cuidado">
+Un override **no comprueba** que la versión forzada cumpla el rango que declara quien depende del paquete.
+Es un parche: pruébalo, deja escrito **por qué** y **hasta cuándo**, y retíralo cuando el padre se actualice.
+Un override olvidado es una dependencia que nadie mantiene.
+</Callout>
+
+<Pregunta id="dep-overrides-ignora-rangos" />
+
+Para ver la lógica sin instalar nada, modelaremos las reglas en el siguiente ejercicio.
+
+<Ejercicio id="tooling-aplicar-overrides" />
+
+---
+
+## El aviso de seguridad: el triaje
+
+`npm audit` envía al registro una descripción de tus dependencias y devuelve las vulnerabilidades
+**conocidas**; `pnpm audit` hace lo mismo con el registro, identifica los avisos con su ID de GitHub
+(GHSA) y termina con código 1 si encuentra vulnerabilidades (se comprobó con pnpm 10.28). Dos ajustes útiles:
+`--audit-level` fija el nivel mínimo de severidad (en pnpm limita lo que se muestra; en npm no filtra el informe,
+solo cambia cuándo falla el comando) y `--prod` audita solo las dependencias de producción (`dependencies` y
+`optionalDependencies`).
+
+Un informe de audit no es una orden, es un **dato para decidir**. Un triaje razonable hace siempre las
+mismas preguntas:
+
+1. **¿Quién la trae?** `pnpm why parser-x` te da la ruta hasta tu proyecto.
+2. **¿Dónde se ejecuta?** Una dependencia de desarrollo que solo corre en tu máquina no es lo mismo que una
+   de producción que procesa datos de usuarios.
+3. **¿Se alcanza el código vulnerable?** Algunos avisos afectan a una función concreta que quizá nunca
+   llamas. No lo supongas: léelo en el aviso.
+4. **¿Hay versión corregida?** Si la hay, ¿actualizar al padre la trae? Si no, ¿un override es seguro?
+5. **Decidir y dejar constancia**: actualizar, forzar con un override (con fecha de revisión), sustituir la
+   dependencia, o ignorar el aviso con una justificación (`pnpm audit --ignore <id>` registra el identificador en
+   `pnpm-workspace.yaml`; el nombre exacto del ajuste cambia entre versiones, en pnpm 10.28 es `auditConfig`).
+
+`pnpm audit --fix` añade overrides (en pnpm 10.28, a `pnpm-workspace.yaml`) que fuerzan versiones sin vulnerabilidad;
+cómodo, pero es exactamente el parche de la sección anterior y se revisa como tal. Y recuerda el límite:
+el audit solo encuentra lo ya reportado.
+
+<Pregunta id="dep-triaje-audit" />
+
+---
+
+## Mantener el árbol al día
+
+Si el árbol nunca se actualiza, los avisos se acumulan y cuando por fin hay que subir de versión, el salto es
+enorme. Si se actualiza sin control, el lunes aparece el ticket #1226 de la lección de Node y npm. El equilibrio
+habitual: **cambios pequeños y frecuentes, con una red de seguridad**.
+
+- Herramientas como **Dependabot** (GitHub) o **Renovate** abren **pull requests** automáticas cuando hay
+  versiones nuevas. En Dependabot se configuran en `.github/dependabot.yml`: `version: 2` y una lista
+  `updates` donde cada entrada declara el `package-ecosystem`, el `directory` y un `schedule.interval`
+  (diario, semanal…). Se pueden **agrupar** (`groups`) para recibir menos PRs y existe un `cooldown` para
+  esperar unos días antes de proponer una versión recién publicada.
+- La **red de seguridad** es el CI (lección siguiente): una PR de actualización solo se fusiona si pasan
+  lint, tipos, tests y build. Sin tests, las actualizaciones automáticas son un acto de fe.
+- Las **subidas de MAJOR** merecen lectura del _changelog_ y una PR propia; las de patch suelen poder
+  agruparse.
+- El lockfile se **revisa** en cada PR: una dependencia nueva debe ser una decisión.
+
+### Reproducibilidad: el lockfile en el CI
+
+En el CI quieres **exactamente** lo que decidió el lockfile. En pnpm, `pnpm install --frozen-lockfile` no
+genera el lockfile y **falla** si no concuerda con el `package.json`; por defecto es `true` en entornos de
+CI cuando hay lockfile (este proyecto lo escribe de todos modos en su workflow, para que se lea). Es el
+equivalente de `npm ci`.
+
+Y el lockfile no solo fija versiones: el de este proyecto guarda también, por cada paquete, un `integrity`
+(un hash `sha512` del archivo comprimido que se descargó). Si el contenido que sirve el registro cambia, el
+hash ya no coincide.
+
+---
+
+## La cadena de suministro, un paso más
+
+La lección anterior terminó con la idea de que instalar es confiar. Un paso más allá:
+
+- **Typosquatting**: paquetes con nombres casi iguales a otros populares (`lodahs`, `reakt`) que esperan un
+  descuido al escribir `install`. Compruébalo en el registro antes de añadir un nombre que no conoces.
+- **Scripts de instalación**. En npm, los scripts de ciclo de vida (`preinstall`, `postinstall`…) de las
+  dependencias se ejecutan al instalar. **pnpm 10** cambió el valor por defecto: no ejecuta los scripts de las
+  dependencias salvo que se permitan expresamente. Este proyecto lo hace en `pnpm-workspace.yaml`:
+  `onlyBuiltDependencies` permite `esbuild` e `ignoredBuiltDependencies` bloquea sin avisar `sharp` y
+  `unrs-resolver`. (Desde pnpm 10.26 existe además `allowBuilds`, que reúne ambos ajustes.)
+- **Proveniencia**: `npm audit signatures` verifica las firmas del registro de los paquetes descargados y
+  las atestaciones de proveniencia de los que las publican.
+- **Antigüedad mínima**: pnpm describe `minimumReleaseAge` (disponible desde pnpm 10.16), que impide instalar
+  versiones demasiado recientes (muchos paquetes maliciosos se detectan en las primeras horas). Comprueba que tu
+  versión de pnpm lo admite.
+- **Versiones fijadas**: poner `"1.2.3"` en lugar de `"^1.2.3"` evita que un rango admita una versión nueva,
+  pero también te quita las correcciones de seguridad. El lockfile ya fija lo instalado; los rangos siguen
+  siendo útiles para decidir cuándo actualizar.
+
+<Pregunta id="dep-scripts-de-instalacion" />
+
+---
+
+## Variables de entorno: lo que va en la cocina y lo que va en la carta
+
+Pasamos a la mitad de la lección sobre configuración. Un programa necesita datos que **cambian según
+dónde se ejecuta** (la URL de la base de datos, un puerto) y datos que **no pueden estar en el código**
+(las claves). La convención universal es la **variable de entorno**: un par `NOMBRE=valor` que el
+sistema operativo entrega al proceso.
+
+En Node, se leen con `process.env`. Hay una regla clave: **todo es texto** (o `undefined` si no existe).
+
+<AntesDeSeguir>
+
+¿Qué crees que imprime esto? Fíjate en cada valor.
+
+```js
+process.env.FEATURE = "false";
+console.log(
+  Boolean(process.env.FEATURE),
+  process.env.FEATURE === "false",
+  process.env.NO_EXISTE === undefined,
+);
+```
+
+<Respuesta>
+
+```text
+true true true
+```
+
+`"false"` es una cadena no vacía y, por tanto, truthy. Por eso se convierte y se valida: `=== "true"`,
+`Number(...)`. Las variables no son booleanos ni números, y una ausente es `undefined`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="env-valores-son-texto" />
+
+### Los archivos .env y su orden
+
+Escribir las variables en la terminal cada vez no escala, así que se guardan en archivos `.env*` que
+una herramienta carga en `process.env`. Next.js lo hace por ti. Según su documentación, las variables se
+buscan en este orden, deteniéndose en la primera que existe:
+
+1. `process.env` (lo que ya trae el proceso)
+2. `.env.$(NODE_ENV).local`
+3. `.env.local` (no se comprueba cuando `NODE_ENV` es `test`)
+4. `.env.$(NODE_ENV)`
+5. `.env`
+
+Los valores de `NODE_ENV` son `production`, `development` y `test`; si no está definida, Next la asigna a
+`development` con `next dev` y a `production` en el resto de comandos. Los archivos viven en la **raíz**
+del proyecto, también si usas la carpeta `src`. La convención: `.env` y `.env.development`/`.env.production`/
+`.env.test` son **valores por defecto no secretos** que se pueden subir; los `.local` son **personales y
+no se suben** (por eso `.env*.local` va al `.gitignore`).
+
+<Pregunta id="env-orden-next" />
+
+<Pregunta id="env-test-ignora-local" />
+
+Node tiene su propia opción, sin librerías: `node --env-file=.env app.js` carga el archivo antes de ejecutar.
+Sus reglas son distintas a las de Next, y vale la pena saberlo: **si una variable ya está en el entorno, gana
+sobre el archivo**; con varios `--env-file`, el último pisa a los anteriores; si el archivo no existe da
+error, salvo con `--env-file-if-exists`. Está disponible en Node 22.
+
+<AntesDeSeguir>
+
+Una capa que sobrescribe a otra es un spread de objetos en orden. ¿Qué salida da cada línea?
+
+```js
+const base = { A: "1", B: "1" };
+const local = { B: "2" };
+console.log(JSON.stringify({ ...base, ...local }), JSON.stringify({ ...local, ...base }));
+```
+
+<Respuesta>
+
+```text
+{"A":"1","B":"2"} {"B":"1","A":"1"}
+```
+
+El último en el spread gana. Cargar variables por capas es poner primero lo menos prioritario y al final lo
+más prioritario; en el ejercicio de esta sección lo modelarás con archivos reales.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Ejercicio id="tooling-cargar-env" />
+
+### Qué llega al navegador (y cuándo)
+
+El servidor lee `process.env` en tiempo de ejecución. El navegador no tiene variables de entorno. Next.js
+resuelve esa diferencia **sustituyendo** valores: las variables cuyo nombre empieza por `NEXT_PUBLIC_` se
+**incrustan** en el JavaScript que se envía al cliente, reemplazando las referencias a
+`process.env.NEXT_PUBLIC_...` por el valor literal. Y lo hace **durante `next build`**.
+
+<AntesDeSeguir>
+
+Un modelo de lo que hace el build. ¿Qué texto tiene el bundle al final?
+
+```js
+const fuente = 'const url = process.env.NEXT_PUBLIC_API_URL;';
+const envBuild = { NEXT_PUBLIC_API_URL: "https://staging.ejemplo.dev" };
+const bundle = fuente.replace(/process\.env\.(NEXT_PUBLIC_\w+)/g, (_, n) => JSON.stringify(envBuild[n]));
+envBuild.NEXT_PUBLIC_API_URL = "https://api.ejemplo.dev";
+console.log(bundle);
+```
+
+<Respuesta>
+
+```text
+const url = "https://staging.ejemplo.dev";
+```
+
+El valor se copió en el texto al construir. Cambiar `envBuild` **después** no toca lo ya generado. Es el
+síntoma 1 del ticket: la carta se imprimió con la URL de staging, y cambiar la variable del contenedor después
+no la reimprime.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La documentación de Next.js lo dice sin rodeos: después del build, la app ya no responde a cambios en esas
+variables. Si construyes una imagen una vez y la despliegas en varios entornos, todas las `NEXT_PUBLIC_`
+quedan congeladas con el valor del build. Para valores que cambian por entorno en tiempo de ejecución, se
+leen en el servidor (variables normales, durante el render dinámico) o se sirven al cliente desde una API.
+
+<Pregunta id="env-publicas-se-congelan" />
+
+Y hay una segunda sutileza: la sustitución es textual, sobre referencias **literales**. La documentación avisa
+de que las lecturas dinámicas no se incrustan (por ejemplo `process.env[nombre]`, o guardar `process.env`
+en una constante y leer de ella).
+
+<Pregunta id="env-lookup-dinamico" />
+
+### Secretos: nunca en el cliente
+
+Todo lo que lleva `NEXT_PUBLIC_` termina en el navegador de cualquiera. Ese es el síntoma 3: quien nombró la
+variable `NEXT_PUBLIC_STRIPE_SECRET` **publicó la clave**. Se arregla así, **en este orden**: (1) **rotar**
+la clave, porque ya hay que darla por comprometida; (2) renombrarla a un nombre sin prefijo y leerla solo
+en código de servidor; (3) volver a construir.
+
+Lo inverso es seguro y silencioso: una variable **sin** prefijo que acaba en código de cliente se reemplaza
+por una cadena vacía, así que el secreto no se filtra, pero el código tampoco funcionará. Para que ese error
+salte pronto, la documentación recomienda el paquete **`server-only`** en los módulos que no deben llegar al
+cliente (este proyecto lo usa, por ejemplo, en `src/lib/auth/current-user.ts`).
+
+<Pregunta id="env-secreto-en-cliente" />
+
+Y el mismo cuidado con el repositorio: los `.env*` van al `.gitignore` (el de este proyecto ignora `.env*` y
+hace una excepción con `!.env.example`). Si un secreto llega a un commit, **ya no es secreto**: GitHub indica
+que, antes de limpiar el historial, hay que revocarlo o rotarlo.
+
+<Pregunta id="env-secreto-commiteado" />
+
+### .env.example y validar al arrancar
+
+¿Cómo sabe quien clona el repositorio qué variables necesita, si los `.env` no se suben? Con un
+**`.env.example`**: un archivo que **sí** se sube, con los **nombres** de todas las variables y valores
+vacíos o de ejemplo, y comentarios. El de este proyecto, por ejemplo, explica `AUTH_MODE`, `DATABASE_URL`
+vacío (usa una base embebida) y los datos de GitHub necesarios solo en un modo. Es documentación que además
+es copiable (`cp .env.example .env.local`).
+
+El segundo hábito: **validar el entorno al arrancar**. Sin validación, una variable ausente falla horas después,
+en la primera petición que la usa, con un error lejano de la causa. La práctica habitual es describir las
+variables con un **esquema** y comprobarlo una vez, al inicio:
+
+```ts
+// src/lib/env.ts (ejemplo con zod)
+import { z } from "zod";
+
+const Env = z.object({
+  DATABASE_URL: z.url(),
+  PORT: z.coerce.number().int().positive().default(3000),
+  NEXT_PUBLIC_SITE_URL: z.url(),
+});
+
+export const env = Env.parse(process.env); // lanza si algo falta o no es válido
+```
+
+Con esto las variables dejan de ser "cadenas o undefined": `env.PORT` es un `number` con un valor por defecto,
+y si falta `DATABASE_URL` el proceso **no arranca** y dice cuál. Next.js ofrece un lugar para ejecutar código
+al iniciar el servidor, la función `register` de _instrumentation_. Lo importante es la idea: **fallar pronto
+y con un mensaje claro**, y separar qué variables son del servidor y cuáles pueden ir al cliente.
+
+Y las variables **distintas por entorno** (desarrollo, previews, producción) se configuran en la plataforma
+donde se ejecuta, con valores diferentes y **sin reutilizar secretos** entre entornos.
+
+En el último ejercicio de la lección construyes tu propia versión del validador, incluida la regla de los
+prefijos.
+
+<Ejercicio id="tooling-validar-env" />
+
+---
+
+## Los tres síntomas, resueltos
+
+**1. Staging llamando a producción.** `NEXT_PUBLIC_API_URL` se incrustó en el JavaScript durante `next build`,
+con el valor que había en ese momento. Cambiar la variable en el contenedor después no reimprime la carta.
+Solución: construir **con** el valor de cada entorno (o no usar una variable pública para esto y servir la
+URL desde el servidor) y comprobar en el bundle el valor que se incrustó.
+
+**2. El aviso en `parser-x`.** Se traza con `pnpm why parser-x`, se mira si es de producción y si el código
+afectado se alcanza, y se busca la versión corregida. Si basta con actualizar al padre, se actualiza; si el
+padre aún no la trae, un override con una nota de por qué y hasta cuándo; si no aplica, se ignora con
+justificación. Y no se reinstala todo a ciegas.
+
+**3. La clave en la carta.** Se rota la clave (ya está publicada), se renombra sin prefijo, se lee solo en el
+servidor (con `server-only`) y se vuelve a construir. Para que no se repita: validar el entorno con un
+esquema que **prohíba** el prefijo público en variables de servidor, y revisar el `.env.example` en las PR.
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes leer un árbol de dependencias con `npm ls` y `pnpm why`, distinguir un duplicado de una dependencia
+compartida, qué hace una peer dependency y por qué dos copias de React rompen los hooks, cómo forzar una
+versión con `overrides` y por qué es un parche que se revisa, cómo hacer el triaje de un aviso de audit y
+cómo se mantiene el árbol al día con herramientas que abren PRs apoyadas en un buen CI. Sabes también qué
+valores llegan a tu código como texto, en qué orden carga Next.js los `.env*`, que `NEXT_PUBLIC_` incrusta
+valores **en el build**, que un secreto jamás debe llevar ese prefijo y que el entorno se valida al
+arrancar. Falta lo que convierte todo esto en hábito: una máquina que lo compruebe en **cada** cambio, sin
+que nadie tenga que acordarse. Eso es el CI con GitHub Actions.

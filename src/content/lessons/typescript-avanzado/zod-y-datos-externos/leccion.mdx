@@ -1,0 +1,464 @@
+## Un precio que llegó como texto
+
+El viernes por la tarde entra este ticket, con captura de pantalla:
+
+> **#1207 — "La ficha de producto se queda en blanco".** Desde el despliegue del backend de esta
+> mañana, algunas fichas de producto no cargan. En la consola del navegador:
+> `TypeError: producto.precio.toFixed is not a function`. En desarrollo todo funciona.
+
+Abres el componente y el código es el que cualquiera habría escrito:
+
+```tsx
+type Producto = { id: number; nombre: string; precio: number };
+
+async function cargarProducto(id: number): Promise<Producto> {
+  const res = await fetch(`/api/productos/${id}`);
+  return (await res.json()) as Producto;
+}
+
+// en el componente:
+<p>{producto.precio.toFixed(2)} €</p>
+```
+
+El editor no marca nada en rojo. `tsc` termina sin errores. El tipo `Producto` dice que `precio` es un
+`number`. Pero miras la pestaña Network y la respuesta del servidor es esta:
+
+```json
+{ "id": 42, "nombre": "Taza", "precio": "19.99" }
+```
+
+El equipo de backend pasó los importes a cadenas decimales para no perder precisión, y avisó… en un
+canal que nadie leyó. `"19.99"` es un string, los strings no tienen `toFixed`, y el componente explota.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué TypeScript no avisó, si el tipo estaba "bien escrito"?
+2. ¿Qué hace realmente `as Producto` (y qué no)?
+3. ¿Cómo se comprueba la forma de un dato **en ejecución** sin escribir el tipo dos veces?
+4. ¿Dónde exactamente hay que comprobar, y qué hacer cuando la comprobación falla?
+
+---
+
+## Los tipos no viajan con el programa
+
+TypeScript comprueba tu código **antes** de que se ejecute, y después **borra** los tipos: lo que
+corre en el navegador o en Node es JavaScript normal. No es un descuido, es una decisión de diseño: entre
+los objetivos explícitamente descartados de TypeScript figura «añadir o depender de información de tipos
+en tiempo de ejecución, o emitir código distinto según el resultado del sistema de tipos».
+
+Así que esto:
+
+```ts
+type Producto = { id: number; nombre: string; precio: number };
+const producto = JSON.parse(texto) as Producto;
+```
+
+se convierte, tal cual, en esto:
+
+```js
+const producto = JSON.parse(texto);
+```
+
+La anotación `Producto` y el `as` desaparecen. El manual lo dice sin adornos: las aserciones de tipo
+«se eliminan por el compilador y no afectan al comportamiento en ejecución», y como no hay comprobación en
+ejecución, no hay excepción si la aserción era falsa.
+
+<AntesDeSeguir>
+
+Este es el JavaScript que queda tras borrar los tipos de tu componente, con el JSON del ticket:
+
+```js
+const respuesta = JSON.parse('{"id":42,"precio":"19.99"}');
+const total = respuesta.precio + 1;
+console.log(total);
+console.log(typeof total);
+```
+
+¿Qué imprime? Y, antes de seguir: ¿en qué momento se habría enterado el programa de que `precio` no era un número?
+
+<Respuesta>
+
+Imprime `19.991` y `string`. Con un string a la izquierda, `+` concatena: `"19.99" + 1` es `"19.991"`. Y el
+programa no se entera nunca: ninguna línea comprueba el tipo. En el ticket el fallo se manifiesta
+mucho después, en `toFixed`, lejos de donde entró el dato malo. Eso es lo peor de este tipo de bugs: el
+error aparece en un sitio y la causa está en otro.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Una aduana
+
+Para el resto de la lección usaremos una sola imagen. Tu aplicación es **un país**. Dentro, los datos
+circulan con tranquilidad: las funciones se llaman entre sí y TypeScript comprueba que todo encaja. Pero
+hay fronteras por las que entra mercancía que tú no fabricaste:
+
+- la respuesta de un `fetch`,
+- el resultado de `JSON.parse` (texto de `localStorage`, un archivo, un mensaje),
+- el `FormData` y los `searchParams` de una URL,
+- las variables de entorno,
+- el cuerpo de una petición a tu propio servidor, incluidas las Server Actions.
+
+Un **tipo** es la declaración de aduanas que rellena quien envía el paquete: dice "contiene 1 número".
+No prueba nada. El **esquema** es el inspector que abre el paquete y comprueba que lo que hay dentro
+coincide con lo declarado. Pasada la aduana, dentro del país, vuelves a confiar en los tipos.
+
+La imagen irá creciendo: veremos qué hace el inspector (parse), qué anota en su informe cuando algo no
+cuadra (los errores), qué papeles puede sellar o transformar (transform, coerce) y cómo se decide qué hacer
+con un paquete rechazado.
+
+---
+
+## `any`, `unknown` y la mentira del `as`
+
+El resultado de `res.json()` está tipado como `Promise<any>` y `JSON.parse` devuelve `any`. Con `any`
+TypeScript apaga la comprobación para ese valor, y por eso `(await res.json()) as Producto` compila:
+cualquier cosa se puede afirmar sobre un `any`.
+
+<Pregunta id="ts-zod-as-no-valida" />
+
+Una primera mejora, gratis, es negarse a recibir `any`. Si anotas el valor externo como `unknown`,
+TypeScript te obliga a **demostrar** qué es antes de usarlo:
+
+```ts
+const dato: unknown = await res.json();
+dato.precio; // error TS18046: 'dato' is of type 'unknown'
+```
+
+<Pregunta id="ts-zod-unknown-vs-any" />
+
+Con `unknown` podrías escribir a mano comprobaciones (`typeof`, `in`, `Array.isArray`…), igual que las
+de la lección de narrowing. Funciona, pero escalar eso a un objeto con quince campos anidados es
+tedioso, y lo peor: acabas con **dos descripciones de la misma forma**, la del `type Producto` y la de
+las comprobaciones, que se desincronizan en cuanto alguien toca una y no la otra.
+
+<Callout type="clave">
+
+`as` no es una conversión ni una comprobación: es una promesa tuya al compilador. Sobre un valor que viene
+de fuera del programa, esa promesa no tiene nadie que la respalde. Úsala donde de verdad sabes el tipo, no
+en una frontera.
+
+</Callout>
+
+---
+
+## El inspector: un esquema
+
+La solución es escribir la forma **una sola vez, como un valor** que existe en ejecución, y **derivar el
+tipo** de ese valor. Eso es un esquema. La librería más extendida en el ecosistema de TypeScript para esto
+es Zod, que se describe a sí misma como «TypeScript-first schema validation with static type inference» (validación de esquemas pensada primero para TypeScript, con inferencia estática de tipos). Este proyecto
+usa Zod 4 (`zod ^4.6.7`). Requiere `strict` activado y, según su documentación, se prueba contra
+TypeScript 5.5 o posterior.
+
+```ts
+import { z } from "zod";
+
+const Producto = z.object({
+  id: z.number(),
+  nombre: z.string(),
+  precio: z.number(),
+});
+
+type Producto = z.infer<typeof Producto>;
+// { id: number; nombre: string; precio: number }
+```
+
+Fíjate en que hay un `const Producto` (el inspector, un valor que vive en ejecución) y un
+`type Producto` (la declaración, que se borrará). Comparten nombre sin problema porque valores y tipos
+viven en espacios distintos. Y `z.infer` lee el tipo **del esquema**: si cambias el esquema, el tipo cambia
+con él. Una única fuente de verdad.
+
+### `parse` y `safeParse`
+
+El inspector ofrece dos formas de pasar un paquete por la aduana:
+
+```ts
+const producto = Producto.parse(datos);
+// devuelve una copia ya tipada, o lanza un ZodError
+
+const r = Producto.safeParse(datos);
+if (!r.success) {
+  console.error(r.error); // un ZodError
+} else {
+  r.data; // { id: number; nombre: string; precio: number }
+}
+```
+
+`parse` es la opción cuando un dato inválido es un bug que debe romper con ruido (por ejemplo, un archivo de
+configuración al arrancar). `safeParse` es la opción cuando el dato malo es un caso **normal** que quieres
+manejar sin `try/catch` (una respuesta de red, un formulario). Su resultado es una unión discriminada por
+`success`, así que `if (!r.success)` estrecha los tipos exactamente como en la lección de uniones
+discriminadas.
+
+<Pregunta id="ts-zod-parse-vs-safeparse" />
+
+### Qué sale del esquema: `z.infer`
+
+`z.infer` da el tipo de lo que **devuelve** `parse`. Para modificadores como `.optional()`, `.nullable()`
+o `.default()` los resultados no son obvios, y conviene tenerlos claros:
+
+| Esquema | Tipo inferido |
+|---|---|
+| `z.string().optional()` | propiedad opcional: `campo?: string \| undefined` |
+| `z.string().nullable()` | propiedad obligatoria que admite `null`: `campo: string \| null` |
+| `z.string().default("x")` | siempre `string` en la salida (la entrada puede omitirla) |
+
+<Pregunta id="ts-zod-infer-opcional" />
+
+---
+
+## Lo que el inspector anota: los errores
+
+Cuando `safeParse` falla, `error.issues` es una lista de problemas. Cada uno tiene un `code`, un `path`
+(la ruta hasta el campo, por ejemplo `["direccion", "cp"]`) y un `message` en inglés como
+`Invalid input: expected number, received string`. Esa ruta es lo que permite pintar el error junto al campo
+correcto del formulario.
+
+Para trabajar con los errores, Zod 4 trae funciones sueltas:
+
+- `z.flattenError(error)` devuelve `{ formErrors, fieldErrors }`: los mensajes agrupados por clave de
+  primer nivel. Está pensada para esquemas planos, como el típico formulario.
+- `z.treeifyError(error)` devuelve un árbol que refleja el esquema (con `errors`, `properties` e
+  `items`) y sirve para estructuras anidadas.
+- `z.formatError` figura como obsoleta en la documentación en favor de `treeifyError`.
+
+<Pregunta id="ts-zod-flatten-anidado" />
+
+<Callout type="cuidado">
+
+Los mensajes de Zod son para desarrolladores. A un usuario no se le enseña `Invalid input: expected
+number, received undefined`: usa `path` y `code` para decidir qué mensaje propio mostrar (o pasa tus
+mensajes al esquema).
+
+</Callout>
+
+---
+
+## Papeles que se sellan: input, output, coerce y transform
+
+Algunos esquemas no solo comprueban: **convierten**. Entonces hay dos tipos distintos en juego: el que el
+esquema acepta (`z.input`) y el que devuelve (`z.output`, que es lo mismo que `z.infer`).
+
+```ts
+const Fecha = z.string().transform((s) => new Date(s));
+type Entrada = z.input<typeof Fecha>;  // string
+type Salida = z.output<typeof Fecha>;  // Date
+```
+
+<Pregunta id="ts-zod-input-output" />
+
+### `coerce`: convertir antes de comprobar
+
+Los datos de una URL o de un formulario son siempre texto, así que `?pagina=3` llega como `"3"`. Los esquemas
+`z.coerce.*` aplican primero la conversión de JavaScript (`Number()`, `String()`, `Boolean()`, `BigInt()`) y
+luego validan. Su tipo de entrada es `unknown`, porque aceptan cualquier cosa.
+
+<AntesDeSeguir>
+
+Una coerción de Zod llama a las funciones de conversión de JavaScript. ¿Qué imprime esto?
+
+```js
+console.log(Boolean("false"));
+console.log(Number(""));
+console.log(Number("12px"));
+console.log(Number(" 42 "));
+```
+
+<Respuesta>
+
+Imprime `true`, `0`, `NaN` y `42`. `Boolean` de cualquier string no vacío es `true`, incluso `"false"`;
+`Number("")` es `0` y no un error; `Number("12px")` es `NaN`; y los espacios alrededor se ignoran. Estas
+son las reglas que hereda `z.coerce`: no es una conversión "inteligente", es la de JavaScript con una
+validación detrás (y `z.coerce.number()` rechaza `NaN`, de modo que `"12px"` sí falla).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-zod-coerce-trampa" />
+
+### Qué pasa con las claves de más
+
+Por defecto un `z.object` **descarta** las claves que no declara: lo que devuelve es un objeto nuevo solo con
+las claves del esquema. Si prefieres que sea un error, existe `z.strictObject`, y si quieres conservarlas,
+`z.looseObject`. Descartar por defecto es una protección útil: si recibes `{ nombre, rol: "admin" }` y
+guardas el resultado de `parse`, el `rol` colado nunca llega a la base de datos.
+
+<Pregunta id="ts-zod-claves-desconocidas" />
+
+### Reglas propias: `refine`
+
+Cuando la forma correcta no basta (por ejemplo, "la fecha de fin es posterior a la de inicio"), se añade una
+regla con `.refine`, que recibe una función que devuelve un booleano y, opcionalmente, el mensaje y la ruta
+del error:
+
+```ts
+const Reserva = z
+  .object({ inicio: z.string(), fin: z.string() })
+  .refine((r) => r.fin > r.inicio, { message: "El fin debe ser posterior al inicio", path: ["fin"] });
+```
+
+La función de `refine` no debe lanzar: devuelve `false` para fallar. Con `path` eliges en qué campo aparece
+el error, que es lo que quiere un formulario.
+
+---
+
+## Resultados que pueden ser de varias formas
+
+Las APIs rara vez devuelven una sola forma. Lo habitual es una respuesta con un campo que indica cuál es
+(`estado: "ok" | "error"`). TypeScript lo modela con una **unión discriminada**, y Zod tiene el equivalente
+con `z.discriminatedUnion`, que recibe el nombre de la clave discriminante y las opciones:
+
+```ts
+const Respuesta = z.discriminatedUnion("estado", [
+  z.object({ estado: z.literal("ok"), datos: z.array(Producto) }),
+  z.object({ estado: z.literal("error"), mensaje: z.string() }),
+]);
+type Respuesta = z.infer<typeof Respuesta>;
+```
+
+Cada opción debe tener, en la clave discriminante, un literal (o un conjunto de literales). Zod mira el
+valor de esa clave y valida solo con la opción correspondiente, lo que es más rápido que una `z.union`
+(que prueba las opciones una a una) y da un error claro cuando el discriminante no coincide con ninguna. Y el tipo resultante es la unión de siempre, que se estrecha con `if`.
+
+<Pregunta id="ts-zod-union-discriminada" />
+
+---
+
+## Tres fronteras reales
+
+### 1. `fetch`
+
+El patrón se repite tanto que merece una función: recibe el esquema, hace la petición y devuelve un
+resultado que **modela los fallos como datos**, en vez de lanzar. Hay tres cosas que pueden ir mal y no son lo
+mismo: la red (no hubo respuesta), el estado HTTP (el servidor respondió con un error) y la forma (respondió
+bien, pero con otra cosa de lo prometido).
+
+```ts
+type Resultado<T> =
+  | { ok: true; data: T }
+  | { ok: false; kind: "network" | "http" | "parse" };
+
+async function fetchJson<T>(url: string, schema: z.ZodType<T>): Promise<Resultado<T>> {
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    return { ok: false, kind: "network" };
+  }
+  if (!res.ok) return { ok: false, kind: "http" };
+  const parsed = schema.safeParse(await res.json());
+  return parsed.success ? { ok: true, data: parsed.data } : { ok: false, kind: "parse" };
+}
+```
+
+Esta versión simplificada deja un hueco que verás resuelto en el ejercicio: `res.json()` también puede
+rechazar si el cuerpo no es JSON. Lo importante es la idea: el tipo `T` que sale por la puerta de la
+función está **garantizado** por el esquema, y la decisión sobre qué hacer con un fallo se toma en un sitio.
+En una aplicación, el componente recibe un `Resultado` y pinta "no se pudo cargar" o "el servidor devolvió
+datos inesperados", en vez de explotar tres capas más adentro.
+
+### 2. `localStorage` y cualquier `JSON.parse`
+
+`localStorage` solo guarda texto. Lo que lees puede ser `null` (la clave no existe), texto roto, o JSON
+válido de una versión antigua de tu propia aplicación. `JSON.parse` convierte su argumento en string y lo
+analiza, así que `JSON.parse(null)` no falla: da `null`.
+
+<Pregunta id="ts-zod-json-parse-storage" />
+
+El patrón correcto: leer, `JSON.parse` dentro de `try/catch`, pasar el resultado por `safeParse`, y si algo
+falla, volver a un valor por defecto. Nunca `JSON.parse(...) as Preferencias`.
+
+### 3. Server Actions y Route Handlers
+
+Las Server Actions parecen funciones normales: las llamas desde un componente y TypeScript comprueba los
+argumentos. Pero la documentación de Next.js avisa de que las Server Functions son alcanzables mediante
+peticiones POST directas, no solo desde tu interfaz. Es una frontera exactamente igual que una API pública.
+Este mismo proyecto lo hace así: define un esquema (`z.object({ lessonId: ..., block: ..., excerpt: ... })`),
+tipa el parámetro con `z.input<typeof esquema>` para ayudar a quien llama desde TypeScript, y valida con
+`parse` lo que de verdad llega.
+
+<Pregunta id="ts-zod-server-action" />
+
+Un bonus de este diseño: el **mismo esquema** puede importarse en el cliente (para validar el formulario
+antes de enviar y mostrar errores por campo) y en el servidor (para validar de verdad). Una sola definición,
+dos usos. Lo que **nunca** sustituye al servidor es la validación del cliente: la del cliente es comodidad;
+la del servidor es seguridad.
+
+<Profundiza titulo="Qué no valida un esquema">
+
+Un esquema comprueba la **forma** de los datos, no su verdad ni los permisos. Que `{ userId: 7 }` sea un
+objeto válido con un número no dice que el usuario que hace la petición pueda tocar al usuario 7:
+autenticación y autorización siguen siendo trabajo tuyo dentro de cada acción. Tampoco protege de datos
+grandes por sí solo: pon límites (`.max()`) en strings y arrays que vengan de fuera.
+
+Además, `z.string().email()` sigue funcionando en Zod 4 pero figura como obsoleto a favor de `z.email()`,
+la forma de nivel superior que usa la documentación.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvamos al ticket #1207. Respondiendo a las cuatro preguntas:
+
+1. **¿Por qué no avisó TypeScript?** Porque `res.json()` devuelve `any` y `as Producto` solo le dijo al
+   compilador "confía en mí". El tipo es una declaración de aduanas, no una inspección. Cuando el backend
+   cambió `precio` a string, el tipo siguió afirmando `number`.
+2. **¿Qué hace `as`?** Nada en ejecución. Se borra al compilar. Es una promesa del programador.
+3. **¿Cómo se comprueba en ejecución sin duplicar el tipo?** Con un esquema, que existe como valor, y
+   derivando el tipo con `z.infer`.
+4. **¿Dónde y qué hacer al fallar?** En la frontera (justo después de `res.json()`), y modelando el fallo como
+   dato (`ok: false`, con su `kind`) para que la interfaz decida.
+
+La corrección del ticket queda así:
+
+```ts
+const Producto = z.object({ id: z.number(), nombre: z.string(), precio: z.coerce.number() });
+```
+
+Si el backend va a enviar importes como cadenas decimales, el esquema puede **aceptar la nueva forma y
+entregar la que espera tu código** (con `z.coerce.number()`, recordando que acepta `""` como 0, o con un
+`z.string().transform` que valide el formato exacto). Y si algún día envía algo inesperado, el error aparecerá **en la frontera**, con el
+campo y el motivo, en vez de tres capas más adentro como `toFixed is not a function`.
+
+---
+
+## Práctica
+
+Zod no está en el entorno de ejercicios, así que los ejercicios usan **un mini validador propio, que modela
+Zod de forma simplificada**: tiene `safeParse`, `parse` y errores con ruta, pero no `transform`, `refine` ni
+nada más. Lo importante es entender el mecanismo, que es el mismo que usa la librería real.
+
+Empezamos abriendo el paquete: tú escribes el inspector.
+
+<Ejercicio id="ts-zod-mini-validador" />
+
+Después, la parte de tipos: el esquema es un valor, y el tipo se **deriva** de él. Escribe la parte de
+`z.infer`.
+
+<Ejercicio id="ts-zod-inferir-tipos" />
+
+Ahora la frontera de red completa: una función que nunca lanza y cuyo resultado distingue los tres tipos de
+fallo.
+
+<Ejercicio id="ts-zod-fetch-frontera" />
+
+Y el almacenamiento del navegador, donde el dato ya viene sucio de casa.
+
+<Ejercicio id="ts-zod-storage-validado" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes por qué los tipos de TypeScript no protegen en las fronteras del programa, qué significa de verdad
+`as`, cuándo `unknown` es mejor que `any`, y cómo un esquema Zod reúne en un solo lugar la validación en
+ejecución y el tipo (`z.infer`). Distingues `parse` de `safeParse`, `z.input` de `z.output`, sabes que
+`coerce` usa las reglas de conversión de JavaScript (con sus trampas), y que las Server Actions son una
+frontera que hay que validar como cualquier API pública.
+
+Te queda un frente por cubrir: los tipos de las **librerías**. Cuando instalas un paquete escrito en
+JavaScript, TypeScript no tiene forma de saber qué exporta, y ahí entran los archivos de declaración: la
+siguiente lección.

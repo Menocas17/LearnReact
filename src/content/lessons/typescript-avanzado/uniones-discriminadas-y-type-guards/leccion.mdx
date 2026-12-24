@@ -1,0 +1,367 @@
+## Un ticket: "Cargando…" y "Error" a la vez
+
+Tu segundo ticket es una pantalla de perfil que a veces hace cosas imposibles:
+
+> **#1342 — "El perfil muestra el spinner y, debajo, el error de la carga anterior. Si se
+> pulsa Reintentar rápido, la app se rompe con `Cannot read properties of null (reading 'nombre')`."**
+
+Abres el componente y encuentras el estado que lo gobierna:
+
+```ts
+interface Estado {
+  cargando: boolean;
+  datos: User | null;
+  error: string | null;
+}
+
+function titulo(estado: Estado): string {
+  if (estado.cargando) return "Cargando…";
+  if (estado.error) return `Error: ${estado.error}`;
+  return `Hola, ${estado.datos.nombre}`; // error de tipos: 'estado.datos' is possibly 'null'
+}
+```
+
+El compilador ya se quejaba de la última línea (`datos` puede ser `null`) y alguien lo calló con un
+`!`. Esa exclamación es el bug latente: el tipo dice que `datos` puede ser nulo y el código
+decide que no, sin que nadie lo compruebe. Cuando el usuario pulsa **Reintentar**, el código
+pone `cargando` a `true`... y se olvida de limpiar `error`. Y cuando una petición falla justo
+después de otra, `datos` queda en `null` con `cargando` en `false` y sin `error`.
+
+Hay cuatro preguntas que esta lección va a responder:
+
+1. ¿Cuántos estados admite ese tipo y cuántos tienen sentido?
+2. ¿Cómo se diseña un tipo que **solo** admita los estados válidos?
+3. ¿Cómo consigues que el compilador te avise cuando añades un estado nuevo y te olvidas de tratarlo?
+4. ¿Cómo entran en esto los datos que llegan de fuera (`fetch`, `JSON.parse`) y qué pasa si el código que "comprueba" esos datos miente?
+
+---
+
+## De dónde viene la idea
+
+Distinguir "qué forma tiene este valor" mirando una etiqueta es una idea vieja: los lenguajes
+funcionales la llaman *tipos suma* o *uniones etiquetadas* y otros más recientes, como Rust,
+la tienen en sus `enum` con datos. JavaScript no tiene nada parecido, así que TypeScript la
+reconstruye con piezas que ya tenía: las **uniones** y los **tipos literales**.
+
+El manual de TypeScript lo resume así: cuando todos los tipos de una unión tienen una propiedad
+común con tipos literales, TypeScript lo considera una *unión discriminada* y puede ir descartando
+miembros según el valor de esa propiedad. Es todo lo que hace falta: ningún operador nuevo,
+solo una convención y un análisis del flujo de código.
+
+La segunda mitad de la lección va de la frontera con el exterior: un `JSON.parse` o una respuesta
+de red no traen etiqueta ninguna, y los **type guards** son la forma de ponérsela comprobando de
+verdad.
+
+---
+
+## El modelo mental: cajas con etiqueta
+
+Durante la lección vas a manejar una imagen (una analogía, no cómo funciona el compilador por
+dentro): un almacén de **cajas con una etiqueta visible por fuera**.
+
+Cada tipo de caja tiene una etiqueta distinta (`"cargando"`, `"exito"`, `"error"`) y, dentro,
+solo lo que tiene sentido para esa etiqueta: la de éxito lleva los datos; la de error lleva un
+mensaje; la de carga va vacía. **Leyendo la etiqueta sabes qué hay dentro sin abrir la caja.**
+
+El estado plano del ticket es otra cosa: es una caja grande con tres compartimentos (`cargando`,
+`datos`, `error`) que cualquiera puede rellenar en cualquier combinación. Y eso es justo lo que
+produjo el bug.
+
+### Contar los estados
+
+La primera pregunta del ticket es aritmética:
+
+<Pregunta id="ud-estados-imposibles" />
+
+Los ocho estados posibles contra los tres válidos son cinco combinaciones imposibles, y cada
+una es un `if` que alguien debe recordar escribir. La alternativa es hacer que el tipo **no
+pueda expresar** esas combinaciones:
+
+```ts
+type Peticion<T> =
+  | { estado: "inactiva" }
+  | { estado: "cargando" }
+  | { estado: "exito"; datos: T }
+  | { estado: "error"; mensaje: string };
+```
+
+Aquí `estado` es el **discriminante**: una propiedad común cuyos tipos son literales distintos.
+Una petición en éxito **tiene** `datos` (sin `null`, sin `?`) y una en error **tiene** `mensaje`;
+ninguna lleva las dos cosas. Pregúntate antes de seguir qué pasará si intentas leer `datos`
+sin mirar la etiqueta:
+
+<AntesDeSeguir>
+
+Dado `p: Peticion<User>`, ¿qué hace el compilador con `return p.datos;` a secas?
+
+<Respuesta>
+
+Da el error TS2339: `Property 'datos' does not exist on type 'Peticion<User>'`. Una propiedad
+solo se puede leer sin comprobar si existe en **todos** los miembros de la unión, y `datos` solo
+está en uno. Dentro de `if (p.estado === "exito")` ya sí: ahí el compilador sabe que es la caja
+de éxito y `p.datos` es un `User`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+El estrechamiento no necesita nada más que comparar la etiqueta, incluso con un `return`
+temprano:
+
+<Pregunta id="ud-estrechar-con-return" />
+
+<Callout type="clave">
+
+Una **unión discriminada** pone en cada miembro una propiedad literal distinta (el discriminante) y
+solo las propiedades que tienen sentido en ese estado. Así los estados imposibles no se pueden
+construir, y no hace falta `?` ni `!` para leer lo que sabes que está.
+
+</Callout>
+
+### El discriminante tiene que ser un literal
+
+Un detalle que desconcierta a mucha gente: el discriminante funciona porque su tipo es un
+**literal** (`"exito"`), no un `string`. Si el valor se infiere como `string`, deja de servir:
+
+<Pregunta id="ud-literal-ensanchado" />
+
+En React esto aparece cuando construyes el estado a mano en un `useState` o un reductor sin anotar
+el tipo: anota el tipo (`const [peticion, setPeticion] = useState<Peticion<User>>({ estado: "inactiva" })`)
+y los literales se conservan.
+
+<Profundiza titulo="Más estrechamiento con el mismo tipo">
+
+El mismo tipo se usa con otras comprobaciones. El operador `in` estrecha según una propiedad
+(`"swim" in animal`): la rama verdadera conserva los tipos que tienen esa propiedad, sea
+obligatoria u opcional, y la falsa los que la tienen opcional o no la tienen. Con
+`Fish | Bird | Human` (donde `Human` tiene `swim?` y `fly?` opcionales) la rama verdadera es
+`Fish | Human` y la falsa `Bird | Human`: lo comprobó el compilador 5.9.3. También puedes
+extraer un miembro con el tipo de utilidad `Extract<Peticion<number>, { estado: "exito" }>`, que
+da `{ estado: "exito"; datos: number }`.
+
+</Profundiza>
+
+---
+
+## Exhaustividad: la caja vacía al final de la cinta
+
+Con la unión, `titulo` queda así:
+
+```ts
+function titulo(p: Peticion<User>): string {
+  switch (p.estado) {
+    case "inactiva":
+      return "Sin empezar";
+    case "cargando":
+      return "Cargando…";
+    case "exito":
+      return `Hola, ${p.datos.nombre}`;
+    case "error":
+      return `Error: ${p.mensaje}`;
+  }
+}
+```
+
+Fíjate en lo que **no** hay: ni `!`, ni `?`, ni `default`. Dentro de cada `case`, la etiqueta
+ya descartó al resto.
+
+La pregunta tres del ticket es qué pasa mañana, cuando alguien añada `{ estado: "vacio" }`
+(la lista salió sin elementos) y no toque `titulo`. Hay dos formas de que el compilador lo note.
+
+**La primera es gratis.** Si `titulo` declara que devuelve `string` y un camino del `switch` no
+devuelve nada, TypeScript lo ve:
+
+<Pregunta id="ud-sin-default-ts2366" />
+
+**La segunda es explícita.** Al final del `switch` hay una "caja vacía": en el `default`, la unión
+ya ha perdido todos los miembros tratados, y si no queda ninguno el tipo es `never`, el tipo sin
+valores. Si en cambio queda uno, **no es asignable a `never`**, y ese error es el aviso:
+
+```ts
+function assertNever(valor: never): never {
+  throw new Error(`Caso no tratado: ${JSON.stringify(valor)}`);
+}
+
+// ...dentro del switch:
+default:
+  return assertNever(p);
+```
+
+El manual de TypeScript llega a lo mismo con una asignación `const _exhaustivo: never = p`.
+`assertNever` hace además algo en ejecución: si llega un valor que el tipo no preveía (un JSON
+mal formado, por ejemplo), lanza un error claro en lugar de seguir con un `undefined`.
+
+<Pregunta id="ud-exhaustividad-never" />
+
+<Callout type="cuidado">
+
+No pongas un `default` que "devuelva algo razonable" en un `switch` sobre una unión: silencia al
+compilador justo cuando más lo necesitas. Si hace falta un `default`, que sea `assertNever`.
+
+</Callout>
+
+Y en tiempo de ejecución, con los tipos ya borrados, un `default` con `assertNever` se comporta
+como cualquier otra rama:
+
+<Pregunta id="ud-reductor-assertnever" />
+
+Ahora, a poner el compilador a trabajar. Producto acaba de añadir el triángulo al editor de
+figuras, y el `switch` de `area` ya no compila:
+
+<Ejercicio id="ts-figuras-exhaustivas" />
+
+### De estados de UI a React
+
+Esta forma de modelar sirve para cualquier cosa con "fases": una petición (`inactiva`, `cargando`,
+`exito`, `error`), un formulario (`editando`, `enviando`, `enviado`), un asistente por pasos. En
+React encaja con `useReducer`: las **acciones** también son una unión discriminada por `tipo`, y
+el reductor es un `switch` exhaustivo sobre ellas. Cuando añades una acción nueva sin tratarla,
+el compilador marca el reductor; no hay que acordarse.
+
+El tipo de la petición, además, es genérico (`Peticion<T>`), y una función como `describir<T>` se
+beneficia sin esfuerzo: dentro de `case "exito"` el compilador sabe que `p` es
+`{ estado: "exito"; datos: T }`.
+
+<Ejercicio id="ts-estado-peticion" />
+
+<Ejercicio id="ts-reductor-carrito" />
+
+---
+
+## Type guards: poner la etiqueta a lo que viene de fuera
+
+Una unión discriminada funciona cuando **tú** construyes los valores. Pero los datos de la red, de
+`localStorage` o de `JSON.parse` no vienen con la etiqueta puesta. Un `JSON.parse` devuelve `any` (la
+función está declarada así) y `response.json()` también: eso significa que `datos.nombre.toUpperCase()` compila
+aunque `nombre` no exista. El tipo `any` desactiva la comprobación.
+
+La alternativa honesta es `unknown`: representa "cualquier valor" pero **no deja hacer nada** con
+él hasta que lo compruebas. El manual lo contrasta con `any`: `a.b()` compila con `any` y falla
+con `unknown`.
+
+```ts
+function nombreDe(x: unknown) {
+  return x.nombre; // Error TS18046: 'x' is of type 'unknown'.
+}
+```
+
+Tipa los bordes del sistema como `unknown` y obligas a quien los usa a comprobarlos. Con
+`typeof` y `instanceof` ya puedes estrechar `unknown` (`typeof x === "string"` lo deja en `string`,
+`x instanceof Date` en `Date`), pero para un objeto de tu dominio necesitas una función propia:
+un **type guard**.
+
+### Predicados de tipo: `x is T`
+
+Un type guard es una función cuyo tipo de retorno es un **predicado**: `parametro is Tipo`. Le dice
+al compilador: "si devuelvo `true`, este argumento es de ese tipo; si devuelvo `false`, no lo es".
+
+```ts
+interface User {
+  id: number;
+  nombre: string;
+}
+
+function esUser(x: unknown): x is User {
+  if (typeof x !== "object" || x === null) return false;
+  const campos = x as Record<string, unknown>;
+  return typeof campos.id === "number" && typeof campos.nombre === "string";
+}
+
+const dato: unknown = JSON.parse(texto);
+if (esUser(dato)) {
+  dato.nombre.toUpperCase(); // dato: User
+}
+```
+
+El inspector de nuestro almacén es este guard: abre la caja sin etiqueta (`unknown`), mira lo
+que lleva dentro y, solo si lo que hay encaja, le pone la etiqueta. Fíjate en la rama contraria:
+
+<Pregunta id="tg-predicado-else" />
+
+### El guard que miente
+
+Aquí está el peligro. **El compilador no comprueba** que el cuerpo del guard haga lo que dice su
+predicado: se fía. Tú escribes `x is User` y el compilador lo cree, aunque la función solo mire
+`typeof x === "object"`. Es un inspector que sella cajas sin abrirlas.
+
+<Pregunta id="tg-guard-miente" />
+
+Y no hace falta mala fe: los guards mienten por descuido. La mentira más frecuente es por el lado
+falso, con comprobaciones de "truthiness":
+
+<Pregunta id="tg-predicado-falsy" />
+
+Esta trampa es la razón por la que TypeScript 5.5 empezó a **inferir** predicados, pero solo
+cuando es seguro: cuando la función no tiene anotación de retorno, tiene un único `return`, no
+modifica su parámetro y devuelve una expresión booleana ligada a un estrechamiento. Los predicados
+tienen semántica "si y solo si", y por eso `n !== null` se infiere y `!!n` no:
+
+<Pregunta id="tg-filter-inferido" />
+
+<Callout type="cuidado">
+
+Un guard es una promesa que el compilador no puede verificar. Escribe los guards con tests (en el
+ejercicio de más abajo los tienes) y, cuando el dato sea complejo, valídalo con una librería en
+lugar de a mano: en el módulo verás Zod, que genera el tipo **a partir** de la validación para que
+no puedan separarse.
+
+</Callout>
+
+### Aserciones: `asserts`
+
+Hay una segunda forma, para cuando lo que quieres es lanzar un error si el valor no es válido y
+seguir con el tipo ya estrechado, sin `if`. Se llama **assertion function** y vino con TypeScript
+3.7. Tiene dos formas: `asserts condicion` (la condición debe ser verdadera si la función
+vuelve) y `asserts x is T`:
+
+```ts
+function asegurarUser(x: unknown): asserts x is User {
+  if (!esUser(x)) throw new TypeError("No es un usuario");
+}
+
+function f(v: unknown) {
+  asegurarUser(v);
+  return v.id; // v: User
+}
+```
+
+Tiene una restricción que sorprende, y que el propio compilador te explica:
+
+<Pregunta id="tg-asserts-anotacion" />
+
+Con un `if` obtendrías el mismo estrechamiento sin la restricción; las aserciones brillan cuando
+la comprobación es un prólogo ("esto debe ser un usuario, o paramos") y no una bifurcación.
+
+<Ejercicio id="ts-type-guards-propios" />
+
+---
+
+## El ticket #1342, resuelto
+
+Vuelve a las cuatro preguntas.
+
+**1. ¿Cuántos estados tenía el tipo?** Ocho combinaciones posibles (`cargando` × `datos` × `error`)
+contra tres con sentido. Cinco eran imposibles y el `!` tapaba una de ellas.
+
+**2. ¿Cómo se diseña un tipo que solo admita los válidos?** Con una unión discriminada: cada estado
+tiene su etiqueta literal y solo sus datos. `Peticion<User>` con `inactiva`, `cargando`, `exito` y
+`error` hace que "cargando con error" ni siquiera se pueda escribir, y que `datos` solo exista
+donde tiene sentido. El `!` desaparece.
+
+**3. ¿Cómo te avisa el compilador al añadir un estado?** Con `switch` sobre el discriminante y
+`default: return assertNever(p)` (o con el tipo de retorno explícito): un miembro sin tratar no es
+asignable a `never` y el error aparece en cada función que lo olvidó.
+
+**4. ¿Y los datos de fuera?** Se tipan como `unknown` en la frontera y entran en el programa por un
+guard. Si el guard miente (por descuido, como `!!n`, o a propósito), el compilador no lo sabrá: de
+ahí que se pruebe con tests y que, para datos complejos, valga la pena una librería de validación.
+
+## Lo que ahora puedes explicar
+
+Puedes decir por qué un objeto con tres campos opcionales es una mala forma de modelar estados, cómo
+una unión discriminada los elimina, cómo se usa `never` para que el compilador revise por ti cada
+`switch` cuando cambia un tipo, qué promete exactamente un predicado `x is T` y por qué es peligroso
+escribirlo con prisa, qué añade `asserts` y por qué `unknown` es la elección correcta en los bordes.
+
+En la siguiente lección del módulo vas a usar todo esto con **Zod**: en vez de escribir a mano el
+guard de cada tipo, describirás la forma una vez y la librería generará el validador y el tipo a la vez.

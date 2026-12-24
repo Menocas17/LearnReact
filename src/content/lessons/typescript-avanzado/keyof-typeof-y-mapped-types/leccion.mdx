@@ -1,0 +1,388 @@
+## Un enlace que lleva a `undefined`
+
+Un viernes llega este ticket de un proyecto Next.js:
+
+> **#927 — "El enlace «Precios» del pie de página lleva a `undefined`".** Alguien escribió
+> `href("prcios")` y la app compiló sin protestar. En producción el enlace apuntaba a `undefined`.
+> Además, el tipo `NombreRuta` que usa el menú está escrito a mano y se quedó sin `contacto`.
+
+Revisas el código y esto es lo que hay:
+
+```ts
+const rutas = {
+  inicio: "/",
+  precios: "/precios",
+  contacto: "/contacto",
+};
+
+// Escrito a mano hace meses. Se olvidó "contacto".
+type NombreRuta = "inicio" | "precios";
+
+// `rutas[nombre]` daba error con un string cualquiera, y alguien lo «arregló» así:
+function href(nombre: string) {
+  return (rutas as any)[nombre];
+}
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo sacas del propio objeto `rutas` el tipo de sus claves, para no escribirlo dos veces?
+2. ¿Cómo tipas `href` para que `href("prcios")` falle y `href("precios")` devuelva exactamente `"/precios"`?
+3. ¿Cómo declaras un objeto con **una entrada por ruta** (títulos del menú, por ejemplo) y consigues que el
+   compilador avise cuando se añade una ruta nueva?
+4. ¿Qué hay dentro de `Partial`, `Pick` o `Readonly`, y puedes escribirlos tú?
+
+---
+
+## Por qué existe `keyof`
+
+Hasta TypeScript 2.1 había un hueco en el sistema de tipos que las notas de esa versión explican bien:
+en JavaScript es muy habitual que una API reciba **nombres de propiedades** como parámetros, y no había
+manera de expresar la relación entre «el objeto» y «un nombre válido para ese objeto». Esa versión
+introdujo `keyof`, los tipos indexados (`T[K]`) y los tipos mapeados, y con ellos trajo a la librería estándar
+`Partial`, `Readonly`, `Pick` y `Record`, que ya conoces de la lección anterior. Tipos mapeados con
+**remapeo de claves** (`as`) llegaron más tarde, con TypeScript 4.1.
+
+## El índice de un libro
+
+Para esta lección usarás una sola imagen: un tipo de objeto es **un libro con índice**.
+
+- **`keyof T`** es el índice: la lista de entradas (los nombres de las propiedades).
+- **`T[K]`** es abrir el libro por una entrada: el tipo de lo que hay en esa propiedad.
+- **`typeof valor`** es pasar un libro que ya existe en el mundo de los valores al mundo de los tipos
+  para poder consultar su índice.
+- Un **tipo mapeado** es recorrer el índice entrada por entrada y escribir un libro nuevo. En cada entrada
+  puedes cambiar la página y también las **notas al margen** (`readonly` y `?`).
+
+Como en la lección anterior, la imagen tiene un límite: todo esto ocurre al compilar. Ninguno de esos libros
+existe al ejecutar el programa.
+
+### `keyof`: el índice
+
+```ts
+interface Pedido {
+  id: number;
+  cliente: string;
+  importe: number;
+}
+
+type Campo = keyof Pedido; // "id" | "cliente" | "importe"
+```
+
+`keyof` produce una **unión** de literales, no un array. Hay un caso límite documentado en el manual: si el
+tipo tiene una **firma de índice**, `keyof` devuelve el tipo de esa firma. Para `{ [k: string]: boolean }`
+es `string | number`, porque en JavaScript una clave numérica se convierte en string (`obj[0]` es `obj["0"]`).
+
+<Pregunta id="keyof-claves-de-un-tipo" />
+
+### Tipos indexados: abrir el libro
+
+```ts
+type Importe = Pedido["importe"];            // number
+type IdOCliente = Pedido["id" | "cliente"];  // number | string
+type Valor = Pedido[keyof Pedido];           // number | string
+```
+
+Con una unión de claves obtienes la unión de los tipos de esas propiedades. Y si la clave no existe,
+es un error (TS2339). Un detalle que muerde: el índice tiene que ser un **tipo**, no un valor.
+
+<Pregunta id="indexado-valor-no-es-tipo" />
+
+### `typeof`: del valor al tipo
+
+JavaScript ya tiene un `typeof` que se ejecuta y devuelve un string (`"object"`, `"function"`…). TypeScript
+añade otro **en posición de tipo**: `typeof rutas` significa «el tipo del valor `rutas`». Se borra al compilar.
+Solo se puede aplicar a identificadores (o a accesos como `a.b`), no a una llamada como `typeof f()`; para
+el tipo del resultado de una función se combina con `ReturnType<typeof f>`.
+
+<Pregunta id="typeof-runtime-vs-tipos" />
+
+Esto resuelve la primera pregunta del ticket, pero hay una trampa en el tipo que infiere TypeScript para un
+objeto: como sus propiedades podrían cambiar luego, **ensancha** los literales.
+
+```ts
+const rutas = { inicio: "/", precios: "/precios" };
+type R1 = typeof rutas; // { inicio: string; precios: string }
+
+const rutasFijas = { inicio: "/", precios: "/precios" } as const;
+type R2 = typeof rutasFijas; // { readonly inicio: "/"; readonly precios: "/precios" }
+```
+
+Con `as const` (una **aserción const**) los literales no se ensanchan, las propiedades pasan a `readonly` y los
+arrays se convierten en tuplas de solo lectura. Es el truco para que un valor de configuración sea
+también la fuente de verdad de un tipo:
+
+```ts
+type NombreRuta = keyof typeof rutasFijas;               // "inicio" | "precios"
+type Ruta = (typeof rutasFijas)[keyof typeof rutasFijas]; // "/" | "/precios"
+```
+
+<Pregunta id="typeof-as-const-derivar-union" />
+
+Lo mismo con un array y `T[number]`, que es el tipo de **cualquier elemento** del array:
+
+```ts
+const ROLES = ["admin", "editor", "lector"] as const;
+type Rol = (typeof ROLES)[number]; // "admin" | "editor" | "lector"
+```
+
+<Pregunta id="typeof-array-number-sin-as-const" />
+
+<Callout type="cuidado">
+
+`as const` no es inmutabilidad en ejecución ni es profundo del todo: el manual advierte que solo las
+propiedades del propio literal pasan a `readonly`; si una propiedad apunta a un array que ya existía, ese
+array sigue siendo mutable.
+
+</Callout>
+
+### `K extends keyof T`: el nombre tiene que existir
+
+Ahora sí se puede tipar `href` del ticket. La idea (que viene de las notas de TypeScript 2.1) es la de
+`getProperty`: el parámetro de tipo `K` está restringido a las claves de `T`, y el resultado es `T[K]`.
+
+```ts
+function getProp<T, K extends keyof T>(obj: T, key: K): T[K] {
+  return obj[key];
+}
+
+const usuario = { id: 1, nombre: "Ana", admin: false };
+getProp(usuario, "nombre"); // string
+getProp(usuario, "emial");  // error TS2345: no es una clave de usuario
+```
+
+Aquí `T` y `K` aparecen cada uno **dos veces** (la regla de la lección anterior): `K` relaciona la clave
+con el objeto y con el resultado. Y como `K` se infiere de lo que pases, el resultado es tan preciso como
+la clave: si pasas una unión (`"id" | "nombre"`), obtienes la unión de los tipos.
+
+<Pregunta id="keyof-getprop-union" />
+
+<AntesDeSeguir>
+
+Con las rutas del ticket convertidas en `as const`, ¿qué devuelve y qué rechaza esta versión de `href`?
+
+```ts
+const rutas = { inicio: "/", precios: "/precios", contacto: "/contacto" } as const;
+
+function href<N extends keyof typeof rutas>(nombre: N): (typeof rutas)[N] {
+  return rutas[nombre];
+}
+
+const a = href("precios");
+href("prcios");
+```
+
+<Respuesta>
+
+`a` es `"/precios"`, el literal exacto, porque `N` se infiere como `"precios"` y el retorno es
+`(typeof rutas)["precios"]`. La segunda llamada es un error de compilación (TS2345): `"prcios"` no es
+una clave de `rutas`. Además, `NombreRuta` ya no se escribe a mano: si mañana añades `blog` a `rutas`,
+`href("blog")` pasa a ser válido sin tocar nada más. Es la respuesta a las preguntas 1 y 2 del ticket.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Tipos mapeados: reescribir el libro
+
+Si recorres el índice (`keyof T`) y para cada entrada escribes una entrada nueva, tienes un **tipo
+mapeado**:
+
+```ts
+type Banderas<T> = { [K in keyof T]: boolean };
+
+type Permisos = Banderas<{ leer: () => void; escribir: () => void }>;
+// { leer: boolean; escribir: boolean }
+```
+
+`[K in keyof T]` es como un `for…in` sobre las claves, pero para tipos. A la izquierda de los dos puntos
+decides **qué claves** tiene el resultado; a la derecha, **qué tipo** tiene cada una. Con esto ya puedes escribir
+por tu cuenta los utility types de la lección anterior. Son estos, tal cual están en `lib.es5.d.ts`:
+
+```ts
+type Partial<T> = {
+    [P in keyof T]?: T[P];
+};
+
+type Required<T> = {
+    [P in keyof T]-?: T[P];
+};
+
+type Readonly<T> = {
+    readonly [P in keyof T]: T[P];
+};
+
+type Pick<T, K extends keyof T> = {
+    [P in K]: T[P];
+};
+
+type Record<K extends keyof any, T> = {
+    [P in K]: T;
+};
+```
+
+### Las notas al margen: `readonly` y `?`
+
+Las notas al margen de cada entrada son los modificadores. Puedes añadirlos o quitarlos con `+` y `-`;
+sin prefijo se asume `+`:
+
+| Modificador | Efecto |
+|---|---|
+| `readonly [K in …]` o `+readonly` | añade `readonly` |
+| `-readonly [K in …]` | quita `readonly` |
+| `[K in …]?` o `[K in …]+?` | añade `?` (opcional) |
+| `[K in …]-?` | quita `?` (obligatoria) |
+
+```ts
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+type Concreto<T> = { [K in keyof T]-?: T[K] };
+```
+
+<Pregunta id="mapped-quitar-opcional" />
+
+### Homomorfismo: las notas se copian solas
+
+Fíjate en que `Partial` no dice nada de qué hacer con `readonly`, y sin embargo lo conserva. Cuando un tipo
+mapeado recorre `keyof T` de un tipo concreto (la forma `[P in keyof T]`) se llama **homomórfico** y copia
+los modificadores de cada propiedad original salvo que tú los cambies con `+` o `-`. `Pick` también lo es,
+porque `K extends keyof T` le basta al compilador. `Record<K, V>`, en cambio, recorre una unión de claves
+cualquiera: no tiene propiedades de las que copiar notas.
+
+<Pregunta id="mapped-record-vs-homomorfico" />
+
+Hay otra consecuencia: desde TypeScript 3.1, un tipo mapeado homomórfico aplicado a un **array o una tupla**
+produce otro array o tupla, en lugar de un objeto con las claves `0`, `1`, `length`…
+
+<Pregunta id="mapped-homomorfico-tuplas" />
+
+<AntesDeSeguir>
+
+Quieres una versión de `Pick` y escribes `type MiPick<T, K> = { [P in K]: T[P] };`. ¿Compila?
+
+<Respuesta>
+
+**No.** Hay dos errores: `K` no tiene por qué ser un tipo de clave (TS2322 en `[P in K]`) y `P` no tiene por qué
+ser una clave de `T` (TS2536 en `T[P]`). La restricción `K extends keyof T` resuelve ambos a la vez: ahora el
+compilador sabe que cada `P` existe en `T`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="mapped-pick-mal-escrito" />
+
+### `as`: renombrar y filtrar claves
+
+Con TypeScript 4.1 un tipo mapeado puede cambiar el nombre de cada clave (o eliminarla) con `as`. Si la clave
+resultante es `never`, la propiedad desaparece. Así se escribe un `Omit` sin `Pick` ni `Exclude` por
+separado:
+
+```ts
+type OmitKey<T, K extends keyof any> = {
+  [P in keyof T as Exclude<P, K>]: T[P];
+};
+```
+
+Y como sigue siendo un mapeo sobre `keyof T`, los modificadores se siguen copiando.
+
+<Pregunta id="mapped-as-filtrar-claves" />
+
+<Profundiza titulo="Más usos de `as` (renombrar con plantillas, mapear uniones)">
+
+Combinado con tipos de plantilla (otra lección del módulo) se pueden construir claves nuevas a partir de las
+viejas, como en el ejemplo del manual:
+
+```ts
+type Getters<T> = {
+  [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K];
+};
+// Getters<{ name: string; age: number }> → { getName: () => string; getAge: () => number }
+```
+
+Y se puede mapear sobre una unión de objetos usando una de sus propiedades como clave:
+
+```ts
+type Config<E extends { kind: string }> = { [Ev in E as Ev["kind"]]: (evento: Ev) => void };
+```
+
+</Profundiza>
+
+---
+
+## Derivar en lugar de copiar: el caso de las rutas
+
+Con todo lo anterior se resuelve la tercera pregunta del ticket. Tienes una sola fuente de verdad (el objeto
+`as const`) y de ella derivas tanto la unión de nombres como los objetos «una entrada por ruta»:
+
+```ts
+const rutas = { inicio: "/", precios: "/precios", contacto: "/contacto" } as const;
+
+type NombreRuta = keyof typeof rutas;
+
+// Un título por cada ruta: si añades "blog" a rutas, esta tabla deja de compilar hasta que lo pongas.
+const titulos: { [N in NombreRuta]: string } = {
+  inicio: "Inicio",
+  precios: "Precios",
+  contacto: "Contacto",
+};
+```
+
+`{ [N in NombreRuta]: string }` y `Record<NombreRuta, string>` son equivalentes aquí: `NombreRuta` ya es una
+unión de literales, no hay propiedades de las que copiar modificadores, y la segunda es la forma corta.
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #927 con las cuatro preguntas.
+
+**1. ¿El tipo de las claves, sacado del objeto?** `keyof typeof rutas`, con `rutas` declarado `as const`. Nada
+que mantener a mano: `contacto` ya no se puede olvidar.
+
+**2. ¿`href` que rechaza `"prcios"` y devuelve el literal?** Con la firma `href<N extends keyof typeof rutas>(nombre: N): (typeof rutas)[N]`.
+El `as any` sobraba: la firma relaciona el nombre con el resultado.
+
+**3. ¿Una entrada por ruta, y aviso al añadir una?** Un tipo mapeado `{ [N in NombreRuta]: string }` (o
+`Record<NombreRuta, string>`) exige exactamente una propiedad por cada nombre.
+
+**4. ¿Qué hay dentro de `Partial`, `Pick`, `Readonly`?** Tipos mapeados de unas pocas líneas. Los has escrito tú, y
+además sabes por qué conservan `readonly` y `?` (homomorfismo) y por qué `Record` no lo hace.
+
+---
+
+## Práctica: construye tus propios moldes
+
+Cuatro ejercicios con el compilador real: de reescribir los utility types a derivar tipos de un objeto de
+configuración.
+
+Primero, la prueba de fuego del mapeo: reescribe cuatro utilidades sin usar las de la librería.
+
+<Ejercicio id="mapped-reimplementar-utilidades" />
+
+Ahora el `getProp` del ticket, con su compañero `pick`, comprobados en ejecución y en tipos.
+
+<Ejercicio id="keyof-getprop-pick" />
+
+Y la fuente de verdad: estados y permisos declarados una vez, con todos los tipos derivados de ellos.
+
+<Ejercicio id="typeof-derivar-de-config" />
+
+Para cerrar, una función cuyo tipo de retorno es un tipo mapeado: transformar los valores sin perder las claves.
+
+<Ejercicio id="mapped-map-values" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un tipo de objeto como un libro con índice: sabes que `keyof` devuelve una unión de nombres de
+propiedad, que `T[K]` abre el libro por una entrada, que el `typeof` de los tipos solo mira valores con nombre
+y desaparece al compilar, y que `as const` es lo que convierte un objeto o un array en una fuente de verdad de la que derivar
+uniones. Sabes escribir `getProp<T, K extends keyof T>`, un tipo mapeado con `+/-readonly` y `+/-?`, filtrar claves con `as`, y explicar el
+homomorfismo con sus consecuencias en `Pick`, `Record` y las tuplas.
+
+Te queda una pregunta: algunos moldes (`Exclude`, `ReturnType`, `Awaited`) tomaban decisiones: «si `T` es esto,
+devuelve aquello; si no, lo otro». Eso se escribe con `T extends U ? X : Y`, y es la siguiente lección:
+**tipos condicionales**, con su distribución sobre uniones y la palabra clave `infer`.

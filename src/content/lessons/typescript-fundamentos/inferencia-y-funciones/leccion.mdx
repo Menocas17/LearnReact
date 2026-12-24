@@ -1,0 +1,460 @@
+## El build que se puso rojo por un "GET"
+
+Miércoles. La integración continua de `main` está en rojo desde la mañana, y el culpable es una
+refactorización que debía ser inocente. Marta sacó las opciones de `fetch` a una constante para
+reutilizarlas:
+
+> **#804 — "Build roto en `api.ts`".**
+> `Argument of type '{ method: string; }' is not assignable to parameter of type 'Opciones'.`
+> `Type 'string' is not assignable to type '"GET" | "POST"'.`
+
+```ts
+type Opciones = { method: "GET" | "POST" };
+declare function pedir(url: string, opciones: Opciones): void;
+
+// Antes: funcionaba
+pedir("/api/productos", { method: "GET" });
+
+// Después de "extraer una constante": rojo
+const opciones = { method: "GET" };
+pedir("/api/productos", opciones);
+```
+
+Lo desconcertante es que el valor **es** `"GET"`: lo estás viendo ahí mismo. Y el revisor, que
+llevaba el día de mal humor, dejó otro comentario en la misma PR:
+
+> "Hay 40 anotaciones de tipo nuevas. A mi juicio, la mitad sobran y a la otra mitad les faltan
+> las más importantes. ¿Quién decide cuáles?"
+
+Hay tres preguntas escondidas en el ticket:
+
+1. ¿Por qué `{ method: "GET" }` en línea compila y, extraído a una constante, no?
+2. ¿Qué tipos hay que escribir a mano y cuáles hay que dejar que el compilador deduzca?
+3. ¿Qué tipo tienen exactamente las funciones que escribes, y qué cambia cuando las pasas como
+   valores (callbacks, sobrecargas, métodos con `this`)?
+
+---
+
+## El almacenero que etiqueta las cajas
+
+Para esta lección usaremos una imagen. Imagina el compilador como un **almacenero** que pone una
+etiqueta con el tipo en cada caja (cada variable, cada valor) de tu almacén.
+
+- Cuando **la caja llega abierta**, él mira dentro y la etiqueta solo: eso es la **inferencia**.
+  `let edad = 30` y el almacenero escribe `number`.
+- Cuando **la caja llega cerrada** (te llega de fuera y no puede mirar dentro), no le queda más
+  remedio que preguntarte a ti. Esas son las anotaciones obligatorias: los **parámetros** de las
+  funciones, que son cajas que alguien llenará más tarde.
+- A veces la caja es nueva pero el almacenero sabe **a qué estante va** a ir, y eso decide su
+  etiqueta. Es el **contextual typing**, la inferencia que va "al revés".
+
+La regla práctica que sale de aquí: el compilador ya sabe lo que ve; **tu trabajo es etiquetar lo
+que no puede ver**. Anotar lo que el almacenero ya etiquetó bien no aporta nada. Es lo que dice el
+manual: lo mejor es no añadir anotaciones cuando el sistema de tipos acabaría infiriendo el mismo
+tipo.
+
+El manual lista dónde se infiere: al inicializar variables y miembros, al dar valor por defecto a
+un parámetro y al determinar el tipo de retorno de una función.
+
+```ts
+let x = 3;            // number
+const lista = [0, 1, null]; // (number | null)[]
+```
+
+Cuando una expresión tiene varios candidatos (como los elementos de un array), TypeScript calcula
+un "mejor tipo común": el que es compatible con todos los candidatos y, si no hay uno, la
+**unión** de todos.
+
+<AntesDeSeguir>
+
+¿Qué tipos crees que infiere el compilador aquí?
+
+```ts
+let a = "x";
+const b = "x";
+const o = { k: "x" };
+const l = [1, "a"];
+const m = [3, 1, 2].map((n) => (n > 1 ? "a" : "b"));
+```
+
+<Respuesta>
+
+- `a`: `string`
+- `b`: `"x"` (el tipo literal)
+- `o`: `{ k: string }`
+- `l`: `(string | number)[]`
+- `m`: `("a" | "b")[]`
+
+Las dos primeras ya son sorprendentes si vienes de JavaScript, y la diferencia entre `a` y `b` es
+justo lo que rompió el build. Lo vemos ahora mismo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-infiere-const-let" />
+
+---
+
+## Widening: por qué `const b = "x"` es `"x"` y `{ k: "x" }.k` es `string`
+
+Piensa en lo que significa una variable para el compilador:
+
+- Una **`const`** con un primitivo es una caja **sellada**: nunca cambiará, así que la etiqueta
+  puede ser exacta: `"x"`.
+- Una **`let`** es una caja **reutilizable**: hoy contiene `"x"`, mañana otro string. Si la
+  etiqueta fuera `"x"`, no podrías asignarle nada más. Por eso el compilador la **ensancha**
+  (*widening*) a `string`.
+- Un **objeto** es una caja con compartimentos reutilizables, aunque el objeto esté en una `const`:
+  puedes hacer `o.k = "otra"`. Por eso `o.k` es `string`.
+
+El manual lo explica con una frase que merece memorizarse: las propiedades de un objeto pueden
+cambiar, y los tipos sirven **tanto para leer como para escribir**. Si `obj.counter` se tipara como
+el literal `0`, escribir `obj.counter = 1` sería un error.
+
+Y ahora el ticket #804 deja de ser un misterio. En línea, `{ method: "GET" }` aparece **donde
+TypeScript sabe qué se espera** (el parámetro `Opciones`): el literal recibe el tipo contextual
+`"GET" | "POST"` y se mantiene. Extraído a una constante, el objeto se evalúa **solo**, sin contexto:
+`method` se ensancha a `string` y, cuando luego llega a `pedir`, ya es tarde.
+
+Hay tres maneras de arreglarlo, y las tres dicen lo mismo con palabras distintas: "este `method` es
+un literal, no un string cualquiera".
+
+```ts
+// 1. Dar contexto con una anotación: el almacenero sabe a qué estante va.
+const opciones: Opciones = { method: "GET" };
+
+// 2. Fijar todos los literales (y volver readonly las propiedades).
+const opciones2 = { method: "GET" } as const;
+
+// 3. Fijar solo uno.
+const opciones3 = { method: "GET" as const };
+```
+
+La que **no** funciona es afirmar un tipo igual de ancho (`as { method: string }`): afirmas lo
+mismo que ya se había inferido.
+
+<Pregunta id="ts-widening-opciones-fetch" />
+
+<Callout type="clave">
+Los tipos literales se ensanchan cuando hay **algo mutable** de por medio (`let`, propiedades de
+objetos) y cuando no hay un contexto que los fije. La cura es dar contexto (una anotación) o
+congelar el literal (`as const`).
+</Callout>
+
+---
+
+## Contextual typing: los callbacks no se anotan (casi nunca)
+
+Esa inferencia "al revés" no es un truco aislado: es la razón por la que casi nunca escribes el
+tipo de un parámetro en un callback.
+
+```ts
+const precios = [10, 20, 30];
+const textos = precios.map((p) => p.toFixed(2)); // p es number: nadie lo escribió
+```
+
+Según el manual, cuando una función aparece en un sitio donde TypeScript puede deducir cómo se la
+va a llamar, sus parámetros reciben tipo automáticamente. `map` llama al callback con un `number`
+(porque `precios` es `number[]`), y de ahí sale el tipo de `p`. Lo mismo ocurre en argumentos de
+llamadas, en la parte derecha de una asignación con tipo, en miembros de literales y en `return`.
+
+La consecuencia importante: la inferencia de los parámetros viene **del sitio donde aparece la
+función**, no de lo que haces con ellos dentro. Un parámetro que no tiene contexto ni anotación es
+un `any` implícito, y con `noImplicitAny` (incluido en `strict`) es un error:
+
+```ts
+const doblar = (n) => n * 2;                          // Error TS7006: 'n' implícitamente any
+const triplicar: (n: number) => number = (n) => n * 3; // bien: el contexto es la anotación
+```
+
+<Pregunta id="ts-contexto-callbacks" />
+
+---
+
+## Funciones: los parámetros se anotan, el resto casi nunca
+
+Con la imagen del almacén, los **parámetros** son las cajas cerradas: nadie sabe qué traerá quien
+llame. Se anotan siempre (salvo que haya contexto, como acabas de ver).
+
+```ts
+function precioFinal(base: number, iva = 0.21, descuento?: number): number {
+  return base * (1 + iva) - (descuento ?? 0);
+}
+```
+
+Tres formas de "no obligatorio", que significan cosas distintas:
+
+- `descuento?: number` es **opcional**: su tipo dentro de la función es `number | undefined`.
+- `iva = 0.21` es un **valor por defecto**: el tipo se infiere del valor (`number`) y el parámetro
+  pasa a ser opcional para quien llama. Un parámetro opcional no puede ir antes de uno obligatorio
+  (error TS1016).
+- `...resto: string[]` es un **parámetro rest**: recoge los argumentos sobrantes y su tipo debe ser
+  un array (o una tupla).
+
+<Pregunta id="ts-parametros-opcionales" />
+
+<Callout type="cuidado">
+Al escribir el tipo de un **callback**, no marques parámetros como opcionales a menos que de verdad
+vayas a llamarlo sin ese argumento. Lo dice el manual: siempre es legal pasar una función que acepta
+*menos* parámetros de los que le darán (por eso `[1, 2].forEach(n => …)` ignora el índice). Un
+`(dato: unknown, tiempo?: number) => void` dice, en cambio, que el callback puede recibir uno o
+dos argumentos, y obliga a quien lo escribe a tener en cuenta que `tiempo` puede faltar.
+</Callout>
+
+### ¿Y el tipo de retorno?
+
+Aquí la regla práctica de la lección: **anota los parámetros; deja que el retorno se infiera**. El
+manual lo dice así: normalmente no necesitas anotar el retorno, porque TypeScript lo infiere de los
+`return`; algunos equipos lo escriben por documentación, para prevenir cambios accidentales o por
+preferencia personal.
+
+El tipo inferido es la unión de lo que devuelve cada `return`, más `undefined` si algún camino
+llega al final sin devolver nada. Mira esta función antes de seguir leyendo:
+
+```ts
+function etiqueta(stock: number) {
+  if (stock > 10) return "disponible";
+  if (stock > 0) return "últimas unidades";
+}
+```
+
+<Pregunta id="ts-retorno-inferido-union" />
+
+Ese `undefined` es un regalo: el tipo te dice que el llamador **debe** manejar el caso de "sin
+stock". Si en cambio escribieras la función pensando que devuelve siempre un string, la anotación
+`: string` te señalaría el hueco al instante. Ese es el primer motivo sólido para anotar un retorno.
+
+**Cuándo sí anotar el retorno** (las excepciones a la regla):
+
+1. **Funciones recursivas.** El compilador no puede inferir un tipo que depende de sí mismo.
+2. **Funciones exportadas / API pública.** Anotar fija el contrato: un cambio accidental en el
+   cuerpo deja de cambiar silenciosamente el tipo que ven los demás archivos (es el "prevenir
+   cambios accidentales" del manual).
+3. **Cuando quieres un tipo distinto del inferido**, por ejemplo más ancho (`string` en lugar de
+   una unión de literales) o más estrecho.
+4. **Cuando quieres que el compilador te avise** de un `return` olvidado (el caso de `etiqueta`).
+
+<Pregunta id="ts-recursion-retorno" />
+
+<Profundiza titulo="Los literales en el retorno: una sutileza observada en TypeScript 5.9">
+
+Con el compilador instalado (5.9.3): `function f() { return 1 }` se infiere como `() => number`
+(el literal se ensancha), pero `function f(c: boolean) { return c ? 1 : "a" }` se infiere como
+`(c: boolean) => 1 | "a"`, y dos `return` de literales distintos (`return "ok"` y `return "fail"`)
+dan `"ok" | "fail"`. Si ese detalle te importa (por ejemplo, para que un tipo no cambie al añadir un
+`return`), es una buena razón para anotar el retorno. Y si usas `async`, el retorno se infiere
+envuelto en `Promise` (`async function f() { return 1 }` es `() => Promise<number>`).
+
+</Profundiza>
+
+---
+
+## Funciones como valores: tipos función, callbacks y el misterioso `void`
+
+En JavaScript las funciones son valores, y en TypeScript tienen tipo. Se escribe con una flecha:
+
+```ts
+type Manejador = (evento: string, intentos: number) => void;
+```
+
+Es el tipo de cualquier función que reciba un string y un number. Lo importante es la relación
+entre "el tipo que espera quien recibe el callback" y "la función que tú le das".
+
+Una función con **menos** parámetros siempre es válida (se ignoran los que sobran), y el retorno
+`void` en un tipo función tiene un comportamiento que sorprende a casi todos:
+
+> Un tipo función con retorno `void` puede implementarse con una función que devuelva **cualquier**
+> valor, que simplemente se ignora.
+
+Por eso `[1, 2, 3].forEach((n) => ids.push(n))` compila aunque `push` devuelve un number. ¿Por qué
+es así? Porque `forEach` promete "no me importa lo que devuelvas", y obligar a escribir llaves en
+cada flecha sería absurdo. La contrapartida es que `void` **no** significa "devuelve `undefined`":
+un tipo función con retorno `void` acepta todo lo que devuelva algo.
+
+Hay una excepción, y el manual la recuerda: cuando una **definición de función literal** lleva
+`: void` escrito, esa función sí debe no devolver nada.
+
+<Pregunta id="ts-void-callbacks" />
+
+Prefiere `void` a `any` para los callbacks cuyo resultado ignoras: con `() => any` podrías usar
+el resultado sin que el compilador protestara; con `() => void`, no. El manual de buenas prácticas
+lo recomienda explícitamente.
+
+Y hay un descuido real que el tipo `void` detecta. Predice antes de abrir la pregunta:
+
+<AntesDeSeguir>
+
+¿Qué tipo tienen `a` y `b`? ¿Y qué valor tienen en ejecución?
+
+```ts
+const a = [1, 2, 3].forEach((n) => n * 2);
+const b = [1, 2, 3].map((n) => { n * 2; });
+```
+
+<Respuesta>
+
+`a` es `void` y vale `undefined`: `forEach` no devuelve nada. `b` es `void[]`: al poner llaves, la
+flecha pasa a ser un cuerpo de bloque, sin `return`, y cada vuelta produce `undefined`. TypeScript no
+te lo prohíbe, pero el tipo `void[]` es una pista inmediata de que olvidaste el `return` (un
+`number[]` no lo habría sido).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-predecir-foreach-map" />
+
+---
+
+## Sobrecargas: cuando una función se comporta de dos formas
+
+A veces la salida depende de la forma de la entrada: dado un string devuelve un number; dado un
+array de strings, un array de numbers. Una unión (`number | number[]`) obliga a quien llama a
+comprobar cuál le tocó. Las **sobrecargas** permiten dar a cada forma de llamada su propio tipo:
+
+```ts
+function convertir(valor: string): number;
+function convertir(valor: string[]): number[];
+function convertir(valor: string | string[]): number | number[] {
+  return Array.isArray(valor) ? valor.map(Number) : Number(valor);
+}
+
+const n = convertir("42");      // number
+const l = convertir(["1", "2"]); // number[]
+```
+
+Las reglas, según el manual:
+
+- Las dos primeras líneas son las **firmas de sobrecarga** (sin cuerpo): lo que ven los demás.
+- La última es la **implementación**: su firma **no es visible desde fuera**, y debe ser compatible
+  con todas las anteriores.
+- Una llamada tiene que encajar con *una* de las firmas visibles, probadas en orden. Por eso las
+  más específicas van **primero**: si pones antes una firma general (`x: unknown`), esa captura
+  todas las llamadas y las específicas nunca se usan.
+
+La trampa clásica es la unión como argumento:
+
+<Pregunta id="ts-sobrecarga-union" />
+
+<Callout type="clave">
+Antes de escribir una sobrecarga, pregunta si un parámetro con unión (o un genérico) basta. El manual
+dice que se prefieran los parámetros con unión a las sobrecargas siempre que sea posible. Las
+sobrecargas son para cuando el **tipo del resultado** depende de la forma de la entrada y quieres
+que quien llama lo vea sin comprobaciones.
+</Callout>
+
+---
+
+## `this` en una función
+
+En JavaScript el valor de `this` depende de **cómo se llama** la función, no de dónde se escribió.
+(Si necesitas repasarlo, es el tema de la lección sobre `this` en el módulo de JavaScript.) En
+TypeScript puedes declarar qué `this` espera una función con un **parámetro falso** que se llama
+`this` y va el primero:
+
+```ts
+function saludar(this: { nombre: string }, saludo: string) {
+  return saludo + ", " + this.nombre;
+}
+```
+
+JavaScript no permite un parámetro llamado `this`, así que TypeScript usa esa posición para
+declarar el tipo del `this` de la función y lo **borra** al compilar: en JavaScript `saludar` solo
+tiene el parámetro `saludo`. Como el `this` de una flecha viene de fuera, esta sintaxis solo vale
+para funciones normales (`function`).
+
+Con `noImplicitThis` (incluida en `strict`), usar `this` en una función sin declararlo da error
+(TS2683); y con el `this` declarado, el compilador comprueba **cada llamada**:
+
+<Pregunta id="ts-this-parametro" />
+
+Y lo que ocurre cuando el compilador no está para avisarte (porque en la práctica llega código sin
+tipos, o `any`), es JavaScript puro. Predice la salida:
+
+<Pregunta id="ts-predecir-this-borrado" />
+
+---
+
+## Un adelanto de genéricos: dejar que el tipo "viaje"
+
+Hay una situación donde ni anotar con un tipo concreto ni dejar que se infiera funcionan: una
+función cuyo tipo de retorno **depende del tipo de los argumentos**. `first(items)` devuelve un
+elemento de la lista, pero ¿de qué tipo? Con `any` se pierde la información; con `number` la función
+solo vale para números.
+
+La herramienta es un **parámetro de tipo**:
+
+```ts
+function first<T>(items: readonly T[]): T | undefined {
+  return items[0];
+}
+
+const a = first(["a", "b"]);   // string | undefined
+const b = first([1, "a"]);     // string | number | undefined
+```
+
+`T` es una variable *de tipos*: el compilador la **infiere en cada llamada** a partir de los
+argumentos (primero `string`, luego `string | number`). Nadie escribió `first<string>(…)`. Los
+genéricos tienen su propia lección más adelante; por ahora basta con la idea de que la inferencia
+también viaja de los argumentos al retorno.
+
+Cuando hay **varios sitios** de los que inferir `T`, deben ser coherentes:
+
+```ts
+function firstOr<T>(items: readonly T[], fallback: T): T {
+  return items.length > 0 ? items[0] : fallback;
+}
+firstOr([1, 2], 0);   // bien: T es number
+firstOr([1, 2], "x"); // Error TS2345: "x" no es number
+```
+
+---
+
+## El ticket, resuelto
+
+Volvamos al build rojo del #804 y a las tres preguntas.
+
+**¿Por qué compila en línea y no extraído?** Porque en línea el objeto aparece donde se espera un
+`Opciones` y el literal `"GET"` recibe ese contexto; extraído, se evalúa solo, y como las
+propiedades de un objeto son mutables, `method` se ensancha a `string`. El arreglo mínimo es
+`const opciones: Opciones = …` (da contexto) o `as const` (congela los literales).
+
+**¿Qué se anota y qué no?** Se anotan los **parámetros** (cajas cerradas que llegan de fuera) y se
+deja inferir lo que el almacenero ve: variables inicializadas, callbacks con contexto, retornos
+normales. Se anota el retorno cuando hay una razón: recursión, API pública que quieres estabilizar,
+un tipo distinto del inferido, o ganas de que el compilador compruebe tu intención. El comentario del
+revisor tenía razón en las dos mitades: sobraban las anotaciones de `const nombre: string = "Ana"` y
+faltaban las de los parámetros y las del retorno de lo que se exporta.
+
+**¿Qué tipo tienen las funciones como valores?** Un tipo función con parámetros y retorno. Para los
+callbacks, un retorno `void` significa "ignoro lo que devuelvas", no "devuelve undefined"; para
+funciones con comportamiento por forma de entrada hay sobrecargas (o, mejor, uniones); para `this`
+hay un parámetro falso que se borra al compilar.
+
+Es hora de practicar: empiezas tipando utilidades con callbacks, arreglas
+el objeto de opciones del ticket, escribes sobrecargas con retorno exacto y quitas los `any` de
+`first` y `firstOr`.
+
+<Ejercicio id="ts-tipar-callbacks" />
+
+<Ejercicio id="ts-arreglar-widening" />
+
+<Ejercicio id="ts-sobrecargas-convertir" />
+
+<Ejercicio id="ts-first-sin-any" />
+
+---
+
+## Lo que ahora puedes explicar
+
+El compilador etiqueta cada caja mirando lo que hay dentro (inferencia) o a qué estante va
+(contextual typing), ensancha lo que puede cambiar y mantiene exacto lo que no; los parámetros son
+las cajas cerradas que anotas tú, y el retorno se infiere salvo que haya un motivo para fijarlo.
+Sabes por qué un callback `void` acepta funciones que devuelven cosas, cuándo una sobrecarga ayuda
+(y cuándo una unión basta) y que el `this` tipado es un parámetro falso que no sobrevive a la
+compilación.
+
+Hasta aquí todos los tipos eran de valores sueltos. La siguiente lección sube un nivel: los
+**objetos**, que es lo que tus funciones reciben y devuelven la mayor parte del tiempo, con
+`interface`, `type`, propiedades opcionales y `readonly`.
