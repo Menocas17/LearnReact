@@ -119,13 +119,25 @@ código resultante.
 `@types`) sobre un sistema de archivos virtual. Todas son asíncronas (se esperan con `await`; si se
 olvida el `await`, el test falla igualmente):
 
-- `await expectNoTypeErrors(código | ficheros, { dom?, strict? })`
-- `await expectTypeError(código | ficheros, 2322)` (pasa si hay un error con ese código TS)
-- `await diagnostics(código | ficheros)` → `[{ code, message, line, file }]`
+- `await expectNoTypeErrors(código | ficheros, opciones?)` (las mismas `opciones` valen para `expectTypeError` y `diagnostics`)
+- `await expectTypeError(código | ficheros, 2322, opciones?)` (pasa si hay un error con ese código TS)
+- `await diagnostics(código | ficheros, opciones?)` → `[{ code, message, line, file }]`
 - `studentFiles()` → los archivos del alumno (sin tests) para pasarlos a lo anterior. `código` es
   un string (archivo `/main.ts`) y `ficheros` un `{ "/a.ts": "…" }`.
 - `dom: true` añade `lib.dom` (window, document…). Los `.tsx` no se pueden comprobar con tipos
   (no hay `@types/react` en el sandbox): para React usa pruebas de ejecución.
+- **Opciones** (lista cerrada; una opción desconocida o con un valor inválido hace fallar el test con
+  un error claro): `dom`, `strict` (por defecto `true`), `noUncheckedIndexedAccess`,
+  `exactOptionalPropertyTypes`, `noImplicitAny`, `strictNullChecks`, `noImplicitReturns`,
+  `noFallthroughCasesInSwitch`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`,
+  `isolatedModules`, `erasableSyntaxOnly` (todas booleanas; las individuales sobrescriben a
+  `strict`), `target` (`"es5"`, `"es2015"` … `"es2024"`, `"esnext"`; por defecto `"es2022"`) y `lib`
+  (lista de `"es5"` … `"esnext"`, `"dom"`, `"dom.iterable"`; sustituye a la derivada de
+  `target`/`dom`). Ejemplo: `expectTypeError(código, 2322, { noUncheckedIndexedAccess: true })`.
+- **Imports dentro de cadenas.** Puedes escribir `import … from "./a"` o `from "react"` dentro de
+  las cadenas/plantillas que pasas a estas funciones sin trucos (`\x22`, `fromCharCode`…): el
+  runner solo enlaza los imports reales del módulo, no el texto de cadenas, plantillas ni
+  comentarios.
 
 **API de tests (C: React).**
 

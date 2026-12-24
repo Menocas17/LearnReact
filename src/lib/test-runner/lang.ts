@@ -6,9 +6,9 @@
  *  - Comprobación de tipos: el compilador `typescript` (~1,6 MB gzip), solo si el test la pide.
  *  - React: `react` y `react-dom/server`, empaquetados desde el propio proyecto.
  */
-import { createTypeChecker, type TypeChecker } from "./typecheck";
+import { createTypeChecker, type LibName, type TypeChecker } from "./typecheck";
 
-export type LibSet = "es2022" | "dom";
+export type LibSet = Exclude<LibName, "dom.iterable">;
 
 export type LanguageEnv = {
   loadTranspiler(): Promise<(path: string, code: string) => string>;
