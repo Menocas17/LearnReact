@@ -1,0 +1,674 @@
+## Dos tickets en la misma semana
+
+Trabajas en la web de una academia de cocina. Ayer se publicó una landing nueva y hoy entran dos
+tickets de aspecto parecido: los dos se ven perfectos en el portátil de quien la hizo.
+
+> **#801 — "En el móvil se corta".** En mi iPhone la página se ve como una web de escritorio
+> diminuta, hay que hacer zoom para leer. El título del hero se sale por la derecha. Y el botón
+> "Reservar plaza", que está al fondo del hero, no se ve hasta que hago scroll.
+
+Abres la página en el simulador de móvil y lo confirmas. El CSS tiene un `@media (max-width: 600px)`
+bien escrito... que no hace nada. El segundo ticket llega de una persona que usa el modo oscuro del
+sistema:
+
+> **#802 — "El modo oscuro deja texto ilegible".** Con el sistema en oscuro, el fondo de la
+> página se vuelve casi negro, pero el texto de las tarjetas de curso sigue gris oscuro. Parece
+> que está tachado. Los campos del formulario, en cambio, sí se ven bien.
+
+El equipo que montó el modo oscuro copió un bloque `@media (prefers-color-scheme: dark)` con
+cuarenta colores repetidos, y alguien se olvidó de uno. Antes de arreglar nada vas a entender cómo
+se **adapta** una página a un ancho de pantalla y a una preferencia del usuario. Al final vas a
+poder responder:
+
+1. ¿Por qué no se aplica una media query que parece correcta, y por qué se escribe el CSS
+   "primero para móvil"?
+2. ¿Cómo hacer que un componente, una tipografía, una imagen y una altura de pantalla se
+   adapten sin cuarenta reglas a mano?
+3. ¿Cómo se organiza un tema (claro y oscuro) para que olvidar un color sea imposible?
+
+---
+
+## De dónde viene el problema
+
+Las primeras webs se diseñaron para pantallas de escritorio. Cuando llegaron los navegadores
+móviles, la solución más pragmática fue maquetar la página como si la pantalla fuera más ancha de lo
+que es y reducir después el resultado para que quepa. MDN lo describe así: sin una etiqueta que
+diga lo contrario, el navegador móvil usa un *viewport virtual* más ancho que la pantalla (MDN
+da como ejemplo 980 px) y encoge la página. Es una red de seguridad para webs antiguas, y es justo lo que
+rompe el ticket #801: tus media queries comparan contra ese ancho virtual, no contra los 390 px
+reales del móvil.
+
+Para las variables CSS la historia es otra. Los preprocesadores como Sass ofrecían variables, pero
+se resuelven al compilar: en el navegador ya no existen. Las **custom properties** (`--color`) son
+distintas: viven en el navegador, participan en la cascada y se heredan. Eso las hace capaces de
+cambiar con el contexto (un tema, una sección, un componente) y es lo que las convierte en la base
+de los temas modernos y de herramientas como Tailwind v4, como verás al final.
+
+---
+
+## Un piso con tabiques móviles
+
+La imagen de esta lección es **un piso con tabiques móviles**.
+
+- **Responsive** es mover los tabiques: el mismo piso se reparte distinto según los metros que
+  haya. Los *breakpoints* son los puntos donde decides mover un tabique, y el *viewport* son los
+  metros que hay de verdad.
+- **Las custom properties** son **notas pegadas en las paredes**. Cada habitación puede tener su
+  propia nota ("la luz de esta sala es cálida"), y si una sala no tiene nota, se aplica la de la
+  habitación que la contiene, y así hasta la del pasillo. Cambiar el tema es cambiar las notas, no
+  rehacer los muebles.
+
+Empezamos por los tabiques.
+
+---
+
+## Primer paso: decirle al móvil cuántos metros tiene
+
+El primer fallo del ticket #801 se arregla con una línea en el `<head>`:
+
+```html
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+```
+
+`width=device-width` hace que el viewport mida lo mismo que la pantalla en píxeles CSS (y también
+fija el valor de la unidad `vw`). `initial-scale=1` fija el zoom inicial al 100 %. Sin esta etiqueta
+no hay diseño responsive posible: las media queries ni siquiera ven el ancho real.
+
+<Callout type="cuidado">
+No añadas `user-scalable=no` ni `maximum-scale` «para que no se mueva». MDN lo desaconseja: impide
+el zoom a las personas con baja visión, y WCAG exige poder ampliar al menos al doble. Desde iOS 10,
+Safari lo ignora por defecto de todas formas.
+</Callout>
+
+<Pregunta id="resp-sin-viewport" />
+
+---
+
+## Media queries y mobile-first
+
+Una **media query** es una condición sobre el entorno (el ancho del viewport, la preferencia de
+esquema de color…) que activa un bloque de reglas:
+
+```css
+.tarjetas { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+
+@media (min-width: 40rem) {
+  .tarjetas { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (min-width: 64rem) {
+  .tarjetas { grid-template-columns: repeat(3, 1fr); }
+}
+```
+
+Esto es **mobile-first**: las reglas fuera de cualquier media query son el diseño de una columna,
+y cada `min-width` **añade** algo cuando hay más sitio. Si lo escribieras al revés (diseño de
+escritorio como base y `max-width` para deshacerlo en pantallas pequeñas) tendrías que revertir
+propiedad por propiedad, y cada propiedad que olvides es un bug como el del ticket.
+
+Dos detalles que se pasan por alto:
+
+- **Una media query no sube la especificidad.** Las reglas de dentro de una `@media` compiten en la
+  cascada igual que las de fuera: si empatan, gana la que aparece después. Por eso la regla base va
+  **antes** que sus media queries.
+- **`min-width` y `max-width` son inclusivos.** Existe también una sintaxis de rango más legible:
+  `(width >= 40rem)` equivale a `(min-width: 40rem)`, y `<` y `>` son exclusivos. Es la que usa
+  Tailwind v4 internamente (`sm:` genera `@media (width >= 40rem)`).
+
+<AntesDeSeguir>
+
+Modelamos la cascada de una propiedad: cada regla tiene el ancho mínimo desde el que aplica
+(0 si no lleva media query), y cuando coinciden varias, gana la última. Esta vez el código se
+escribió con la media query **primero**. ¿Qué padding sale a 390 px y a 800 px?
+
+```js
+const reglas = [
+  { desde: 640, padding: "2rem" },
+  { desde: 0, padding: "1rem" },
+];
+
+const padding = (ancho) =>
+  reglas.filter((r) => ancho >= r.desde).reduce((_, r) => r.padding, undefined);
+
+console.log([390, 800].map(padding).join(","));
+```
+
+<Respuesta>
+
+```text
+1rem,1rem
+```
+
+A 390 px solo coincide la regla base. A 800 px coinciden las dos, pero la base está escrita
+después y gana: la media query no tiene más peso por estar condicionada. El arreglo es escribir
+la base **antes**. (Es el patrón de `resolveStyles` en el primer ejercicio.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="resp-media-orden" />
+
+<Pregunta id="resp-min-width-mobile-first" />
+
+<AntesDeSeguir>
+
+¿Qué pasa en el ancho exacto del breakpoint si escribes una consulta `min-width` y otra
+`max-width` con el mismo número? ¿Y si usas 639 px en la segunda para "evitar el solape" y la
+ventana mide 639,5 px (algo que ocurre con zoom o pantallas de alta densidad)?
+
+```js
+const min = (ancho, limite) => ancho >= limite;
+const max = (ancho, limite) => ancho <= limite;
+
+console.log([min(640, 640), max(640, 640), min(639.5, 640), max(639.5, 639)].join(" "));
+```
+
+<Respuesta>
+
+```text
+true true false false
+```
+
+Con el mismo número, a 640 px se cumplen las dos (se solapan). Con 639 px en la segunda, a
+639,5 px no se cumple ninguna y la página queda sin estilos en ese hueco. Por eso es más seguro
+combinar un solo tipo de consulta (`min-width`, mobile-first) o usar la sintaxis de rango con
+operadores exclusivos, como `(width < 40rem)`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Callout type="nota">
+Dentro de una media query, `em` no es relativo al texto de tu página: según la especificación de
+Media Queries, es relativo al **valor inicial** de `font-size`, que define el navegador o las
+preferencias del usuario, no tus estilos. Por eso es habitual escribir los breakpoints en `em`/`rem`
+(o `rem`, como Tailwind: `40rem`) para que sigan el tamaño de letra que el usuario eligió, y por
+eso en el ejercicio 1 convertimos `rem` a 16 px suponiendo el tamaño inicial habitual.
+</Callout>
+
+---
+
+## Container queries: el tabique mira su habitación, no el piso
+
+Una media query mira **el viewport entero**. Pero un componente `<Tarjeta>` vive en sitios distintos:
+a ancho completo en una página, en una columna estrecha de la barra lateral en otra. Lo que
+importa a la tarjeta es el espacio que tiene su **contenedor**, no el de la pantalla. Para eso están
+las **container queries**:
+
+```css
+.panel {
+  container-type: inline-size;   /* este elemento se puede consultar */
+  container-name: panel;         /* opcional; atajo: container: panel / inline-size */
+}
+
+@container panel (width > 700px) {
+  .tarjeta { display: grid; grid-template-columns: 8rem 1fr; }
+}
+```
+
+`container-type: inline-size` convierte al elemento en un contenedor consultable por su ancho (eje
+*inline*), y `@container` consulta al contenedor más cercano (o al que nombres). Una consecuencia
+importante: según la especificación, lo que se estiliza dentro de un `@container` son los
+**descendientes** del contenedor. El elemento que mide (`.panel`) y el que se adapta (`.tarjeta`)
+son distintos.
+
+<Pregunta id="resp-container-descendientes" />
+
+Declarar `container-type: inline-size` tiene un coste: aplica *containment* de estilo y de
+tamaño en línea al elemento (y crea un contexto de formato independiente), así que su ancho ya no puede depender de lo que contiene. Declara
+contenedores donde de verdad los necesites.
+
+<Profundiza titulo="Soporte y unidades de contenedor">
+
+Según MDN, `container-type` es Baseline «ampliamente disponible» y funciona en todos los
+navegadores principales desde **febrero de 2023**. Con las container queries llegaron unas unidades
+relativas al contenedor: `cqw` (1 % de su ancho), `cqh`, `cqi` (inline), `cqb` (block), `cqmin` y
+`cqmax`. Si no hay contenedor elegible, caen al viewport pequeño del eje correspondiente (`svw`,
+`svh`, etc.).
+
+Existe también `container-type: size` (contención en los dos ejes) y las *style queries* y *scroll
+state queries*; aquí solo usamos las de tamaño, que son las que cubre esta lección.
+
+</Profundiza>
+
+---
+
+## Valores que se adaptan: clamp(), min() y max()
+
+Hasta ahora el diseño cambia a saltos, en los breakpoints. Para tipografías y espacios muchas veces
+quieres un cambio **continuo**: eso es `clamp()`.
+
+```css
+h1 { font-size: clamp(1rem, 2.5vw, 2rem); }
+```
+
+`clamp(mín, preferido, máx)` devuelve el valor preferido mientras esté entre el mínimo y el máximo;
+si queda por debajo, el mínimo; si queda por encima, el máximo. MDN lo define como
+`max(mín, min(preferido, máx))`, y de esa definición se sigue algo que sorprende: **si el mínimo es
+mayor que el máximo, gana el mínimo**. `min()` y `max()` devuelven el menor y el mayor de sus
+argumentos; con `width: min(100%, 60rem)` consigues un ancho máximo sin media queries.
+
+Los argumentos pueden ser longitudes, porcentajes, `calc()` o más `min()`/`max()` anidados.
+
+<AntesDeSeguir>
+
+Tu título usa `clamp(16, preferido, 32)` en píxeles, y el preferido es el ancho de ventana entre 40.
+Antes de ejecutarlo, piensa qué valdrá en un móvil (320), en un portátil (800) y en un monitor
+grande (1600).
+
+```js
+const clamp = (min, val, max) => Math.max(min, Math.min(val, max));
+const titulo = (ancho) => clamp(16, ancho / 40, 32);
+
+console.log([320, 800, 1600].map(titulo).join(" "));
+```
+
+<Respuesta>
+
+```text
+16 20 32
+```
+
+En el móvil el preferido (8) queda por debajo y manda el mínimo; en el portátil (20) está dentro
+del rango y el texto es «fluido»; en el monitor (40) se pasa y manda el máximo. Entre medias el
+tamaño crece de forma continua, sin saltos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="resp-clamp-predecir" />
+
+<Callout type="cuidado">
+Con texto, `clamp()` puede perjudicar la accesibilidad si solo usas unidades de viewport. MDN
+recomienda que el máximo sea una unidad **relativa** y valga **como mínimo el doble** del mínimo,
+para que el texto pueda llegar al 200 % al hacer zoom (WCAG 1.4.4). `clamp(1rem, 2.5vw, 2rem)` lo
+cumple.
+</Callout>
+
+<Pregunta id="resp-clamp-texto" />
+
+---
+
+## El botón que queda tapado: svh, lvh y dvh
+
+Volvemos al ticket #801. El botón "Reservar plaza" quedaba tapado porque el hero usaba
+`min-height: 100vh`. En móvil, la barra de direcciones y la de pestañas aparecen y desaparecen al
+hacer scroll, y `vh` no se entera: equivale al viewport **grande** (`lvh`), el que se ve con la
+interfaz retraída. Al cargar, con la interfaz desplegada, esa altura es mayor que la visible y lo
+de abajo queda oculto.
+
+Hay tres versiones de cada unidad de viewport:
+
+- **`lv*` (large)**: como si la interfaz del navegador estuviera retraída.
+- **`sv*` (small)**: como si estuviera desplegada. Su tamaño es fijo mientras la ventana no cambie.
+- **`dv*` (dynamic)**: cambia con la interfaz; coincide con `sv*` si está desplegada y con `lv*` si
+  está retraída. Ajusta exactamente, pero su tamaño no es estable mientras haces scroll y MDN avisa
+  de que puede degradar la interfaz y costar rendimiento.
+
+En un navegador sin interfaz dinámica (por ejemplo, Chrome de escritorio), las tres miden lo mismo.
+Según web.dev, `svh`/`lvh`/`dvh` funcionan desde Chrome y Edge 108, Firefox 101 y Safari 15.4. El
+arreglo es `min-height: 100svh`.
+
+<Pregunta id="resp-dvh" />
+
+---
+
+## Imágenes responsive: srcset, sizes y picture
+
+Una `<img>` de 2400 px de ancho en un móvil malgasta datos; una de 400 px en una pantalla de alta
+densidad se ve borrosa. HTML resuelve esto con dos mecanismos distintos que conviene no mezclar.
+
+**Cambio de resolución: la misma imagen en varios tamaños.** Con `srcset` describes las
+candidatas y con `sizes` cuánto espacio ocupará la imagen:
+
+```html
+<img
+  src="curso-800.jpg"
+  srcset="curso-400.jpg 400w, curso-800.jpg 800w, curso-1600.jpg 1600w"
+  sizes="(min-width: 800px) 50vw, 100vw"
+  alt="Mesa con los ingredientes del curso de pasta fresca"
+/>
+```
+
+`400w` es el ancho intrínseco de cada archivo en píxeles (la unidad es `w`, no `px`). En `sizes`,
+el navegador usa la **primera** condición que se cumple (la última entrada va sin condición) y toma
+el ancho que declara: aquí, la mitad del viewport en pantallas de 800 px o más, y todo el viewport
+en el resto. Si falta `sizes`, la especificación usa `100vw`.
+
+Con ese ancho del hueco, el navegador calcula la **densidad efectiva** de cada candidata
+(`w` dividido entre el ancho del hueco), las ordena y, según el algoritmo de la especificación HTML,
+elige la primera cuya densidad sea mayor o igual que la densidad del dispositivo (`devicePixelRatio`)
+o, si no hay ninguna, la última. Es lo que implementas en el ejercicio 4, con una advertencia: la
+propia especificación deja margen al navegador (por ejemplo, puede preferir una candidata de mayor
+densidad que ya tenga en caché), así que trátalo como el modelo de lo que ocurre, no como una
+garantía de qué archivo descargará cada navegador.
+
+<AntesDeSeguir>
+
+Con `srcset="a-400.jpg 400w, a-800.jpg 800w, a-1600.jpg 1600w"`, ¿qué densidad efectiva tiene cada
+candidata si el hueco mide 1000 px? ¿Y si mide 300 px?
+
+```js
+const candidatas = [400, 800, 1600];
+const densidades = (hueco) => candidatas.map((w) => (w / hueco).toFixed(2)).join(" ");
+
+console.log(densidades(1000));
+console.log(densidades(300));
+```
+
+<Respuesta>
+
+```text
+0.40 0.80 1.60
+1.33 2.67 5.33
+```
+
+En un hueco de 1000 px, en una pantalla de densidad 1 la primera candidata con densidad al menos 1
+es la de 1600w (1,60); en un hueco de 300 px, la de 400w ya da 1,33 y basta, y en una pantalla de
+densidad 2 haría falta la de 800w (2,67). Cuanto mejor describa `sizes` el hueco real, menos
+bytes de más se descargan.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="resp-srcset-sin-sizes" />
+
+**Dirección de arte: otra imagen, no otro tamaño.** Si en móvil quieres un recorte distinto (no
+solo más pequeño), usas `<picture>` con varios `<source>`:
+
+```html
+<picture>
+  <source media="(width < 800px)" srcset="curso-vertical-480.jpg" />
+  <source media="(width >= 800px)" srcset="curso-800.jpg" />
+  <img src="curso-800.jpg" alt="Una alumna amasando pasta" />
+</picture>
+```
+
+El navegador usa el primer `<source>` cuya `media` se cumple, y el `<img>` final es obligatorio
+(lleva el `alt`, y es el que se muestra si ningún `source` aplica). MDN advierte: usa `media` solo
+para dirección de arte y, si lo haces, no repitas condiciones dentro de `sizes`. No puedes hacerlo
+con CSS o JavaScript porque el navegador precarga las imágenes antes de analizar el CSS y el
+JavaScript.
+
+<Pregunta id="resp-picture-art-direction" />
+
+<Callout type="clave">
+**Responsive = tabiques móviles.** Meta viewport para que el móvil diga su ancho real; CSS
+mobile-first con `min-width`; container queries cuando el componente depende de su contenedor, no
+de la pantalla; `clamp()` para valores continuos; `svh`/`dvh` para alturas de pantalla; `srcset` y
+`sizes` para el tamaño de las imágenes y `<picture>` para cambiar de composición.
+</Callout>
+
+---
+
+## Las notas en las paredes: custom properties
+
+Cambiamos de plano. Una custom property se declara con un nombre que empieza por `--` y se lee con
+`var()`:
+
+```css
+:root {
+  --fg: #111;
+  --bg: #fff;
+}
+
+.tarjeta { color: var(--fg); background: var(--bg); }
+```
+
+Siguen la metáfora de las notas en las paredes:
+
+- **Se heredan.** Una variable declarada en un elemento está disponible para todos sus
+  descendientes, a menos que alguno de ellos la redeclare. `:root` es el pasillo: casi todo cuelga
+  de ahí.
+- **Tienen ámbito.** Declarada en `.tarjeta`, solo existe dentro de las tarjetas. Esto es lo que
+  permite que un componente tenga su "nota" sin tocar al resto.
+- **Participan en la cascada**, como cualquier propiedad: gana la declaración que decida la
+  cascada para ese elemento.
+- **Distinguen mayúsculas**: `--Color` y `--color` son dos variables distintas.
+
+<AntesDeSeguir>
+
+Modelamos la herencia de variables con la cadena de prototipos de JavaScript: cada elemento
+hereda de su padre. El "fallback" de `var(--fg, black)` lo hacemos con `??`. ¿Qué color tiene cada
+botón?
+
+```js
+const raiz = { "--fg": "#111" };
+const tarjeta = Object.create(raiz);
+tarjeta["--fg"] = "#eee";
+
+const botonEnTarjeta = Object.create(tarjeta);
+const botonSuelto = Object.create(raiz);
+const sinAntepasados = Object.create(null);
+
+const color = (el) => el["--fg"] ?? "black";
+console.log([botonEnTarjeta, botonSuelto, sinAntepasados].map(color).join(","));
+```
+
+<Respuesta>
+
+```text
+#eee,#111,black
+```
+
+El botón de la tarjeta encuentra primero la nota de `tarjeta`; el suelto, la del pasillo; y el que no
+tiene ninguna nota en su cadena usa el fallback. En CSS real, `var(--fg, black)` funciona igual:
+el segundo argumento solo se usa cuando la variable no está definida (o es inválida) para ese
+elemento.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="resp-var-herencia" />
+
+### El fallback de var()
+
+`var(--nombre, respaldo)` usa el respaldo solo si la variable no tiene valor válido. Todo lo que va
+tras la **primera coma** es el respaldo, comas incluidas: `var(--fuente, Georgia, serif)` tiene
+como respaldo `Georgia, serif`. Se puede anidar: `var(--a, var(--b, red))`. Una referencia circular
+(`--a: var(--b); --b: var(--a)`) hace inválidas esas variables, y entonces entra el respaldo si lo
+hay.
+
+Y si no lo hay, la propiedad que usa `var()` se trata como `unset`: hereda si es una propiedad que
+se hereda (como `color`) y toma su valor inicial si no (como `padding`). Esa es la razón de que un
+`var()` roto a veces "no haga nada" y otras vuelva a un valor extraño en lugar de lo que escribiste
+antes en la cascada.
+
+### Detalle importante: las variables se resuelven donde se declaran
+
+Una variable puede contener a otra: `--acento: var(--marca)`. Lo que hereda un hijo no es el texto
+`var(--marca)`, sino su **valor ya sustituido** en el elemento donde se declaró `--acento`. Si más
+abajo una sección redeclara `--marca`, `--acento` **no** cambia (en esa sección sigue valiendo lo que
+valía arriba). Esto es lo que se prueba en el ejercicio 3, y es también la razón por la que Tailwind
+tiene `@theme inline`, como verás enseguida.
+
+---
+
+## Temas claro y oscuro (el ticket #802)
+
+Con lo anterior, un tema es un conjunto de variables que cambian en bloque. La causa del ticket #802
+era repetir cuarenta colores dentro de una media query. El patrón correcto es declarar los
+**tokens semánticos** una vez y redeclararlos para el esquema oscuro:
+
+```css
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --card: #f3f4f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111827;
+    --fg: #f3f4f6;
+    --card: #1f2937;
+  }
+}
+
+body { background: var(--bg); color: var(--fg); }
+.tarjeta-curso { background: var(--card); color: var(--fg); }
+```
+
+Cada componente usa `var(--fg)` y no sabe qué tema hay: cambiar de tema es redeclarar tres notas en
+`:root`, no tocar a los componentes. El fallo del ticket era lo contrario: un color escrito a mano
+(`color: #444`) en la tarjeta, que ninguna redeclaración de variables puede alcanzar.
+
+Aquí aparecen dos piezas distintas que conviene no confundir:
+
+- **`prefers-color-scheme`** es una media query que lee la preferencia del usuario: `light` o
+  `dark`. Viene de un ajuste del sistema operativo o del navegador. MDN la marca como disponible
+  en todos los navegadores principales desde enero de 2020.
+- **`color-scheme`** (propiedad CSS) le dice al navegador qué esquemas admite el elemento, y el
+  navegador adapta **sus** colores: el fondo del lienzo, los controles de formulario, las barras
+  de desplazamiento y los colores de sistema. No toca tus colores. Es la razón por la que, en el
+  ticket, los campos de formulario sí se veían bien (suponiendo que la página declare `color-scheme`):
+  son controles nativos que siguen el esquema.
+  Los valores son `normal`, `light`, `dark`, combinaciones como `light dark`, y `only` para prohibir
+  que el navegador lo anule (`only light`).
+
+<Pregunta id="resp-color-scheme" />
+
+Para evitar un destello del esquema equivocado mientras carga la página, MDN recomienda además la
+etiqueta `<meta name="color-scheme" content="light dark">` en el `<head>`, antes de los estilos.
+
+<Profundiza titulo="@property: variables con tipo">
+
+Una custom property normal no tiene tipo: para el navegador es una secuencia de tokens y no sabe
+interpolarla en una animación. La regla `@property` registra una variable con tipo, valor inicial y
+herencia:
+
+```css
+@property --progreso {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 25%;
+}
+```
+
+`syntax` e `inherits` son obligatorios, y `initial-value` también salvo con `syntax: "*"`. Con el tipo declarado, el navegador puede animar la variable
+(por ejemplo, el relleno de un degradado). Según MDN, `@property` está disponible en los
+navegadores actuales desde **julio de 2024**; si necesitas soportar versiones más antiguas, no
+dependas de ella para algo imprescindible. Aquí solo la mencionamos: no la usaremos en los ejercicios.
+
+</Profundiza>
+
+---
+
+## Cómo usa Tailwind v4 las variables CSS
+
+Lo anterior no es una curiosidad: Tailwind v4 está construido sobre ello. Su documentación define
+las *theme variables* como variables CSS especiales, declaradas con `@theme`, que determinan qué
+clases de utilidad existen:
+
+```css
+@import "tailwindcss";
+
+@theme {
+  --color-mint-500: oklch(0.72 0.11 178);
+  --breakpoint-3xl: 120rem;
+}
+```
+
+Eso crea utilidades como `bg-mint-500` o `text-mint-500` y una variante `3xl:`, y además Tailwind
+emite una variable CSS normal por cada token que uses (con `@theme static` las emite todas) para que puedas usarla con `var(--color-mint-500)` en
+CSS propio o en estilos en línea. El prefijo del nombre (el *namespace*: `--color-*`,
+`--breakpoint-*`, `--spacing-*`…) decide qué utilidades genera.
+
+Dos reglas que se explican con lo que ya sabes:
+
+- **`@theme` frente a `:root`**: usa `@theme` cuando el token debe mapearse a una utilidad, y `:root`
+  para variables normales sin clase asociada. Las theme variables deben declararse en el nivel
+  superior, no dentro de selectores ni de media queries.
+- **`@theme inline`**: si un token referencia otra variable (`--font-sans: var(--font-inter)`),
+  Tailwind recomienda `inline` para que la utilidad use el *valor* y no la referencia, porque
+  `var()` se resuelve donde se declara la variable, que puede estar más arriba en el árbol que
+  donde se define la otra. Es exactamente la regla de «se resuelven donde se declaran».
+
+Y sobre responsive: Tailwind es mobile-first por diseño. Las utilidades sin prefijo se aplican a
+todos los anchos y las que llevan prefijo (`sm:`, `md:`…) se aplican desde ese punto **hacia
+arriba**: `sm:` equivale a `@media (width >= 40rem)`. Por eso `text-center sm:text-left` centra en
+móvil y alinea a la izquierda desde 640 px, y `sm:text-center` solo centra desde 640 px. Para
+container queries, marcas el padre con `@container` y usas variantes como `@md:flex-row`.
+
+---
+
+## Los dos tickets, resueltos
+
+**#801, "en el móvil se corta".** Faltaba la etiqueta viewport: la página se maquetaba a un ancho
+virtual y por eso el `@media (max-width: 600px)` nunca se cumplía. Con `width=device-width`, el
+móvil reporta su ancho real. Además, convertimos el CSS a mobile-first (base de una columna,
+`min-width` para añadir), el título del hero pasó a `clamp(1.5rem, 5vw, 3rem)` (relativo, y el
+máximo es el doble del mínimo) para que deje de salirse por la derecha, y el `min-height: 100vh`
+del hero pasó a `100svh`, para que el botón no quede tapado por la barra de direcciones.
+
+**#802, "el modo oscuro deja texto ilegible".** Los colores se repetían a mano en una media query y
+la tarjeta tenía un `color: #444` fijo. Ahora hay tokens (`--bg`, `--fg`, `--card`) declarados una
+vez en `:root`, redeclarados bajo `prefers-color-scheme: dark`, y los componentes solo usan
+`var(--fg)`. `color-scheme: light dark` hace el resto con los controles nativos y las barras de
+desplazamiento.
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Olvidar `<meta name="viewport">` y depurar media queries que "no funcionan".
+- Escribir la media query antes de la regla base y esperar que gane por ser más específica.
+- Usar `max-width: 639px` junto a `min-width: 640px`: a veces queda un hueco con anchos fraccionarios.
+- Dar un `clamp()` de texto solo en `vw` o con un máximo menor del doble del mínimo.
+- Usar `100vh` en una pantalla completa en móvil.
+- `srcset` con `w` y sin `sizes`: el navegador asume `100vw` y descarga de más.
+- Confundir `color-scheme` (colores del navegador) con `prefers-color-scheme` (preferencia que lees).
+- Dejar colores fijos en componentes mientras el resto del tema cambia.
+</Callout>
+
+---
+
+## Práctica: los modelos en JavaScript
+
+Cuatro ejercicios, cada uno un modelo en JavaScript de lo que hace el navegador. Los tests son los
+casos de la lección.
+
+El primero es el cerebro de la media query del ticket #801: leer condiciones como `(min-width: 40rem)`
+y decidir qué reglas aplican a un ancho, con la última regla ganando.
+
+<Ejercicio id="resp-media-queries" />
+
+El título del hero, calculado: el valor de `clamp()` para un ancho concreto.
+
+<Ejercicio id="resp-clamp-fluido" />
+
+Ahora el árbol de notas en las paredes: resolver `var()` con herencia, fallbacks, anidados y ciclos,
+y generar las declaraciones de un tema a partir de un objeto.
+
+<Ejercicio id="resp-variables-css" />
+
+Y para cerrar, la decisión que toma el navegador con `srcset` y `sizes`, en la versión de la
+especificación (sin el atajo de la caché).
+
+<Ejercicio id="resp-srcset-sizes" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ves la landing de la academia como lo que era: un piso con los tabiques clavados y las notas
+pegadas a mano en cada pared. Puedes explicar por qué sin `<meta name="viewport">` una media query
+compara contra un ancho que no es el del móvil, por qué el CSS se escribe primero para móvil y con
+`min-width`, y por qué el orden importa porque una media query no suma especificidad. Sabes cuándo
+usar una container query (la tarjeta depende de su contenedor, no de la pantalla) y que lo que
+estilizas son los descendientes del contenedor, cómo `clamp()` da valores continuos sin saltos y por
+qué hay que cuidar el zoom con texto, y qué unidad de altura usar para una pantalla completa en
+móvil. Sabes qué elige el navegador con `srcset` y `sizes` y cuándo hace falta `<picture>`.
+
+Del lado de las variables, sabes que las custom properties se heredan, tienen ámbito, se resuelven
+donde se declaran y tienen un respaldo en `var()`; que un tema es un conjunto de tokens redeclarados;
+que `color-scheme` y `prefers-color-scheme` hacen cosas distintas; y que Tailwind v4 es, en el fondo,
+este mismo mecanismo con utilidades encima.
+
+Con el diseño adaptable y los temas en la mano, el siguiente paso es lo que no se ve: que cualquier
+persona pueda usar la página, con teclado, con lector de pantalla y con el zoom al 200 %. Esa es la
+base de la accesibilidad, la parte del módulo que queda.

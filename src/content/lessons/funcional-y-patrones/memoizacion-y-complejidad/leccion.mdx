@@ -1,0 +1,526 @@
+## Un ticket que "funcionaba perfecto en mi máquina"
+
+Es martes y entra un ticket de prioridad media:
+
+> **#531 — "La tabla de pedidos se arrastra".** Con la cuenta de pruebas va fina. Con la cuenta de
+> la tienda grande (unos 5 000 pedidos y 5 000 clientes) la pantalla se queda congelada un buen
+> rato al abrirla, y cada vez que se cambia el filtro vuelve a pasar.
+
+Abres el componente. Es corto, y a primera vista no hay nada raro:
+
+```jsx
+function Pedidos({ pedidos, clientes, filtro }) {
+  const visibles = pedidos
+    .filter((p) => p.estado === filtro)
+    .map((p) => {
+      const cliente = clientes.find((c) => c.id === p.clienteId);
+      return { ...p, cliente };
+    })
+    .sort((a, b) => b.total - a.total);
+
+  return visibles.map((p) => <Fila key={p.id} pedido={p} />);
+}
+```
+
+Cuatro métodos de array encadenados, todos "baratos", todos con nombres inocentes. Un compañero
+propone la solución rápida: "mételo todo en `useMemo` y listo". Otro, la contraria: "no es el
+código, son los 5 000 componentes". Un tercero ya ha escrito una función `memoize` genérica
+"por si acaso" y quiere aplicarla a la función que calcula el total con impuestos.
+
+Antes de dar la razón a nadie hay que contestar cuatro preguntas, y son de **todo** el código que
+escribes, no solo de esta tabla:
+
+1. ¿Por qué un `find` dentro de un `map` parece inofensivo con 20 elementos y no con 5 000?
+2. ¿Qué estructura convierte una búsqueda en un acceso directo, y cuánto hay que fiarse de ese
+   "directo"?
+3. ¿Cuándo es correcto **memoizar** una función, qué hay que cuidar (claves, pureza, memoria) y
+   cuándo la caché se convierte en el problema?
+4. ¿Es `useMemo` la memoización de la que hablamos, o es otra cosa?
+
+---
+
+## Qué mide realmente la complejidad
+
+Cuando alguien dice "esto es O(n²)", no está diciendo cuántos milisegundos tarda. Está diciendo
+**cómo crece el trabajo cuando crece la entrada**. Es una forma de comparar algoritmos sin
+depender del ordenador, del navegador ni del día. La notación (la "O grande", *Big-O*) viene de las
+matemáticas, y en la práctica de un desarrollador web se usa a un nivel muy sencillo:
+
+- Si duplicas la entrada y el trabajo se duplica, el coste es **lineal**.
+- Si duplicas la entrada y el trabajo se **cuadruplica**, es **cuadrático**: casi siempre, un bucle
+  dentro de otro sobre colecciones del mismo tamaño.
+
+No hace falta más para el 90 % de lo que verás en una pantalla. Lo importante es la *forma* de la
+curva, porque una curva cuadrática no se arregla con una máquina más rápida: solo se retrasa el
+momento en que duele.
+
+Para esta lección usaremos una sola imagen. Imagina **un cuaderno de resultados**: cada vez que
+alguien te hace una pregunta, miras en el cuaderno si ya la habías contestado. La pregunta es
+cómo está organizado el cuaderno. Si son **hojas sueltas apiladas**, para encontrar algo hay que
+ir pasando hoja por hoja desde la primera. Si el cuaderno tiene **pestañas con índice**, abres
+directamente por la pestaña correcta. Eso es, justo, la diferencia entre un array y un `Map`.
+
+Volvamos al ticket con esa imagen. Cada uno de los 5 000 pedidos le pregunta al cuaderno de
+clientes "¿quién es mi cliente?", y el cuaderno de clientes son hojas sueltas.
+
+<AntesDeSeguir>
+
+Contamos las comparaciones que hace un `find` cuando la búsqueda no encuentra nada (el peor caso).
+Con 10 elementos buscando 10 veces, y con 100 elementos buscando 100 veces, ¿cuántas comparaciones
+salen?
+
+```js
+function comparaciones(n) {
+  const ids = Array.from({ length: n }, (_, i) => i);
+  let cuenta = 0;
+  for (let i = 0; i < n; i++) {
+    ids.find((id) => {
+      cuenta++;
+      return id === -1;
+    });
+  }
+  return cuenta;
+}
+
+console.log(comparaciones(10) + " " + comparaciones(100));
+```
+
+<Respuesta>
+
+```text
+100 10000
+```
+
+Con 10 elementos son 10 × 10 = 100 comparaciones. Con 100 elementos, 100 × 100 = 10 000. La
+entrada se multiplicó por **10** y el trabajo por **100**: así crece una función cuadrática. En
+nuestro ticket, 5 000 pedidos contra 5 000 clientes son del orden de **25 millones** de
+comparaciones en el peor caso. Y se repiten cada vez que cambia el filtro.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+En el caso real hay un detalle a favor y otro en contra. A favor: `find` se detiene al encontrar,
+así que en promedio no recorre el array entero. En contra: el coste depende de **dónde** esté cada
+cliente, y no controlas eso. Esta pregunta lo muestra con números pequeños:
+
+<Pregunta id="memo-comparaciones-find-en-map" />
+
+<Callout type="clave">
+Un bucle dentro de otro sobre colecciones del mismo tamaño es el patrón a vigilar. Los métodos
+"escondidos" cuentan como bucles: `find`, `includes`, `indexOf`, `filter` y `some` recorren el
+array. Dentro de un `map`, `filter` o `forEach`, son un bucle anidado aunque no se vea.
+</Callout>
+
+---
+
+## El índice: Set y Map
+
+La salida es ponerle **pestañas** al cuaderno de clientes: recorrerlo **una sola vez** para
+construir un `Map` de `id → cliente`, y luego preguntar a ese `Map`.
+
+```jsx
+const porId = new Map(clientes.map((c) => [c.id, c]));
+
+const visibles = pedidos
+  .filter((p) => p.estado === filtro)
+  .map((p) => ({ ...p, cliente: porId.get(p.clienteId) }))
+  .sort((a, b) => b.total - a.total);
+```
+
+Ahora hay un recorrido de clientes (n) y un recorrido de pedidos (n) con una consulta por cada
+uno. El trabajo es del orden de n + n, no de n × n.
+
+Conviene ser honestos con lo que se promete. La especificación de JavaScript **no dice que un
+`Map` sea una tabla hash ni que busque en tiempo constante**. Exige que el acceso sea, "de media,
+**sublineal** en el número de elementos". MDN lo explica así: internamente podría ser una tabla
+hash (búsqueda O(1)), un árbol de búsqueda (O(log n)) o cualquier otra estructura, siempre que
+sea mejor que O(n). En la práctica, los motores usan tablas hash y por eso a un `Map` o a un
+`Set` se les trata como "acceso casi directo". Pero la garantía formal es la que acabas de leer.
+
+Lo mismo vale para `Set`, y MDN lo compara con los arrays: `Set.prototype.has` es, de media, más
+rápido que `Array.prototype.includes` cuando el array tiene tantos elementos como el conjunto.
+
+<Pregunta id="memo-includes-vs-set" />
+
+Hay un pequeño detalle que importa más adelante. `Map`, `Set` y `includes` comparan con el
+algoritmo **SameValueZero**: como `===`, salvo que `NaN` se considera igual a sí mismo. Y para las
+claves que son objetos, la comparación es **por identidad**, no por contenido.
+
+<Pregunta id="memo-nan-claves" />
+
+<Profundiza titulo="Cuándo NO merece la pena construir el índice">
+
+Un `Map` cuesta construirlo (un recorrido) y ocupa memoria. Si buscas **una sola vez** en un array
+pequeño, `find` o `includes` son más simples y suficientes. El índice compensa cuando hay **muchas
+consultas sobre la misma colección**, como en un `map` sobre todos los pedidos. Con 20 clientes
+la diferencia no se nota; con 5 000 sí.
+
+Y recuerda que, como en cualquier caso de rendimiento, la complejidad te dice cómo **crece** el
+trabajo, no cuánto vale hoy. Primero mide si el problema existe (más abajo).
+
+</Profundiza>
+
+---
+
+## Ordenar: la trampa del comparador y de la mutación
+
+El tercer método de la cadena, `sort`, también tiene sorpresas, aunque de otro tipo.
+
+La primera es el **orden por defecto**. Según MDN, si no pasas comparador, `sort` convierte los
+elementos a cadenas y los compara por sus unidades de código UTF-16. Para números, eso da un
+resultado desconcertante:
+
+<Pregunta id="memo-sort-orden-por-defecto" />
+
+La segunda es que `sort` **muta el array** sobre el que se llama y devuelve la misma referencia,
+no una copia. Si ese array son props o estado de React, estás mutando algo que no es tuyo. La
+alternativa moderna es `toSorted()`, que devuelve una copia ordenada.
+
+<Pregunta id="memo-sort-muta-el-array" />
+
+¿Y su complejidad? MDN es explícito: "el coste en tiempo y espacio del ordenamiento no se puede
+garantizar, porque depende de la implementación". Así que no aprendas un número, aprende dos
+hábitos: **no ordenes dentro de un bucle** (una vez, fuera) y **no repitas el orden si los datos
+no han cambiado**. Eso último nos lleva al corazón de la lección.
+
+---
+
+## Medir antes de arreglar
+
+Hasta ahora hemos razonado sobre cómo *crece* el trabajo. Para saber si **este** problema duele
+hace falta medir. Dos herramientas:
+
+- `performance.now()` devuelve una marca de tiempo en milisegundos medida desde el origen de
+  tiempo del documento, con una resolución mejor que el milisegundo. Es un reloj monótono: nunca
+  retrocede, a diferencia de `Date.now()`, que puede verse afectado por ajustes del reloj del
+  sistema.
+- La documentación de React propone el mismo método para decidir si memoizar un cálculo: cronometrarlo con
+  `console.time` y considerar la memoización cuando el total sea significativo ("digamos, 1 ms o
+  más", en sus palabras).
+
+```js
+const inicio = performance.now();
+const resultado = unirPedidos(pedidos, clientes);
+const ms = performance.now() - inicio;
+console.log(`unirPedidos: ${ms.toFixed(1)} ms`);
+```
+
+<Callout type="cuidado">
+Una sola medición no vale. Los navegadores reducen a propósito la precisión de
+`performance.now()` (según MDN, por seguridad contra ataques de temporización: 5 µs en páginas
+aisladas y 100 µs en las demás), el motor calienta el código con las primeras ejecuciones y tu
+máquina de desarrollo no es la del usuario. Mide varias veces, en producción o simulando un
+dispositivo lento, y compara **antes y después**. Y por eso en los ejercicios de esta lección
+no se comprueban tiempos, sino **cuántas veces se llama a algo**: es un número que no depende de
+la máquina.
+</Callout>
+
+Una consecuencia práctica: cuando no puedes (o no debes) medir tiempos, **cuenta operaciones**.
+Contar comparaciones, llamadas o lecturas es determinista, y es lo que usaste en la pregunta
+anterior.
+
+---
+
+## Memoización: el cuaderno con respuestas ya hechas
+
+Imagina ahora que la función lenta no es el `find`, sino el cálculo que hace falta para responder
+cada pregunta: sumar líneas, aplicar impuestos, formatear una fecha. Si te hacen **la misma
+pregunta dos veces**, repetir la cuenta es trabajo tirado. El cuaderno de resultados resuelve eso:
+antes de calcular, miras si la pregunta ya está apuntada; si lo está, lees la respuesta; si no,
+calculas **y la apuntas**.
+
+Eso es la **memoización**: guardar el resultado de una función junto con los argumentos que lo
+produjeron, para devolver la copia guardada si se vuelve a llamar con los mismos argumentos.
+
+```js
+function memoizar(fn) {
+  const cache = new Map();
+  return (x) => {
+    if (!cache.has(x)) cache.set(x, fn(x));
+    return cache.get(x);
+  };
+}
+```
+
+Fíjate en que es un cierre (una *closure*): la caché vive dentro de `memoizar` y solo la ven la
+función devuelta y nadie más. Y fíjate en `cache.has(x)` en lugar de `cache.get(x) !== undefined`:
+así un resultado legítimo `undefined`, `0` o `null` también se reutiliza.
+
+El ejemplo clásico es Fibonacci, porque su versión ingenua recalcula los mismos subproblemas una
+y otra vez.
+
+<Pregunta id="memo-fibonacci-llamadas" />
+
+Hay una condición que no es negociable, y es la parte que más se olvida.
+
+### Solo se memoiza lo que es puro
+
+El cuaderno funciona porque **la misma pregunta siempre tiene la misma respuesta**. Eso es, por
+definición, una **función pura**: mismo input, mismo output, y sin efectos secundarios. Si la
+función lee la hora, un contador o una variable externa, o hace una petición, la respuesta puede
+cambiar y el cuaderno devolverá una respuesta caducada.
+
+<AntesDeSeguir>
+
+Una función que depende de un contador externo se memoiza. ¿Qué crees que imprimen estas tres
+llamadas seguidas?
+
+```js
+let contador = 0;
+const siguiente = () => ++contador;
+const memoizada = memoizar(siguiente); // memoizar, la del ejemplo anterior
+
+console.log(memoizada("a") + " " + memoizada("a") + " " + memoizada("b"));
+```
+
+<Respuesta>
+
+```text
+1 1 2
+```
+
+La primera llamada con la clave `"a"` ejecuta `siguiente` (devuelve 1) y la apunta. La segunda la lee
+del cuaderno: otra vez 1, sin ejecutar nada. Con `"b"` es una pregunta nueva, así que se calcula y
+sale 2. La función "contaba", pero la memoización la ha convertido en una función que *recuerda*,
+y ya no hace lo que hacía.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="memo-funcion-impura" />
+
+### La clave es la mitad del problema
+
+La implementación de arriba usa **el primer argumento** como clave. Eso es suficiente para funciones
+de un parámetro primitivo y falla en dos casos habituales:
+
+- **Varios argumentos.** `suma(1, 2)` y `suma(1, 100)` compartirían clave (el `1`). Hace falta una
+  clave que combine todos, como `` `${a},${b}` ``.
+- **Argumentos objeto.** Un `Map` compara las claves de objeto **por identidad**. Dos objetos con
+  el mismo contenido son dos claves distintas:
+
+<Pregunta id="memo-claves-objeto" />
+
+La reacción habitual es "pues uso `JSON.stringify(args)` como clave". Funciona a menudo, y es un
+camino con baches. Según MDN:
+
+- `JSON.stringify` visita las propiedades en el orden de `Object.keys()`, así que `{a:1, b:2}` y
+  `{b:2, a:1}` dan **cadenas distintas** (dos entradas para el mismo dato).
+- Las propiedades con valor `undefined`, las funciones y los símbolos se **omiten** en objetos (y
+  se convierten en `null` en arrays), y `NaN` e `Infinity` se convierten en `null`: datos distintos
+  pueden producir la **misma** clave.
+- Lanza `TypeError` con referencias circulares y con `BigInt`.
+
+<AntesDeSeguir>
+
+Dos clases de colisión en la clave. ¿Qué imprime?
+
+```js
+const k = (x) => JSON.stringify(x);
+console.log(
+  (k({ a: 1, b: 2 }) === k({ b: 2, a: 1 })) + " " +
+  (k({ x: undefined }) === k({})) + " " +
+  (k([NaN]) === k([null])),
+);
+```
+
+<Respuesta>
+
+```text
+false true true
+```
+
+La primera es un **fallo de caché innecesario**: los mismos datos escritos en otro orden dan otra
+clave. Las otras dos son **colisiones peligrosas**: datos distintos (`{x: undefined}` frente a
+`{}`, `[NaN]` frente a `[null]`) comparten clave y la caché devolvería la respuesta del otro.
+Una clave tiene que ser **inyectiva** para los argumentos que de verdad se pueden dar.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La conclusión práctica: memoiza **sobre valores primitivos o sobre una identidad estable**, no
+sobre objetos que se recrean en cada llamada. Si la entrada natural es un objeto, o decides que la
+clave es su identidad (para eso está `WeakMap`, más abajo) o extraes de él los campos primitivos
+que realmente importan y construyes la clave con ellos.
+
+<Callout type="nota">
+La caché del ejemplo ignora `this` y trata los argumentos en orden. Si la función se usa como
+método o acepta un número variable de argumentos, el resolver de la clave debe decidir
+explícitamente qué cuenta. Eso es lo que practicarás en el primer ejercicio de memoización.
+</Callout>
+
+---
+
+## La caché que nunca deja de crecer
+
+Ahora el bug que no se ve en el ticket. La caché del ejemplo **solo crece**: cada clave nueva añade
+una entrada que nadie borra. Para una función con pocas entradas posibles (Fibonacci hasta 50, el
+formateo de unos pocos códigos de moneda), da igual. Para una función cuyas entradas son *abiertas*
+(un texto de búsqueda, un id de usuario, una consulta), la caché crece mientras la pestaña siga
+abierta. Una caché sin límite es, técnicamente, una **fuga de memoria con buenas intenciones**.
+
+Hay dos remedios, y cada uno resuelve un problema distinto.
+
+### Limitar el tamaño: el cuaderno de N páginas
+
+Si la caché tiene que tener como máximo N entradas, hay que decidir **cuál tirar** cuando entra
+una nueva. Una política sencilla y razonable es **LRU** (*least recently used*, la usada hace más
+tiempo). Se puede implementar con un `Map` porque recuerda el orden de inserción de sus claves: la
+primera clave del `Map` es la más antigua. Para "refrescar" una entrada, se borra y se vuelve a
+insertar, y pasa al final.
+
+<Pregunta id="memo-lru-orden-insercion" />
+
+### Atar la caché a la vida del objeto: WeakMap
+
+Hay otro caso de memoria: la clave es un **objeto que se crea y se descarta** (un nodo del DOM, la
+respuesta de una petición, un objeto de configuración). Si metes ese objeto en un `Map`, el `Map`
+lo mantiene vivo mientras exista el `Map`, aunque nadie más lo use: la caché lo retiene.
+
+Un `WeakMap` es el mismo tipo de estructura con una diferencia clave: según MDN, sus claves deben
+ser objetos (o símbolos no registrados) y se mantienen **débilmente**: estar en el `WeakMap` no
+impide que el objeto sea recogido por el recolector de basura, y entonces el valor asociado
+también puede liberarse (si nada más lo referencia). A cambio, **no se puede enumerar** ni tiene
+tamaño: si pudieras listar las claves, el resultado dependería de cuándo pasa el recolector, y
+eso lo haría no determinista.
+
+<Pregunta id="memo-weakmap-cuando" />
+
+<Callout type="cuidado">
+`WeakMap` no es una caché con "tiempo de vida" ni con límite de tamaño, y **no puedes saber cuándo
+se libera una entrada**: eso lo decide el motor, y MDN avisa de que no hay que depender de ello
+(lo dice en la documentación de `WeakRef`, pero el aviso sirve igual: el comportamiento del
+recolector puede cambiar entre motores y versiones). Úsalo cuando quieras que la caché **no
+alargue la vida** de los objetos, no como mecanismo de expiración. Si necesitas un límite de
+entradas, es el LRU de arriba; si necesitas expiración por tiempo, hay que implementarla.
+</Callout>
+
+---
+
+## `useMemo` no es esto
+
+Ya puedes responder a la cuarta pregunta del ticket, y conviene hacerlo con cuidado porque los dos
+mecanismos se llaman casi igual y se confunden.
+
+Lo que hemos escrito es una **caché por argumentos**: recuerda el resultado de **cada** conjunto de
+argumentos que ha visto (hasta el límite que le pongas). `useMemo` es otra cosa. Según la
+documentación de React:
+
+- Guarda el resultado de un cálculo **entre renderizados** de **un componente**.
+- En cada renderizado, React compara cada dependencia con su valor del renderizado anterior con
+  `Object.is`. Si ninguna ha cambiado, devuelve el valor guardado.
+- Es **solo una optimización**: la documentación dice que solo debes depender de `useMemo` como
+  optimización de rendimiento y que React podría descartar el valor guardado si hay una razón
+  para ello. No es una garantía semántica.
+- **No acelera el primer renderizado.** Solo ahorra trabajo en las actualizaciones posteriores.
+
+Dicho de otra forma: es el cuaderno de una sola página de **este** componente, que se compara con
+`Object.is` con lo que había la última vez.
+
+<AntesDeSeguir>
+
+`useMemo` compara las dependencias con `Object.is`. Un componente crea un objeto o un array
+"inline" en cada renderizado y lo pasa como dependencia. ¿Qué crees que devuelven estas
+comparaciones?
+
+```js
+console.log(Object.is({}, {}) + " " + Object.is(NaN, NaN) + " " + Object.is(0, -0));
+```
+
+<Respuesta>
+
+```text
+false true false
+```
+
+Dos objetos recién creados nunca son `Object.is`-iguales, aunque tengan el mismo contenido: si una
+dependencia de `useMemo` es un objeto o un array creado en el propio render, **cambia en cada
+renderizado** y la memoización no sirve de nada. Por otro lado, `Object.is(NaN, NaN)` es `true` y
+`Object.is(0, -0)` es `false`: no es lo mismo que `===`, y tampoco es SameValueZero.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="memo-usememo-no-es-memoize" />
+
+Tiene una consecuencia práctica directa para el ticket. `useMemo` ayuda a **no repetir** el
+`find`/`sort` cuando el componente se vuelve a renderizar por **otra** razón (por ejemplo, un
+contador que cambia en el padre) y `pedidos`, `clientes` y `filtro` siguen siendo los mismos. No
+ayuda cuando el cálculo ya **es** el problema: el primer renderizado seguirá siendo lento, y cada
+cambio de filtro, que es una dependencia nueva, lo recalculará entero. El arreglo del `find` con
+un `Map` ataca la causa; `useMemo` ataca las repeticiones. Los dos pueden convivir, pero en ese
+orden.
+
+<Callout type="clave">
+**Memoización** es una caché de resultados por argumentos de una función pura. Hay que cuidar tres
+cosas: que la función sea **pura**, que la **clave** distinga entradas distintas y no repita las
+mismas, y que la caché tenga **límite** (LRU) o esté atada al **ciclo de vida** del objeto
+(WeakMap). **`useMemo` y `memo`** son optimizaciones de React que comparan con el renderizado
+anterior; no son esa caché.
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+**¿Por qué un `find` dentro de un `map` duele a partir de cierto tamaño?** Porque es un bucle
+dentro de otro, y el trabajo crece con el **producto** de los tamaños. Con 20 elementos son 400
+operaciones; con 5 000, 25 millones.
+
+**¿Qué estructura lo convierte en un acceso directo?** Un `Map` indexado por la clave de búsqueda,
+construido una vez. La especificación solo promete un acceso sublineal de media (en la práctica,
+casi directo), no un tiempo concreto.
+
+**¿Cuándo memoizar y qué cuidar?** Cuando la función es pura, se llama repetidamente con los
+mismos argumentos y el cálculo cuesta de verdad, que se decide **midiendo**. Hay que cuidar la
+clave, el tamaño de la caché y que la función no dependa de nada externo. Si no se cumple alguna,
+la caché devuelve respuestas equivocadas o te llena la memoria.
+
+**¿Es `useMemo` la misma cosa?** No. Es una optimización por componente que compara las
+dependencias con el renderizado anterior y que React puede descartar.
+
+---
+
+## Práctica: del ticket al código
+
+Primero el arreglo que el ticket pedía: reemplazar el `find` dentro del `map` por un índice, y
+comprobar que lo has hecho **contando lecturas**, no cronometrando.
+
+<Ejercicio id="memo-unir-pedidos-clientes" />
+
+Ahora la herramienta general que tu compañero quería escribir "por si acaso": un `memoize` con
+una función que construye la clave, que guarda los resultados `undefined` y que no guarda los
+errores.
+
+<Ejercicio id="memo-memoize-con-clave" />
+
+Y su corrección más importante, la que evita que la caché se coma la memoria: ponle límite con la
+política LRU.
+
+<Ejercicio id="memo-cache-lru" />
+
+Por último, el caso en que la clave es un objeto: una caché que no alarga la vida de lo que
+cachea.
+
+<Ejercicio id="memo-weakmap-por-objeto" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ya no ves el `find` dentro de un `map` como un detalle de estilo: sabes que es un bucle anidado y
+que su coste crece con el producto de los tamaños, y sabes cambiarlo por un índice con `Map` o
+`Set` sin prometer más de lo que la especificación garantiza. Sabes ordenar sin mutar y por qué un
+`sort` sin comparador no ordena números, sabes medir (y por qué contar operaciones es más fiable
+que contar milisegundos), y puedes construir una caché de resultados con claves correctas, con
+límite y atada a la vida del objeto. Y sabes que `useMemo` comparte el nombre y poco más.
+
+La memoización es una forma de **recordar**; la siguiente es una forma de **avisar**. Una caché
+que recuerda no se entera de cuándo los datos cambian, y eso lo resuelven los patrones de la
+lección siguiente: cómo hacer que una parte del código **se suscriba** a los cambios de otra, y
+cómo encapsular el estado dentro de una función para que nadie lo toque por fuera. Son las piezas
+con las que funcionan los stores que usarás con React.
