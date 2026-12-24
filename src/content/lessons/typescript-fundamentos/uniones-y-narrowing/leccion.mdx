@@ -1,0 +1,275 @@
+## Un badge que dice «undefined»
+
+El equipo de pedidos añade un estado nuevo, «cancelado». Dos días después llega este ticket:
+
+> **#2043 — "En el resumen del pedido aparece la palabra undefined".** Los pedidos cancelados muestran
+> un badge con el texto `undefined`. TypeScript no avisó de nada en el PR.
+
+El código del badge es este:
+
+```tsx
+type EstadoPedido = "pendiente" | "pagado" | "enviado" | "cancelado";
+
+function etiqueta(estado: EstadoPedido) {
+  switch (estado) {
+    case "pendiente":
+      return "Pendiente de pago";
+    case "pagado":
+      return "Pagado";
+    case "enviado":
+      return "Enviado";
+  }
+}
+
+// <Badge>{etiqueta(pedido.estado)}</Badge>
+```
+
+Cuando se añadió `"cancelado"` a la unión, nadie tocó `etiqueta`, y el compilador se quedó callado.
+Para colmo, en la revisión alguien comenta que en otro sitio un `typeof valor === "object"` dejó pasar
+un `null` y que un callback «perdió» una comprobación que estaba justo encima. Cuatro preguntas:
+
+1. ¿Qué es exactamente una unión, y qué te deja hacer con ella el compilador?
+2. ¿Cómo sabe TypeScript que dentro de un `if` un valor ya es de un tipo más concreto?
+3. ¿Por qué a veces lo olvida, y cómo se arregla?
+4. ¿Cómo logras que el compilador **avise** cuando falta tratar un caso?
+
+---
+
+## Por qué existe el narrowing
+
+En JavaScript una misma variable puede contener un `string` o un `number` o `null`, y el código
+comprueba qué es con `typeof`, comparaciones o `instanceof`. TypeScript no inventó esas comprobaciones: las
+**modela**. El manual lo define así: el narrowing ocurre cuando TypeScript puede deducir un tipo más
+específico para un valor a partir de la estructura del código.
+
+La imagen de la lección es **un inspector con una libreta** que recorre tu función de arriba abajo. Una
+unión es un paquete cerrado cuya etiqueta dice «una de estas cosas»: el inspector solo te deja hacer con
+él lo que sirve para **todas** las posibilidades. Cada comprobación que haces (`if`, `switch`, un `return`
+anticipado) es el inspector abriendo el paquete un poco: **anota en la libreta** qué puede ser ahora. Y
+la libreta tiene fecha de caducidad: si algo puede haber cambiado el contenido mientras no mirabas (otra
+función, una mutación, un callback que se ejecuta después), el inspector tacha la nota.
+
+El término técnico para este recorrido es *análisis de flujo de control*: TypeScript sigue los caminos de
+tu código y estrecha los tipos al encontrar comprobaciones y asignaciones.
+
+## Uniones y literales
+
+Una unión se escribe con `|` y representa un valor que puede ser **cualquiera** de esos tipos. TypeScript
+solo permite una operación si es válida para todos los miembros.
+
+<Pregunta id="ts-uni-miembros-comunes" />
+
+Además de `string` y `number`, un tipo puede ser un **valor concreto**: los *tipos literales* `"GET"`,
+`404` o `true`. Solos no sirven de mucho, pero combinados en una unión expresan un conjunto cerrado de
+valores válidos, como un enum ligero:
+
+```ts
+type Metodo = "GET" | "POST";
+type Codigo = 200 | 404 | 500;
+```
+
+(`boolean` es en realidad la unión `true | false`.) Y aquí hay una trampa de inferencia: TypeScript decide
+si el valor puede cambiar. Un `const` no cambia y conserva el literal; un `let` o una propiedad de un
+objeto sí pueden reasignarse y se infieren como `string`.
+
+<Pregunta id="ts-uni-literal-inferencia" />
+
+---
+
+## Las herramientas del inspector
+
+### typeof
+
+Si `typeof x === "string"`, dentro del `if` `x` es `string`. Los valores posibles de `typeof` incluyen
+`"string"`, `"number"`, `"boolean"`, `"bigint"`, `"symbol"`, `"undefined"`, `"function"` y `"object"`. Y
+aquí está la trampa histórica: **`typeof null` es `"object"`**. TypeScript no se lo traga: tras
+`typeof x === "object"`, el tipo conserva `null`, y avisa de que `x` es posiblemente `null` si lo usas.
+
+<Pregunta id="ts-nar-typeof-null" />
+
+### Truthiness
+
+Un `if (x)` descarta `null` y `undefined` (y los demás valores falsos) del tipo. La trampa es que también
+descarta `0`, `NaN`, `""` y `0n`: un `if (cantidad)` trata el cero como «sin cantidad». Para
+`number | undefined`, lo preciso es `cantidad != null` (que descarta solo `null` y `undefined`) o
+`cantidad !== undefined`.
+
+<Pregunta id="ts-nar-truthiness-cero" />
+
+### Igualdad
+
+`===`, `!==`, `==`, `!=` y `switch` también estrechan. Si dos valores son iguales, el compilador deduce
+que su tipo es el que tienen en común. Y `x != null` comprueba a la vez `null` y `undefined`.
+
+<Pregunta id="ts-nar-igualdad" />
+
+### in e instanceof
+
+`"radio" in f` estrecha según si el objeto tiene esa propiedad: la rama verdadera conserva los miembros
+que tienen (obligatoria u opcionalmente) la propiedad, y la falsa los que no la tienen o la tienen
+opcional. `x instanceof Foo` comprueba si `Foo.prototype` está en la cadena de prototipos de `x`, y
+TypeScript estrecha en consecuencia.
+
+<AntesDeSeguir>
+
+¿Compila esto, y qué tipo tiene `x` en cada rama?
+
+```ts
+function f(x: Date | string) {
+  if (x instanceof Date) {
+    return x.getTime();
+  }
+  return x.toUpperCase();
+}
+```
+
+<Respuesta>
+
+Compila. En la rama del `if`, `x` es `Date`; tras el `return`, queda `string`. `instanceof` solo sirve
+para valores que son instancias de una clase o constructor: no sirve para tipos que existen solo en
+TypeScript (una `interface`), que se borran.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-nar-in-resto" />
+
+### Asignaciones
+
+Al asignar a una variable, TypeScript mira el lado derecho y estrecha el izquierdo. La variable sigue
+teniendo su *tipo declarado* (la asignación se comprueba contra él), pero la libreta anota el tipo del
+valor asignado.
+
+```ts
+let x: string | number = 1;
+x.toFixed(); // x es number
+x = "hola";
+x.toUpperCase(); // ahora es string
+```
+
+---
+
+## Cuando el inspector tacha la nota
+
+Un callback es una función que se ejecutará **más tarde**, y para el compilador cualquier cosa puede
+haber cambiado entre medias. Por eso el narrowing de una propiedad como `usuario.nombre` no sobrevive
+dentro de un callback: otro código podría haber vaciado la propiedad antes de que corra.
+
+<Pregunta id="ts-nar-callback-pierde" />
+
+La regla útil: **copia a una `const` local antes del callback**. Una constante no puede cambiar, así que
+su nota no se tacha. Desde TypeScript 5.4 el compilador también conserva el narrowing en las funciones
+no hoisted creadas después de la última asignación de una variable `let` o un parámetro, salvo que se
+asigne dentro de otra función anidada.
+
+<Callout type="cuidado">
+
+Cuando veas «posiblemente `undefined`» justo debajo de una comprobación, busca un callback, un `await`
+o una mutación en medio. La solución casi nunca es el operador `!`: es una `const` local.
+
+</Callout>
+
+### unknown: el paquete que no se abre solo
+
+`unknown` es el tipo de «no sé qué es». No puedes usarlo hasta estrecharlo: `typeof`, `instanceof`,
+`Array.isArray`... Es lo contrario de `any`, que apaga la comprobación. Es el tipo correcto para datos
+de fuera (respuestas de red, `JSON.parse`, lo que se lanza en un `throw`). Con `strict`, la variable de
+un `catch` es `unknown` (`useUnknownInCatchVariables`).
+
+<Pregunta id="ts-nar-catch-unknown" />
+
+<Pregunta id="ts-nar-unknown-vs-any" />
+
+---
+
+## Exhaustividad: que el compilador avise
+
+Si estrechas una unión descartando todos sus miembros, el tipo que queda es **`never`**: el tipo de lo
+que no puede existir. `never` es asignable a cualquier tipo, pero nada es asignable a `never` (salvo él
+mismo). Eso sirve de alarma: en el `default` de un `switch`, asigna el valor a una variable de tipo
+`never`. Mientras todos los casos estén tratados, compila; en cuanto añades un miembro a la unión y
+olvidas el `case`, el valor ya no es `never` y aparece el error.
+
+```ts
+function etiqueta(estado: EstadoPedido): string {
+  switch (estado) {
+    case "pendiente":
+      return "Pendiente de pago";
+    case "pagado":
+      return "Pagado";
+    case "enviado":
+      return "Enviado";
+    default: {
+      const comprobacion: never = estado;
+      return comprobacion;
+    }
+  }
+}
+```
+
+Fíjate en cómo falló el ticket: sin la anotación `: string` en el retorno y sin el `default`, el tipo que
+TypeScript infiere para la función incluye `undefined` cuando falta un caso, y un `<Badge>` acepta
+`undefined` sin quejarse. Anotar el retorno ya habría dado TS2366 (no devuelve en todos los caminos).
+
+<Pregunta id="ts-nar-exhaustividad" />
+
+<Callout type="clave">
+
+Los tipos se borran: el `never` protege tu código de **compilación**, no los datos que llegan de una API.
+Si el servidor devuelve un estado que tu unión no conoce, solo un `throw` en el `default` lo detecta en
+ejecución.
+
+</Callout>
+
+<Pregunta id="ts-nar-datos-externos" />
+
+---
+
+## El caso, resuelto
+
+1. **Una unión** es «uno de estos tipos»; solo puedes hacer lo válido para todos hasta que estrechas.
+   `EstadoPedido` es una unión de literales: un conjunto cerrado de cuatro cadenas.
+2. **El compilador sabe** qué es un valor dentro de un `if`, `switch` o tras un `return` por el análisis de
+   flujo: `typeof`, `in`, `instanceof`, igualdad y truthiness estrechan, y las asignaciones también.
+3. **Lo olvida** cuando algo puede haber cambiado el valor: callbacks y mutación. Se arregla con una `const`
+   local. Y `typeof x === "object"` deja `null` en el tipo: descártalo explícitamente.
+4. **Que avise**: un `default` que asigna a `never` (o llama a una función `assertNever`) convierte el
+   estado olvidado en error de compilación, y un `throw` lo detecta en ejecución.
+
+La corrección del ticket: añadir el `case "cancelado"` y el `default` con la comprobación de `never`.
+Ese segundo cambio es el que evita el siguiente ticket.
+
+---
+
+## Práctica
+
+Empieza por el corazón del ticket: la función exhaustiva.
+
+<Ejercicio id="ts-nar-estados-exhaustivo" />
+
+Ahora arregla el narrowing que se pierde en un callback.
+
+<Ejercicio id="ts-nar-callback-pierde" />
+
+Un conjunto cerrado de valores, en lugar de `string`:
+
+<Ejercicio id="ts-uni-moneda-literal" />
+
+Y para cerrar, estrecha un `unknown` con todas las herramientas.
+
+<Ejercicio id="ts-nar-describir-unknown" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes que una unión solo admite lo válido para todos sus miembros, que los literales sirven para acotar
+valores y que la inferencia depende de si el valor puede cambiar. Puedes estrechar con `typeof` (sin
+olvidar `null`), truthiness (sin olvidar el cero), igualdad, `in` e `instanceof`, y sabes por qué se pierde
+el narrowing en un callback y cómo conservarlo. Usas `unknown` para lo que no controlas y `never` para que
+el compilador te avise de los casos que faltan.
+
+Hasta ahora has estrechado a mano, con comprobaciones sueltas en cada sitio. En el módulo de TypeScript avanzado
+verás cómo modelar uniones con una propiedad común que las distingue, y cómo escribir tus propias
+funciones de comprobación.

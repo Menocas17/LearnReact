@@ -1,0 +1,385 @@
+## "Pero si el tipo dice `number`"
+
+Martes por la mañana. Entra un ticket que suena a bug de producción, porque lo es:
+
+> **#731 — "El resumen del carrito se rompe".** Desde ayer, abrir un producto en la tienda deja la
+> pantalla en blanco. En la consola: `TypeError: total.toFixed is not a function`.
+
+Abres el componente. Lo escribió alguien cuidadoso: está todo tipado.
+
+```tsx
+type Producto = { id: number; nombre: string; precio: number };
+
+async function cargarProducto(id: number) {
+  const res = await fetch(`/api/productos/${id}`);
+  return (await res.json()) as Producto;
+}
+
+function Resumen({ producto }: { producto: Producto }) {
+  const total = producto.precio + 3.5; // + envío
+  return <p>{producto.nombre}: {total.toFixed(2)} €</p>;
+}
+```
+
+Sin mirar nada más, el compilador está contento. No hay ni un subrayado rojo. Pero abres la pestaña
+de red y ves la respuesta del servidor, que ayer migró a otra librería de decimales:
+
+```json
+{ "id": 7, "nombre": "Teclado", "precio": "19.90" }
+```
+
+El precio llega como **string**. Entonces `"19.90" + 3.5` no suma: concatena, y da `"19.903.5"`, un
+string que no tiene `toFixed`. Tu compañera Marta lo resume mejor que nadie:
+
+> "Pero si en el tipo `Producto` el precio es `number`. ¿Para qué sirve TypeScript si deja pasar esto?"
+
+Son tres preguntas, y la lección entera las contesta:
+
+1. ¿Por qué el compilador no avisó de nada?
+2. ¿Qué comprueba exactamente TypeScript, y **cuándo**?
+3. ¿Cómo se arregla de verdad un bug así, y qué tipos usas para no repetirlo?
+
+---
+
+## Dos mundos: los planos y la obra
+
+Para el resto de la lección usaremos una imagen. Piensa en una obra:
+
+- **El código JavaScript es el edificio.** Lo que de verdad se ejecuta en el navegador o en Node.
+- **Los tipos son los planos.** Dicen "aquí va una puerta de 80 cm", "este cable lleva corriente".
+- **El compilador de TypeScript es un inspector de planos.** Revisa que los planos sean coherentes
+  entre sí *antes* de construir: no puede haber una puerta de 80 cm en un hueco de 60.
+
+Y lo que tiene que quedarte grabado: **el inspector se va antes de que abran el edificio.** Cuando
+el código corre, no queda ni un plano. Lo dice el manual oficial: una vez que el compilador termina
+de comprobar el código, *borra* los tipos para producir el código "compilado", que no conserva
+información de tipos.
+
+TypeScript es JavaScript con una sintaxis extra para escribir tipos. Que todo programa JavaScript
+sea sintácticamente válido en TypeScript es una consecuencia, pero no significa que siempre compile
+sin errores de tipos. Y el manual es tajante en otra cosa: los tipos **nunca cambian el
+comportamiento** del programa en ejecución.
+
+Veámoslo con un ejemplo mínimo.
+
+<AntesDeSeguir>
+
+¿Qué JavaScript queda de este archivo TypeScript? Escríbelo antes de abrir la respuesta.
+
+```ts
+interface Item {
+  id: number;
+}
+const total: number = 0;
+
+function mostrar(item: Item, etiqueta?: string): void {
+  console.log(item.id, etiqueta!);
+}
+```
+
+<Respuesta>
+
+```js
+const total = 0;
+function mostrar(item, etiqueta) {
+    console.log(item.id, etiqueta);
+}
+```
+
+Desaparece **todo** lo que es sintaxis de tipos: la `interface` entera, las anotaciones `: number`
+y `: void`, el `?` de `etiqueta?` y hasta el `!` (que es una afirmación de "esto no es null", no una
+comprobación). Lo hemos comprobado con el compilador real.
+
+La consecuencia es profunda: **en ejecución, `Item` no existe**. No puedes preguntar `x instanceof
+Item` ni listar sus propiedades. Si necesitas comprobar algo en ejecución, tiene que ser con
+JavaScript normal.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-codigo-emitido" />
+
+### Cómo se compila, y por qué no hay un único camino
+
+Los navegadores y Node no entienden `: number`. Hay que pasar de TypeScript a JavaScript, y hay dos
+tareas distintas que a menudo se confunden:
+
+- **Comprobar tipos** (el inspector de planos). Lo hace el compilador `tsc`, o tu editor en
+  segundo plano.
+- **Transpilar**: borrar los tipos y dejar el JavaScript.
+
+`tsc` hace las dos cosas, y es importante saber que, **por defecto, emite el JavaScript aunque haya
+errores de tipos**. Es el comportamiento documentado: el error se informa, pero el `.js` se genera.
+Si quieres lo contrario existe la opción `noEmitOnError`.
+
+Las herramientas con las que trabajarás deciden esto cada una a su manera:
+
+- **Vite** solo transpila los `.ts`: según su documentación no hace comprobación de tipos, y
+  recomienda ejecutar `tsc --noEmit` además del build.
+- **Next.js** hace fallar `next build` cuando hay errores de TypeScript (puede desactivarse, pero la
+  propia documentación avisa de que es peligroso si no compruebas tipos en otro paso).
+
+<Pregunta id="ts-error-pero-emite" />
+
+### Lo que el inspector no puede ver
+
+Con esa imagen ya podemos contestar la primera pregunta del ticket. Mira otra vez la línea clave:
+
+```ts
+return (await res.json()) as Producto;
+```
+
+`res.json()` está tipado como `Promise<any>`: el compilador no sabe qué hay dentro (¿cómo iba a
+saberlo? es lo que ha escrito *otro programa*, a través de la red, en el futuro). Y `as Producto`
+es **una firma tuya en el plano**: "te aseguro que aquí hay un `Producto`". El inspector confía.
+Como cualquier anotación, el `as` se borra al compilar: no hay comprobación en ejecución, ni
+excepción si la afirmación es falsa, ni conversión.
+
+<Callout type="clave">
+Los tipos describen lo que **tú declaras** que hay, no lo que hay. En los límites del programa (red,
+`JSON.parse`, `localStorage`, formularios, variables de entorno) el compilador no puede saber nada:
+lo que entra ahí hay que **comprobarlo en ejecución**.
+</Callout>
+
+Dicho de otra forma: el inspector revisa que los planos sean coherentes entre sí, no que el
+camión de materiales traiga lo que el albarán dice. Eso es trabajo de la obra.
+
+<Pregunta id="ts-json-cast-no-valida" />
+
+Comprueba tú mismo qué pasa cuando los tipos desaparecen y solo queda JavaScript. Es el mismo
+código del ticket, ya sin tipos:
+
+<Pregunta id="ts-predecir-tras-borrado" />
+
+---
+
+## Los tipos primitivos
+
+Con eso claro, vamos con los tipos de todos los días. Los **primitivos** de JavaScript tienen su
+tipo con el mismo nombre en minúscula:
+
+| Tipo | Valores | Notas |
+|---|---|---|
+| `string` | `"hola"`, `` `x${1}` `` | |
+| `number` | `42`, `3.14`, `NaN`, `Infinity` | un solo tipo para enteros y decimales |
+| `boolean` | `true`, `false` | |
+| `bigint` | `10n` | no se mezcla con `number`: `const g: bigint = 10` es un error |
+| `symbol` | `Symbol("id")` | |
+| `null` / `undefined` | | tienen su propio tipo (ver más abajo) |
+
+Un detalle que parece cosmético y no lo es: también existen `String`, `Number` y `Boolean` con
+mayúscula. Son los tipos de los **objetos envoltorio** (`new String("x")`), que casi nunca quieres.
+El manual de TypeScript es explícito: usa siempre `string`, `number` y `boolean`.
+
+<Pregunta id="ts-string-mayuscula" />
+
+## Arrays y tuplas
+
+Un array se escribe `number[]` o, equivalente, `Array<number>`. Es una lista de longitud
+cualquiera con un tipo **para todos** los elementos. Si quieres que no se pueda modificar,
+`readonly number[]` elimina los métodos que mutan (con él, `push` da error).
+
+Una **tupla** es otra cosa: un array de longitud fija en el que cada posición tiene su propio tipo.
+
+```ts
+type Cupon = [codigo: string, porcentaje: number]; // los nombres son documentación
+const c: Cupon = ["BIENVENIDA", 10];
+
+const [codigo, descuento] = c; // string y number
+c[2]; // Error TS2493: la tupla no tiene un elemento en el índice 2
+```
+
+Las tuplas aparecen constantemente en React: `useState` devuelve una, y por eso puedes
+desestructurarla y que `estado` y `setEstado` tengan tipos distintos.
+
+Antes de seguir, una trampa que sorprende. Mira esto con calma:
+
+```ts
+const par: [string, number] = ["edad", 30];
+par.push(31);
+```
+
+<AntesDeSeguir>
+
+¿Da error `par.push(31)`? ¿Y `par[2]`?
+
+<Respuesta>
+
+`par.push(31)` **compila**: una tupla sigue siendo un array con sus métodos, y 31 es un `number`,
+que encaja en `string | number`. Lo que sí está protegido es la **lectura por índice**: `par[2]` da
+TS2493. `par.push(true)` sí daría error de tipos, porque `true` no es `string | number`.
+
+Es una limitación conocida del sistema de tipos, no un fallo tuyo. Si quieres impedirlo, declara la
+tupla como `readonly [string, number]`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-tupla-push" />
+
+---
+
+## Los cuatro tipos "raros": any, unknown, never, void
+
+Aquí está el centro de la lección, y la respuesta a la segunda y tercera pregunta del ticket.
+Cuatro tipos que expresan cuatro situaciones distintas.
+
+### `any`: el inspector se tapa los ojos
+
+`any` desactiva la comprobación. Con un `any` puedes llamarlo, leer cualquier propiedad y
+asignarlo a cualquier tipo, y el compilador no dirá nada. Es **contagioso**: `a.x.y.z` también es
+`any`, y lo que derives de él.
+
+Es exactamente lo que pasó en el ticket: `res.json()` devuelve `any`, y esa puerta abierta se
+cerró con un `as` que no verificaba nada. Hay otra vía para que aparezca sin querer: un parámetro
+sin tipo y sin contexto es un `any` implícito. Con `noImplicitAny` (incluida en `strict`) eso se
+convierte en error.
+
+### `unknown`: el inspector exige papeles
+
+`unknown` significa "no sé qué es". También acepta **cualquier valor**, pero a diferencia de `any`
+no te deja hacer nada con él hasta que lo compruebes:
+
+```ts
+function describir(valor: unknown): string {
+  if (typeof valor === "string") return valor.toUpperCase(); // aquí valor es string
+  if (typeof valor === "number") return valor.toFixed(1);    // aquí, number
+  return "?";
+}
+```
+
+Dentro de cada `if` el compilador **estrecha** el tipo (más sobre esto en la lección sobre
+narrowing). Fuera, `valor` sigue siendo `unknown`. Es el tipo correcto para todo lo que viene de
+fuera: la respuesta de una API, el resultado de un `catch` (con `strict`, la variable del `catch` es
+`unknown`), un mensaje de otro frame.
+
+<Pregunta id="ts-unknown-vs-any" />
+
+### `never`: el tipo sin valores
+
+`never` es el tipo vacío: ningún valor lo habita. Aparece en dos sitios:
+
+- Una función que **nunca vuelve** (siempre lanza) puede declararse `: never`.
+- Cuando el compilador ha descartado todas las posibilidades de una unión.
+
+Lo segundo permite un truco que convierte "se me olvidó un caso" en un error de compilación:
+
+<Pregunta id="ts-never-exhaustivo" />
+
+### `void`: "no devuelve nada útil"
+
+`void` es el tipo de retorno de las funciones que no devuelven un valor aprovechable. En una
+función **declarada** con `: void`, puedes hacer `return undefined` o no devolver nada, pero no
+`return 42`. Hay un matiz importante para los callbacks, que veremos en la lección de funciones:
+un *tipo función* con retorno `void` sí acepta funciones que devuelven otra cosa.
+
+<Pregunta id="ts-void-retorno" />
+
+<Profundiza titulo="Las anotaciones que no son tipos de valor: as, ! y satisfies">
+
+Tres sintaxis que parecen tipos y se comportan distinto:
+
+- `valor as T` es una **afirmación**: tú le dices al compilador qué tipo tiene. Solo se permite
+  entre tipos "relacionados": `"5" as number` da error (TS2352). Para forzarlo hay que pasar por
+  `unknown` (`"5" as unknown as number`), lo cual es una señal de alarma en una revisión de código.
+- `valor!` es la afirmación de que **no es** `null` ni `undefined`. Igual que `as`, se borra y no
+  comprueba nada.
+- `satisfies` (lo verás más adelante) comprueba sin cambiar el tipo inferido.
+
+Las tres cosas son promesas al compilador, no comprobaciones. Cada `as` o `!` en tu código es un
+sitio donde el inspector ha dejado de vigilar.
+
+</Profundiza>
+
+---
+
+## null, undefined y la pregunta de los mil millones
+
+Los valores `null` y `undefined` son, con diferencia, la fuente más común de errores en ejecución en
+JavaScript. Lo que TypeScript hace con ellos depende de una opción: `strictNullChecks`, que forma
+parte de `strict`.
+
+- **Desactivada**, el compilador ignora `null` y `undefined`: se pueden asignar a cualquier tipo, y
+  `const s: string = null` compila. El manual recomienda activarla siempre que se pueda.
+- **Activada**, `null` y `undefined` tienen sus propios tipos. Un `string` ya no puede ser `null`, y
+  si algo *puede* serlo (`string | null`), tienes que comprobarlo antes de usarlo.
+
+El ejemplo clásico es el DOM, que devuelve `null` cuando no encuentra el elemento:
+
+```ts
+const campo = document.querySelector("input"); // HTMLInputElement | null
+campo.value = ""; // Error TS18047: 'campo' is possibly 'null'
+```
+
+Se arregla con `if (campo) { … }` o con `campo?.focus()`. La alternativa, `campo!.value`, es la
+afirmación de no-nulo: compila, pero si te equivocas el fallo es el mismo de siempre en ejecución.
+
+<Pregunta id="ts-strict-null-checks" />
+
+---
+
+## `object`, `{}` y `Object`: tres formas de decir mal "un objeto"
+
+Un último rincón con trampas, porque aparece en cuanto alguien quiere escribir "cualquier objeto":
+
+- `object` significa **cualquier valor no primitivo**: objetos, arrays, funciones. Es el que
+  normalmente querías. No acepta `1` ni `"x"`.
+- `{}` significa "cualquier valor excepto `null` y `undefined`": ¡acepta también números y strings!
+  Un tipo que parece "objeto vacío" es en realidad casi todo.
+- `Object` es el tipo de la interfaz global `Object`: se comporta como `{}`. El manual dice
+  explícitamente que no lo uses y que prefieras `object`.
+
+Y para "un diccionario con claves string", `Record<string, unknown>`, que es más preciso que
+cualquiera de los tres (que, además, no acepta un array).
+
+<Pregunta id="ts-object-llaves" />
+
+---
+
+## El ticket, resuelto
+
+Volvamos al ticket #731 con los planos y la obra en la cabeza.
+
+**¿Por qué el compilador no avisó?** Porque `res.json()` devuelve `any` y el `as Producto` es una
+afirmación que se borra. El inspector solo vio planos coherentes: un `Producto` con `precio:
+number`. El camión de materiales (el servidor) trajo otra cosa y no había nadie que lo comprobara.
+
+**¿Qué comprueba TypeScript y cuándo?** La coherencia entre las partes de tu programa, **antes** de
+ejecutarlo, y nada más. Jamás valida datos en ejecución. No es una debilidad: es lo que le permite
+no tener coste alguno cuando el código corre.
+
+**¿Cómo se arregla de verdad?** Con dos movimientos. Primero, **no mentir al compilador**: el
+resultado de `res.json()` entra en tu programa como `unknown` y se valida con código normal que
+comprueba `typeof` campo a campo (y, para el precio, decide qué hacer con un string numérico).
+Segundo, usar los tipos para que ese camino sea el único posible: si `parseProducto(json: unknown):
+Producto` es la única forma de obtener un `Producto`, el resto del código puede fiarse de él.
+Más adelante verás librerías que generan el tipo a partir del validador para no escribirlo dos
+veces; el principio es el mismo.
+
+Es lo que vas a hacer en los ejercicios: empiezas arreglando un módulo que no compila, pasas por
+`unknown`, resuelves el ticket de verdad y acabas escribiendo tipos que el compilador defienda.
+
+<Ejercicio id="ts-arreglar-carrito" />
+
+<Ejercicio id="ts-leer-cantidad-unknown" />
+
+<Ejercicio id="ts-validar-producto" />
+
+<Ejercicio id="ts-declarar-tipos-basicos" />
+
+---
+
+## Lo que ahora puedes explicar
+
+TypeScript es un inspector de planos que se va antes de que abran el edificio: comprueba tu
+programa antes de ejecutarlo, borra los tipos al compilar y no valida nada en ejecución. Sabes
+distinguir `any` ("no mires"), `unknown` ("demuestra qué es") y `never` ("esto no puede pasar"), y
+por qué cada `as` y cada `!` es una promesa que nadie vigila. Sabes también que `strict`,
+`strictNullChecks` y `noImplicitAny` deciden cuánto vigila el inspector.
+
+Hay una pregunta pendiente: en el ticket anotábamos todo a mano, pero en la práctica escribirás
+muchas menos anotaciones de las que crees, porque el compilador **deduce** muchos tipos solo. En la
+siguiente lección verás cuándo dejar que lo haga, cuándo conviene anotar, y cómo se tipan las
+funciones, que es donde más a menudo se cuelan los errores.

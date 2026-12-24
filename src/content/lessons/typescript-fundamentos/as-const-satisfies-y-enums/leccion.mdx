@@ -1,0 +1,376 @@
+## Un `as` que compiló y un desplegable con seis opciones
+
+Un lunes llegan dos tickets sobre la misma pantalla de pedidos de una tienda hecha con Next.js:
+
+> **#1187 — "La página de detalle del pedido se cae para algunos clientes".** En producción aparece
+> `TypeError: Cannot read properties of undefined (reading 'toFixed')`. En local no se reproduce.
+>
+> **#1192 — "El desplegable de estado muestra seis opciones".** Debería tener *Pendiente*, *Pagado* y
+> *Enviado*, pero salen también `0`, `1` y `2`.
+
+Buscas el origen del primero y encuentras un parche de hace un mes, escrito para "que compile":
+
+```ts
+interface Config {
+  host: string;
+  retries: number;
+}
+
+// "TypeScript se quejaba, así que lo casteé"
+const porDefecto = { host: "api.local" } as Config;
+```
+
+Y el desplegable se construye así:
+
+```ts
+enum Estado {
+  Pendiente,
+  Pagado,
+  Enviado,
+}
+
+const opciones = Object.values(Estado); // ¿seis valores?
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué el compilador calló ante un objeto al que le falta `retries`?
+2. ¿Qué te dan `as const` y `satisfies` que no te den `as` ni una anotación?
+3. ¿Por qué un enum de tres miembros tiene seis claves?
+4. ¿Con qué se sustituye un enum, y cuándo conviene hacerlo?
+
+---
+
+## Los tipos se borran, y por eso hay varias formas de hablarle al compilador
+
+Todo lo que escribes en TypeScript para describir tipos (anotaciones, interfaces, aserciones) desaparece al
+emitir JavaScript: el navegador y Node nunca lo ven. Esa idea explica casi todo lo de esta lección, con una
+excepción que veremos al final: los enums, que sí generan código.
+
+Para esta lección usarás una sola imagen: el compilador es **un aduanero** y tu código es **una caja que
+cruza la frontera**.
+
+- Con `as` presentas una **declaración jurada**: "esto que llevo es una `Config`". El aduanero no abre la
+  caja; solo comprueba que lo que dices no sea absurdo.
+- Con una **anotación** (`: Config`) el aduanero abre la caja, comprueba que cumple el formulario y escribe
+  en la caja la etiqueta *general* del formulario.
+- Con `satisfies` el aduanero también **abre y comprueba**, pero deja puesta la etiqueta *detallada* de lo
+  que realmente hay dentro.
+- Con `as const` pegas un **precinto en la etiqueta**: "estos valores no cambian". El precinto está en el
+  papel (los tipos); la mercancía física (el objeto en ejecución) sigue sin candado.
+
+## `as`: una mentira que firmas tú
+
+Una aserción de tipo (*type assertion*) le dice al compilador "sé más que tú". El manual la explica con el
+caso típico, `document.getElementById(...)`, que devuelve `HTMLElement | null`:
+
+```ts
+const lienzo = document.getElementById("principal") as HTMLCanvasElement;
+```
+
+La aserción tiene una sola comprobación: los dos tipos deben **solaparse** (uno debe ser más específico que
+el otro). Por eso `{ host: "api.local" } as Config` pasa: `Config` es un subtipo de `{ host: string }`. En
+cambio, `"42" as number` da TS2352 porque `string` y `number` no se parecen en nada.
+
+<Pregunta id="ts-asenum-as-incompleto" />
+
+<Pregunta id="ts-asenum-as-sin-solape" />
+
+Dos consecuencias que explican el ticket #1187:
+
+- `as` **no avisa de propiedades que faltan** ni de las sobrantes: `{ host: "x", otro: 1 } as Config` también
+  compila, mientras que una anotación daría error por la propiedad desconocida.
+- La aserción **se borra al emitir**. No convierte, no valida, no rellena. Si te equivocas, el error aparece
+  en ejecución, lejos de la línea que mintió.
+
+Si el solapamiento falla, la salida de emergencia es pasar por `unknown` (`valor as unknown as Config`), que
+equivale a decir al aduanero "no mires". Cuando lo veas, desconfía. La regla práctica: antes de escribir `as`,
+pregunta si puedes **demostrar** el tipo (con un `typeof`, una comprobación `in`, una función de validación) en
+lugar de **declararlo**.
+
+<Callout type="cuidado">
+
+`as` no es una conversión (como `Number("42")`), es una afirmación sobre el tipo que **no deja rastro en el
+JavaScript**. Úsala solo cuando sabes algo que el compilador no puede saber y, mejor aún, sustitúyela por una
+comprobación real.
+
+</Callout>
+
+## `as const`: literales exactos y solo lectura
+
+Cuando declaras un objeto mutable, TypeScript **ensancha** (*widening*) los literales: piensa que podrías
+reasignarlos más tarde. El manual lo ilustra con una petición:
+
+```ts
+declare function llamar(url: string, metodo: "GET" | "POST"): void;
+
+const req = { url: "https://ejemplo.com", method: "GET" };
+llamar(req.url, req.method); // error: `string` no es asignable a "GET" | "POST"
+```
+
+`as const` (disponible desde TypeScript 3.4) pide lo contrario: el tipo más estrecho posible. Los literales
+conservan su valor exacto, las propiedades pasan a `readonly` y los arrays se vuelven **tuplas de solo
+lectura**:
+
+```ts
+const req = { url: "/api", method: "GET" } as const;
+// { readonly url: "/api"; readonly method: "GET" }
+
+const dias = ["lun", "mar"] as const;
+// readonly ["lun", "mar"]
+```
+
+<Pregunta id="ts-asenum-const-tipo" />
+
+Solo se puede aplicar a literales (de cadena, número, booleano, array u objeto) o a referencias a miembros de
+un enum: `(Math.random() < 0.5 ? 0 : 1) as const` y `unNumero as const` dan TS1355.
+
+<AntesDeSeguir>
+
+TypeScript emite este JavaScript para `const config = { modo: "dev" } as const;` (los tipos se borran). ¿Qué
+imprime el código siguiente?
+
+```js
+const config = { modo: "dev" };
+config.modo = "prod";
+console.log(config.modo, Object.isFrozen(config));
+```
+
+<Respuesta>
+
+Imprime **`prod false`**. El `readonly` que pone `as const` solo existe en el tipo: en TypeScript,
+`config.modo = "prod"` daría el error TS2540, pero el JavaScript emitido no congela nada. Si necesitas
+inmutabilidad en ejecución, hay que usar `Object.freeze` (y aun así es superficial). Y como dice el manual,
+`as const` tampoco es profundo: un array mutable que metas dentro de un objeto `as const` sigue permitiendo
+`push`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ts-asenum-const-readonly" />
+
+## `satisfies`: comprobar sin perder el detalle
+
+Hasta TypeScript 4.9 tenías que elegir entre dos males. Una **anotación** comprueba pero ensancha; el manual
+lo muestra con una paleta de colores:
+
+```ts
+const rutas: Record<string, string> = { inicio: "/", perfil: "/perfil" };
+rutas.otra; // compila: Record<string, string> admite cualquier clave
+type Nombre = keyof typeof rutas; // se pierde la lista de claves
+```
+
+Un `as` conserva el detalle pero no comprueba nada. El operador `satisfies`, nuevo en 4.9, hace las dos
+cosas: **valida** que la expresión cumple el tipo y **conserva** el tipo inferido más específico.
+
+```ts
+const rutas = {
+  inicio: "/",
+  perfil: "/perfil",
+} satisfies Record<string, string>;
+
+rutas.otra; // error TS2339: la propiedad no existe
+type Nombre = keyof typeof rutas; // "inicio" | "perfil"
+```
+
+Además detecta valores del tipo equivocado (TS2322), claves sobrantes (TS2353) y claves que faltan (TS1360, «no satisface el tipo esperado»):
+
+```ts
+type Color = "rojo" | "verde" | "azul";
+
+const paleta = {
+  rojo: [255, 0, 0],
+  verde: "#00ff00",
+  azul: true, // error TS2322: `boolean` no es asignable a `string | number[]`
+} satisfies Record<Color, string | number[]>;
+```
+
+<Pregunta id="ts-asenum-satisfies-keyof" />
+
+El tipo de `satisfies` también sirve de **contexto**: los parámetros de una función dentro del objeto
+reciben tipo sin anotarlos (`{ onClick: (e) => … } satisfies Manejadores` da a `e` su tipo), y los literales
+que encajan en un literal esperado no se ensanchan.
+
+<Pregunta id="ts-asenum-satisfies-literal" />
+
+Y se combinan: `as const satisfies T` valida el objeto contra `T` **y** lo deja con literales exactos y
+`readonly`. Como `as const` produce tipos de solo lectura, el tipo `T` debe admitirlos cuando hay arrays
+(`readonly string[]`).
+
+```ts
+const rutas = {
+  inicio: "/",
+  perfil: "/perfil",
+} as const satisfies Record<string, `/${string}`>;
+// rutas.perfil es "/perfil", y una ruta sin barra inicial sería un error
+```
+
+<Callout type="clave">
+
+Tres operadores, tres compromisos distintos. **Anotación**: comprueba y ensancha. **`as`**: no comprueba y
+firma tú. **`satisfies`**: comprueba y no ensancha. Para configuración, rutas, tablas de traducción y mapas de
+constantes, `satisfies` (o `as const satisfies`) suele ser la opción correcta.
+
+</Callout>
+
+## Enums: el invitado que genera código
+
+Los enums parecen solo una forma de nombrar valores, pero son una de las pocas construcciones de TypeScript
+que **emiten código real**. Un enum numérico:
+
+```ts
+enum Estado {
+  Pendiente,
+  Pagado,
+  Enviado,
+}
+```
+
+se convierte en esto en JavaScript (lo puedes comprobar con `tsc` o con `ts.transpileModule`):
+
+```js
+var Estado;
+(function (Estado) {
+    Estado[Estado["Pendiente"] = 0] = "Pendiente";
+    Estado[Estado["Pagado"] = 1] = "Pagado";
+    Estado[Estado["Enviado"] = 2] = "Enviado";
+})(Estado || (Estado = {}));
+```
+
+Cada miembro se asigna **en las dos direcciones**: nombre → valor (`Estado.Pagado` es `1`) y valor → nombre
+(`Estado[1]` es `"Pagado"`). Es el *mapeo inverso* que documenta el manual para los enums numéricos. Eso responde
+al ticket #1192: el objeto tiene seis claves, y `Object.values(Estado)` mezcla nombres y números.
+
+<Pregunta id="ts-asenum-enum-runtime" />
+
+Los enums de cadena (`Pendiente = "pendiente"`) **no** tienen mapeo inverso, así que `Object.values` da los
+tres valores. Pero tienen su propia particularidad: son **nominales**. Con `enum R { A = "A" }`,
+`const r: R = "A"` da TS2322; hay que escribir `R.A`. Ese rigor puede ser deseable o molesto, pero implica
+que los datos que llegan de fuera (JSON, un parámetro de URL, una columna de la base de datos) no pueden
+asignarse al enum sin convertirlos antes.
+
+También hay trampas de tipado. En la versión instalada, un literal numérico fuera del enum se rechaza, pero un
+valor `number` cualquiera sí se acepta (por eso el enum no garantiza nada sobre datos de ejecución):
+
+<Pregunta id="ts-asenum-enum-99" />
+
+### `const enum`, `isolatedModules` y los transpiladores
+
+Un `const enum` promete evitar el objeto en ejecución: `tsc` sustituye cada uso por su valor. El manual avisa de
+los problemas (valores en línea que pueden diferir de la dependencia cargada, incompatibilidad con
+`isolatedModules` en enums ambientales) y llega a recomendar no usarlos. El motivo de fondo es que un proyecto
+Next.js, Vite o esbuild transpila **cada archivo por separado**, y un transpilador así no puede sustituir un
+valor que está definido en otro archivo.
+
+<Pregunta id="ts-asenum-const-enum-isolated" />
+
+### La alternativa: un objeto `as const` y un tipo derivado
+
+El manual propone un reemplazo que "se acerca más a JavaScript": un objeto `as const` y un tipo que se extrae
+de él.
+
+```ts
+export const ESTADO = {
+  Pendiente: "pendiente",
+  Pagado: "pagado",
+  Enviado: "enviado",
+} as const;
+
+export type Estado = (typeof ESTADO)[keyof typeof ESTADO];
+// "pendiente" | "pagado" | "enviado"
+
+export const opciones = Object.values(ESTADO); // tres valores, sin mapeo inverso
+```
+
+Fíjate en que `ESTADO` y `Estado` pueden convivir con nombres parecidos: uno vive en el mundo de los valores y
+el otro en el de los tipos, igual que hace un enum. Los valores son cadenas, que es lo que viaja por JSON,
+URLs y bases de datos.
+
+<Pregunta id="ts-asenum-derivar-tipo" />
+
+Si solo necesitas una lista de valores válidos, basta un array `as const` y el índice `number`:
+
+```ts
+const ROLES = ["admin", "editor", "lector"] as const;
+type Rol = (typeof ROLES)[number]; // "admin" | "editor" | "lector"
+```
+
+Y si no necesitas recorrer los valores, una **unión de literales** pelada (`type Estado = "pendiente" |
+"pagado"`) no genera nada en el JavaScript. Es lo más simple y encaja con las props de React
+(`variante: "primaria" | "secundaria"`).
+
+| Necesidad | Opción habitual |
+|---|---|
+| Solo restringir un parámetro o una prop | Unión de literales |
+| Restringir y además recorrer los valores (selects, validación) | Array `as const` + `(typeof X)[number]`, o un objeto `as const` |
+| Nombres de miembros con valores asociados | Objeto `as const` + tipo derivado |
+| Código heredado que ya usa enums | Mantenerlos; migrar cuando haya una razón |
+
+Los enums no son "malos" en abstracto: dan un nombre que sirve como tipo y como valor sin boilerplate. El
+precio es el código que generan y que no se puede borrar sin más. Esa es justo la razón de la opción
+`erasableSyntaxOnly` (TypeScript 5.8): hace que el compilador rechace la sintaxis con efecto en ejecución, para
+que herramientas como el *type stripping* de Node.js (que ejecuta TypeScript borrando los tipos) puedan
+funcionar.
+
+<Pregunta id="ts-asenum-erasable" />
+
+<Profundiza titulo="¿Qué más prohíbe erasableSyntaxOnly?">
+
+Además de los enums, la documentación de la opción (y las notas de la versión 5.8) lista los `namespace` y
+`module` con código en ejecución, las propiedades de parámetro de las clases (`constructor(public x: number)`) y
+las asignaciones `import x = require()` y `export =`. La documentación recomienda combinarla con
+`verbatimModuleSyntax`, un tema que verás en la lección de `tsconfig`.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvamos a los tickets.
+
+**#1187.** `{ host: "api.local" } as Config` compiló porque `as` solo comprueba que los tipos se solapen, no que
+el valor esté completo. En ejecución `retries` no existe y `retries.toFixed` lanza el TypeError. El arreglo no es
+otra aserción sino una **comprobación**: una anotación (`const porDefecto: Config = { host: …, retries: 3 }`,
+que habría dado TS2741 el día del parche), `satisfies Config` si necesitas conservar el tipo estrecho, o una
+función que valide lo que llega de fuera.
+
+**#1192.** El enum numérico tiene mapeo inverso, así que `Object.values(Estado)` mezcla nombres y números. Con el
+objeto `as const` y el tipo derivado, `Object.values(ESTADO)` devuelve exactamente los tres valores, sin
+código de enum y con un tipo que acepta `"pagado"` y rechaza `"otro"`.
+
+## Práctica
+
+La tienda tiene que dejar de depender de enums y de aserciones. Cuatro ejercicios en el orden de los tickets.
+
+Primero, la migración del desplegable de estados.
+
+<Ejercicio id="ts-asenum-enum-a-objeto" />
+
+Después, las rutas de la tienda con `satisfies`.
+
+<Ejercicio id="ts-asenum-rutas-satisfies" />
+
+Ahora el parche del ticket #1187: que la configuración se valide en lugar de afirmarse.
+
+<Ejercicio id="ts-asenum-leer-config" />
+
+Y por último, la lista de roles como tupla `as const`.
+
+<Ejercicio id="ts-asenum-roles" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves el compilador como un aduanero: sabes que `as` es una declaración jurada que se borra y que no
+convierte ni valida, que una anotación comprueba pero ensancha, y que `satisfies` comprueba sin perder el tipo
+estrecho. Sabes qué le hace `as const` a un objeto o a un array (literales y `readonly`, solo en el tipo) y
+por qué no protege en ejecución. Y entiendes por qué un enum tiene seis claves, qué código emite, por qué
+`const enum` choca con los transpiladores de archivo a archivo y cómo se sustituye por un objeto `as const` con un
+tipo derivado.
+
+Te queda una pregunta natural: ¿qué interruptores del `tsconfig.json` hacen que el compilador te proteja de más
+cosas (valores `null`, índices fuera de rango, `any` implícitos)? Es el tema de la siguiente lección:
+**`tsconfig` y `strict`**.

@@ -1,0 +1,368 @@
+## Un CI en rojo y un bundle que engorda
+
+Un martes llega este ticket, escrito por alguien de tu equipo:
+
+> **#512 — "La home pesa más y el CI se pone rojo según la PR".** Desde que se mergeó "nuevo panel de
+> métricas", la página de inicio descarga bastante más JavaScript, aunque la home solo usa una función de
+> formato de fechas. Además, el CI falla en la PR #509 y nadie se pone de acuerdo: una persona dice que el
+> error es de ESLint, otra que es "de Prettier", y en la revisión llevamos tres comentarios sobre comillas
+> simples contra dobles. Y en #509 hay un `useEffect` que "da un aviso" pero el CI no se queja de él.
+
+Abres el diff y ves tres cosas. La primera, un archivo `utilidades/index.ts` que reexporta cuarenta
+funciones y un módulo de analítica que registra un listener al importarse. La segunda, un
+`useEffect(() => {...}, [])` que usa una prop dentro. La tercera, una discusión de estilo en la PR.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué hace exactamente un bundler y por qué ese `import` inocente puede inflar el paquete?
+2. ¿Por qué Vite sirve módulos sueltos en desarrollo y los empaqueta en producción? ¿Y Next.js, qué usa?
+3. ¿Qué hace ESLint, qué hace Prettier y por qué no deberían pelearse?
+4. ¿Qué es un aviso, qué es un error, y quién decide si el CI falla?
+
+---
+
+## Por qué existen los bundlers
+
+Los navegadores no tuvieron módulos durante muchos años. Para repartir un programa en varios archivos
+había que cargar varios `<script>` en el orden correcto y compartir variables globales, con todos los
+problemas que eso trae. Dos cosas cambiaron el panorama: la aparición de módulos en el propio lenguaje
+(`import` y `export`, ESM) y un ecosistema de miles de paquetes en `node_modules` que ningún navegador
+sabe encontrar por su nombre.
+
+Un **bundler** resuelve el problema práctico: partiendo de uno o varios archivos de entrada, sigue los
+`import`, encuentra todos los módulos que hacen falta y produce uno o varios archivos que el navegador
+pueda cargar de forma eficiente.
+
+## La mudanza
+
+Para esta lección usarás una sola imagen: **una mudanza**. La **entrada** es la lista de lo que te
+llevas. El bundler recorre la casa siguiendo esa lista (cada cosa que necesita otra cosa), y solo
+empaqueta lo que se puede alcanzar desde ella. Los muebles que nadie nombra se quedan en la casa: eso es
+el **tree shaking**. Las cajas se reparten en varios camiones para no cargar todo de una vez: eso es el
+**code splitting**.
+
+Un bundler hace, en esencia, cuatro cosas:
+
+| Paso | Qué hace | En la mudanza |
+|---|---|---|
+| **Resolver** | Convierte `import "react"` o `import "./util"` en un archivo concreto del disco | Encontrar dónde está cada mueble |
+| **Transformar** | Convierte cada archivo en algo que el navegador entienda: borrar tipos de TypeScript, compilar JSX, procesar CSS | Desmontar o embalar cada mueble |
+| **Empaquetar** | Une los módulos del grafo en archivos de salida, evaluando cada módulo una sola vez | Meter en cajas |
+| **Dividir** | Parte la salida en trozos (chunks) para cargarlos cuando hagan falta | Repartir en varios camiones |
+
+El grafo que recorre es un **grafo de módulos**: cada archivo es un nodo y cada `import` es una flecha.
+Cada módulo se evalúa una sola vez aunque lo importen muchos (el motor de módulos y el bundler lo
+garantizan), y las dependencias se evalúan antes que quien las importa.
+
+<AntesDeSeguir>
+
+Esta es la idea de "cada módulo se evalúa una vez", con un módulo en una URL `data:`. ¿Cuántas veces
+imprime "evaluado" y qué vale `a === b`?
+
+```js
+const url = "data:text/javascript,console.log('evaluado');export const x = 1;";
+const a = await import(url);
+const b = await import(url);
+console.log(a === b, a.x);
+```
+
+<Respuesta>
+
+Imprime `evaluado` una sola vez y después `true 1`. La segunda importación devuelve el mismo objeto de
+módulo que la primera. Por eso un bundler puede incluir un módulo una vez aunque veinte archivos lo
+importen, y por eso un módulo con efectos secundarios los ejecuta una única vez.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="tools-vite-modulo-una-vez" />
+
+### Tree shaking: dejar los muebles que nadie nombra
+
+MDN define el **tree shaking** como la eliminación de código muerto, y señala que se apoya en las
+sentencias `import` y `export` para saber qué exporta e importa cada módulo. Como los `import` y
+`export` de ESM son **estáticos** (se pueden analizar sin ejecutar el código), el bundler sabe, antes de
+ejecutar nada, qué exports usa realmente la entrada: si importas `formatDate` de un módulo que exporta
+cuarenta funciones, las otras treinta y nueve son candidatas a desaparecer.
+
+Pero fíjate en "candidatas". El tree shaking solo puede quitar lo que **puede probar que no hace nada**.
+Una función sin usar es fácil de quitar. Un módulo que, al evaluarse, registra un listener, escribe en
+una variable global o añade un polyfill, **hace algo** solo por importarse. La documentación de Rollup,
+el bundler en el que se apoyó Vite durante años, lo expresa con la opción `treeshake.moduleSideEffects`:
+vale `true` por defecto (se asume que importar un módulo puede tener efectos) y con `false` el bundler
+asume que puede saltarse la evaluación de un módulo importado si no se usa ninguno de sus bindings. En
+el ecosistema de Rollup, además, un plugin de resolución puede leer la marca `sideEffects` del
+`package.json` de un paquete para informar de esto módulo a módulo.
+
+Así se explica la mitad del ticket: el archivo de analítica registra un listener al importarse, el
+reexportador `index.ts` lo arrastra, y la home paga por una función de fechas más todo lo que el
+bundler no puede demostrar que sobra.
+
+<Pregunta id="tools-vite-efectos-secundarios" />
+
+<Callout type="clave">
+
+El tree shaking no elimina "lo que no usas": elimina "lo que no usas **y se puede probar que no hace
+nada**". Un módulo con efectos secundarios, o código que el bundler no puede analizar de forma estática,
+se queda.
+
+</Callout>
+
+### Dividir en chunks
+
+La segunda palanca es no cargar todo de golpe. Un `import()` dinámico es una frontera que el bundler
+reconoce: lo que solo se necesita tras esa llamada puede salir en un archivo aparte y cargarse bajo
+demanda. La guía de características de Vite lo muestra con `import.meta.glob`: los archivos que casan se
+cargan de forma diferida por defecto mediante `import()` dinámico y se separan en chunks distintos al
+compilar. En una app de React es la base de `lazy` y de la división por rutas, que ya verás en el módulo
+de rendimiento.
+
+---
+
+## Vite: ESM nativo en desarrollo, paquete en producción
+
+Vite nació de una queja concreta: con aplicaciones grandes, las herramientas que empaquetan todo antes de
+arrancar tardaban demasiado en iniciar y en reflejar un cambio. Su guía "¿Por qué Vite?" describe la
+solución en dos mitades.
+
+**En desarrollo**, el servidor **no empaqueta tu código**. Las dependencias de `node_modules` se
+pre-empaquetan una vez con una herramienta nativa rápida, y tu código fuente se sirve **bajo demanda como
+ESM nativo**: el navegador pide un módulo, Vite lo transforma en ese momento y lo entrega. Arrancar no
+depende del tamaño de la aplicación, porque solo se procesa lo que la página realmente pide.
+
+**En producción**, Vite **sí empaqueta**. La misma guía lo justifica: servir ESM sin empaquetar a
+producción sigue siendo ineficiente por las idas y vueltas de red de los imports anidados. El bundler de
+producción es hoy Rolldown (la guía de build habla de `build.rolldownOptions`); antes de Rolldown, Vite
+usaba Rollup para esto.
+
+<Pregunta id="tools-vite-prod-bundle" />
+
+### HMR y plugins
+
+Mientras desarrollas, Vite expone una API de **HMR** (hot module replacement) sobre ESM nativo: al
+guardar un archivo, solo se sustituye el módulo afectado, sin recargar la página. Los frameworks la
+aprovechan: la guía de Vite menciona integraciones oficiales, como React Fast Refresh, que conservan el
+estado de los componentes en la medida de lo posible.
+
+Casi todo lo demás se añade con **plugins**: para entender otro framework, otro tipo de archivo o
+transformar el código. Los plugins de cada framework suelen mantenerlos los equipos del propio framework.
+
+### Una trampa: Vite no comprueba tipos
+
+Aquí hay una sorpresa que cuesta bugs. Vite transpila TypeScript pero **no comprueba los tipos**: la
+guía asume que eso lo hace tu editor o tu proceso de build, y recomienda ejecutar `tsc --noEmit` aparte.
+Transpilar un archivo solo necesita ese archivo; comprobar tipos necesita todo el grafo. Un `vite build`
+en verde no significa "los tipos están bien".
+
+<Pregunta id="tools-vite-sin-tipos" />
+
+### Y Next.js, ¿qué usa?
+
+Este proyecto es Next.js 16 y **no tiene `vite.config`**. La documentación de Next.js incluida en la
+versión instalada dice que Turbopack, un bundler incremental escrito en Rust e integrado en Next.js, es
+el bundler por defecto, y que se puede volver a webpack con la opción `--webpack`. Esa misma página
+explica una decisión interesante: Turbopack **sí empaqueta en desarrollo**, de forma optimizada, en lugar
+de apoyarse en ESM nativo como Vite, porque en aplicaciones grandes demasiadas peticiones pueden
+ralentizar.
+
+Son dos apuestas distintas para el mismo problema. Vite encaja de maravilla en una SPA, una librería o
+un framework que lo adopte; en un proyecto Next.js, el framework trae su compilador y su bundler y tú no
+los eliges.
+
+<Pregunta id="tools-vite-next-turbopack" />
+
+<Profundiza titulo="¿Por qué se llaman 'chunks' y qué es el 'grafo'?">
+
+Un **chunk** es cada archivo de salida del bundler. Con code splitting, lo que se importa de forma
+dinámica sale en chunks aparte y los módulos que comparten varios chunks se extraen a uno común para no
+duplicarlos. El **grafo de módulos** es la estructura interna que el bundler construye al recorrer los
+`import` desde la entrada: sobre él se decide qué entra, qué se descarta y cómo se reparte en chunks. En
+los ejercicios de esta lección construirás una versión de juguete.
+
+</Profundiza>
+
+---
+
+## ESLint: el revisor que no reescribe tu código (casi)
+
+Siguiendo la mudanza: el bundler decide qué sube al camión. ESLint es quien **inspecciona las cajas antes
+de cargarlas**. Es un **linter**: analiza el código sin ejecutarlo y señala problemas (`==` en vez de
+`===`, variables sin usar, hooks de React mal usados) mediante **reglas**. Algunas reglas tienen arreglo
+automático (`eslint --fix`), pero su trabajo es **juzgar**, no maquetar.
+
+### Flat config en ESLint 9
+
+Desde ESLint 9, el archivo de configuración por defecto es `eslint.config.js` (también `.mjs` o `.cjs`; y
+variantes TypeScript con configuración adicional). Si ese archivo falta, ESLint no se pone a buscar un
+`.eslintrc`: sale con un error que dice que no encuentra un `eslint.config.(js|mjs|cjs)`. Es lo que
+ocurre al ejecutarlo sin él en el ESLint 9.39 instalado.
+
+<Pregunta id="tools-eslint-sin-flat-config" />
+
+La idea de la **flat config** es sencilla: el archivo exporta un **array de objetos**. Cada objeto puede
+declarar `files` (a qué archivos aplica), `ignores` (cuáles excluye) y `rules` (las reglas y su
+severidad). Para cada archivo que se analiza, ESLint junta los objetos que le corresponden, **en orden, y
+los posteriores ganan**. El archivo de este proyecto es un buen ejemplo:
+
+```js
+import { defineConfig, globalIgnores } from "eslint/config";
+import nextVitals from "eslint-config-next/core-web-vitals";
+import nextTs from "eslint-config-next/typescript";
+
+const eslintConfig = defineConfig([
+  ...nextVitals,
+  ...nextTs,
+  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", ".data/**"]),
+]);
+
+export default eslintConfig;
+```
+
+`...nextVitals` y `...nextTs` esparcen los objetos que ya trae `eslint-config-next` (reglas de Next, de
+React, de accesibilidad y de TypeScript). `globalIgnores` es un objeto que solo tiene `ignores`: según la
+documentación, un objeto así es un **ignore global** y se aplica a todo, esté donde esté en el array. Un
+`ignores` dentro de un objeto con `files` o `rules`, en cambio, solo excluye a ese objeto.
+
+Para comprobarlo se probó una configuración con tres objetos en el ESLint instalado. Un archivo ignorado
+globalmente no se analiza (avisa de que está ignorado), y `eslint --print-config` muestra la
+configuración efectiva de un archivo, que es la forma de dejar de adivinar cuando dos objetos se pisan.
+
+<AntesDeSeguir>
+
+Un objeto define `eqeqeq: ["error", "always"]` para todos los `.js`; otro posterior, solo para `src/**`,
+define `eqeqeq: "warn"`. ¿Qué regla efectiva tiene `src/a.js`?
+
+<Respuesta>
+
+`warn` **con la opción `always`**. Una severidad suelta cambia el nivel y conserva las opciones que la
+regla ya tuviera; para cambiar las opciones hay que repetir el array completo, por ejemplo
+`["warn", "smart"]`. Se comprobó con `eslint --print-config`, que mostró `[1, "always"]`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="tools-eslint-severidad-opciones" />
+
+La fusión por orden se puede simular con unas pocas líneas (versión simplificada, sin la regla de las
+opciones):
+
+<Pregunta id="tools-eslint-fusion-orden" />
+
+### Severidades y código de salida
+
+Cada regla tiene una de tres severidades: `"off"` (o `0`), `"warn"` (o `1`) y `"error"` (o `2`). La
+documentación de ESLint lo dice con precisión: un aviso **no afecta al código de salida**; un error hace
+que ESLint termine con código distinto de 0, que es lo que un CI interpreta como fallo. Se comprobó: un
+archivo con solo avisos terminó con salida 0.
+
+Esa es la respuesta a la cuarta pregunta del ticket. Un `useEffect` al que le falta una dependencia
+genera un **aviso** (`react-hooks/exhaustive-deps` está en `warn` en la configuración cargada de
+`eslint-config-next` 16.4.6), y un hook llamado dentro de un `if` genera un **error**
+(`react-hooks/rules-of-hooks` está en `error`). El CI solo se pone rojo por lo segundo.
+
+<Pregunta id="tools-eslint-hooks-en-ci" />
+
+<Callout type="cuidado">
+
+Un CI en verde con veinte avisos de `exhaustive-deps` no es un CI sin problemas: son posibles bugs de
+datos obsoletos (un efecto que lee un valor antiguo). Los avisos son para **leerlos**. Si un equipo decide
+que una regla importa tanto como para bloquear, la sube a `"error"`.
+
+</Callout>
+
+---
+
+## Prettier: la apariencia, sin discusión
+
+**Prettier** es un formateador con opinión: su documentación de fundamentos empieza diciendo que es
+*opinionated*. No analiza si tu código está bien; solo **lo vuelve a imprimir** con un estilo uniforme.
+Según esa misma página, Prettier "solo imprime" el código y no lo transforma, y el formato original
+importa poco con unas pocas excepciones (por ejemplo, conserva las líneas en blanco, y un objeto que
+empieza con salto de línea tras la llave se mantiene en varias líneas).
+
+Su opción `printWidth` (80 por defecto, según la página de opciones) es "más una guía que una regla": el
+valor no es el límite superior de longitud de línea, y habrá líneas más cortas y más largas.
+
+El valor de Prettier es social, no técnico. El equipo deja de hablar de comillas porque lo decide la
+herramienta, y el diff de una PR refleja cambios de lógica y no de formato.
+
+### Por qué no pelean con ESLint
+
+Pelean cuando el linter **también** tiene reglas de estilo. La guía de integración de Prettier lo dice
+así: los linters tienen reglas de calidad y de estilo; las de estilo sobran con Prettier y pueden
+chocar con él. La solución recomendada es separar los trabajos: Prettier formatea, ESLint juzga la
+calidad, y las reglas de estilo del linter se desactivan (hay configuraciones ya hechas para ello, como
+eslint-config-prettier). La misma guía señala que ejecutar Prettier dentro de ESLint con plugins es más
+lento que ejecutarlo directamente.
+
+<Pregunta id="tools-eslint-vs-prettier" />
+
+### Formato en CI y antes del commit
+
+Hay dos sitios donde se aplica, y se complementan:
+
+- **Pre-commit (local).** Un hook de git que, con herramientas como lint-staged, formatea o analiza solo
+  los archivos que van a entrar en el commit. La documentación de Prettier lo recomienda para ejecutar
+  Prettier junto a otras herramientas de calidad. Es cómodo, pero se puede saltar con
+  `git commit --no-verify` y no existe en una máquina donde no se instaló.
+- **CI (remoto).** `prettier --check .` comprueba sin tocar los archivos y termina con código 1 si
+  alguno no está formateado; `prettier --write .` reescribe los archivos. En CI se usa `--check`: un CI
+  no debería modificar el código que valida.
+
+<Pregunta id="tools-prettier-check-ci" />
+
+---
+
+## El ticket, resuelto
+
+Volvamos a #512 con lo que sabes ahora.
+
+1. **¿Por qué crece el bundle?** El archivo de analítica registra un listener al importarse, y
+   `utilidades/index.ts` reexporta cuarenta funciones. El bundler por defecto asume que importar un módulo
+   puede tener efectos, así que mantiene lo que no puede demostrar que sobra. La solución no es magia:
+   importar `formatDate` directamente de su módulo, marcar como sin efectos secundarios lo que de verdad
+   no los tiene y mover la analítica a un `import()` dinámico o a un componente cliente cargado bajo demanda.
+2. **¿Vite o Next?** Este proyecto no usa Vite: usa Turbopack. Los conceptos (grafo, tree shaking,
+   chunks, HMR) son los mismos; el nombre de la herramienta cambia.
+3. **ESLint o Prettier.** Las comillas son cosa de Prettier: se configura una vez y se deja de comentar.
+   Que un efecto lea una dependencia que no está en el array es cosa de ESLint.
+4. **Aviso contra error.** `exhaustive-deps` es un aviso en la configuración de Next y no rompe el CI;
+   `rules-of-hooks` es un error y sí lo rompe. Si el equipo quiere que el primero bloquee, lo sube a `"error"` en
+   `eslint.config.mjs`, con un objeto posterior que lo sobrescriba.
+
+---
+
+## Práctica: las herramientas, por dentro
+
+Ni Vite, ni ESLint, ni Prettier se pueden instalar en el sandbox del runner, así que **modelas sus
+decisiones** con código propio. Es una simplificación declarada en cada enunciado: lo que aprendes es la
+lógica, no la implementación real.
+
+Empieza por el corazón del ticket: qué entra y qué se descarta en un paquete.
+
+<Ejercicio id="tools-tree-shaking-grafo" />
+
+Ahora la flat config: qué reglas acaban aplicándose a cada archivo cuando varios objetos se pisan.
+
+<Ejercicio id="tools-eslint-resolver-config" />
+
+Y para cerrar, una de esas reglas que se automatizan para no discutir en las PRs: el orden de los imports.
+
+<Ejercicio id="tools-ordenar-imports" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un bundler como una mudanza: sabes decir que resuelve, transforma, empaqueta y divide; por qué
+el tree shaking solo quita lo que puede probar que no hace nada; por qué Vite sirve ESM nativo mientras
+programas y empaqueta para producción; que no comprueba tipos; y que Next.js 16 usa Turbopack en lugar de
+Vite. Del lado de la calidad, sabes que ESLint juzga y Prettier maqueta, cómo se fusionan los objetos de
+una flat config, qué diferencia un aviso de un error en el código de salida y dónde tiene sentido
+comprobar el formato.
+
+Queda una pieza que da seguridad para todo lo anterior: **comprobar que el código hace lo que dice**.
+Lint y formato no ejecutan nada; solo un test lo hace. Y cuando un test o la producción fallan, hace
+falta saber mirar dentro. Es la siguiente lección: **Vitest y depuración**.

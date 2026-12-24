@@ -41,7 +41,23 @@ import { responsiveYVariables } from "./html-css-accesibilidad/responsive-y-vari
 /**
  * Registro de lecciones. Cada lección vive en
  * src/content/lessons/<slug-del-módulo>/<slug>/ con leccion.mdx + leccion.ts.
- */
+ */import { queEsTsYTiposBasicos } from "./typescript-fundamentos/que-es-ts-y-tipos-basicos/leccion";
+import { inferenciaYFunciones } from "./typescript-fundamentos/inferencia-y-funciones/leccion";
+import { objetosEInterfaces } from "./typescript-fundamentos/objetos-e-interfaces/leccion";
+import { unionesYNarrowing } from "./typescript-fundamentos/uniones-y-narrowing/leccion";
+import { asConstSatisfiesYEnums } from "./typescript-fundamentos/as-const-satisfies-y-enums/leccion";
+import { tsconfigYStrict } from "./typescript-fundamentos/tsconfig-y-strict/leccion";
+import { genericosYUtilityTypes } from "./typescript-avanzado/genericos-y-utility-types/leccion";
+import { keyofTypeofYMappedTypes } from "./typescript-avanzado/keyof-typeof-y-mapped-types/leccion";
+import { condicionalesYTemplateLiteralTypes } from "./typescript-avanzado/condicionales-y-template-literal-types/leccion";
+import { unionesDiscriminadasYTypeGuards } from "./typescript-avanzado/uniones-discriminadas-y-type-guards/leccion";
+import { zodYDatosExternos } from "./typescript-avanzado/zod-y-datos-externos/leccion";
+import { archivosDeDeclaracion } from "./typescript-avanzado/archivos-de-declaracion/leccion";
+import { viteEslintYPrettier } from "./tooling-profesional/vite-eslint-y-prettier/leccion";
+import { vitestYDepuracion } from "./tooling-profesional/vitest-y-depuracion/leccion";
+import { dependenciasYVariablesDeEntorno } from "./tooling-profesional/dependencias-y-variables-de-entorno/leccion";
+import { ciConGithubActions } from "./tooling-profesional/ci-con-github-actions/leccion";
+
 export const lessons: readonly LessonDef[] = [
   tiposYCoercion,
   cortocircuitoYControl,
@@ -81,6 +97,22 @@ export const lessons: readonly LessonDef[] = [
   asyncAwait,
   fetchYCancelacion,
   raceConditionsYDebounce,
+  queEsTsYTiposBasicos,
+  inferenciaYFunciones,
+  objetosEInterfaces,
+  unionesYNarrowing,
+  asConstSatisfiesYEnums,
+  tsconfigYStrict,
+  genericosYUtilityTypes,
+  keyofTypeofYMappedTypes,
+  condicionalesYTemplateLiteralTypes,
+  unionesDiscriminadasYTypeGuards,
+  zodYDatosExternos,
+  archivosDeDeclaracion,
+  viteEslintYPrettier,
+  vitestYDepuracion,
+  dependenciasYVariablesDeEntorno,
+  ciConGithubActions,
 ];
 
 /**
@@ -88,7 +120,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06"];
+export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);

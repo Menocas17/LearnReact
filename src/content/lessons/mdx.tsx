@@ -28,6 +28,22 @@ import FuncionesPurasYOrdenSuperior from "./funcional-y-patrones/funciones-puras
 import ComposicionYCurrying from "./funcional-y-patrones/composicion-y-currying/leccion.mdx";
 import MemoizacionYComplejidad from "./funcional-y-patrones/memoizacion-y-complejidad/leccion.mdx";
 import ObserverYFactory from "./funcional-y-patrones/observer-y-factory/leccion.mdx";
+import QueEsTsYTiposBasicos from "./typescript-fundamentos/que-es-ts-y-tipos-basicos/leccion.mdx";
+import InferenciaYFunciones from "./typescript-fundamentos/inferencia-y-funciones/leccion.mdx";
+import ObjetosEInterfaces from "./typescript-fundamentos/objetos-e-interfaces/leccion.mdx";
+import UnionesYNarrowing from "./typescript-fundamentos/uniones-y-narrowing/leccion.mdx";
+import AsConstSatisfiesYEnums from "./typescript-fundamentos/as-const-satisfies-y-enums/leccion.mdx";
+import TsconfigYStrict from "./typescript-fundamentos/tsconfig-y-strict/leccion.mdx";
+import GenericosYUtilityTypes from "./typescript-avanzado/genericos-y-utility-types/leccion.mdx";
+import KeyofTypeofYMappedTypes from "./typescript-avanzado/keyof-typeof-y-mapped-types/leccion.mdx";
+import CondicionalesYTemplateLiteralTypes from "./typescript-avanzado/condicionales-y-template-literal-types/leccion.mdx";
+import UnionesDiscriminadasYTypeGuards from "./typescript-avanzado/uniones-discriminadas-y-type-guards/leccion.mdx";
+import ZodYDatosExternos from "./typescript-avanzado/zod-y-datos-externos/leccion.mdx";
+import ArchivosDeDeclaracion from "./typescript-avanzado/archivos-de-declaracion/leccion.mdx";
+import ViteEslintYPrettier from "./tooling-profesional/vite-eslint-y-prettier/leccion.mdx";
+import VitestYDepuracion from "./tooling-profesional/vitest-y-depuracion/leccion.mdx";
+import DependenciasYVariablesDeEntorno from "./tooling-profesional/dependencias-y-variables-de-entorno/leccion.mdx";
+import CiConGithubActions from "./tooling-profesional/ci-con-github-actions/leccion.mdx";
 import HttpYElNavegador from "./web-y-herramientas/http-y-el-navegador/leccion.mdx";
 import DevtoolsYTerminal from "./web-y-herramientas/devtools-y-terminal/leccion.mdx";
 import GitYGithub from "./web-y-herramientas/git-y-github/leccion.mdx";
@@ -68,6 +84,22 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "funcional-y-patrones/composicion-y-currying": () => <ComposicionYCurrying />,
   "funcional-y-patrones/memoizacion-y-complejidad": () => <MemoizacionYComplejidad />,
   "funcional-y-patrones/observer-y-factory": () => <ObserverYFactory />,
+  "typescript-fundamentos/que-es-ts-y-tipos-basicos": () => <QueEsTsYTiposBasicos />,
+  "typescript-fundamentos/inferencia-y-funciones": () => <InferenciaYFunciones />,
+  "typescript-fundamentos/objetos-e-interfaces": () => <ObjetosEInterfaces />,
+  "typescript-fundamentos/uniones-y-narrowing": () => <UnionesYNarrowing />,
+  "typescript-fundamentos/as-const-satisfies-y-enums": () => <AsConstSatisfiesYEnums />,
+  "typescript-fundamentos/tsconfig-y-strict": () => <TsconfigYStrict />,
+  "typescript-avanzado/genericos-y-utility-types": () => <GenericosYUtilityTypes />,
+  "typescript-avanzado/keyof-typeof-y-mapped-types": () => <KeyofTypeofYMappedTypes />,
+  "typescript-avanzado/condicionales-y-template-literal-types": () => <CondicionalesYTemplateLiteralTypes />,
+  "typescript-avanzado/uniones-discriminadas-y-type-guards": () => <UnionesDiscriminadasYTypeGuards />,
+  "typescript-avanzado/zod-y-datos-externos": () => <ZodYDatosExternos />,
+  "typescript-avanzado/archivos-de-declaracion": () => <ArchivosDeDeclaracion />,
+  "tooling-profesional/vite-eslint-y-prettier": () => <ViteEslintYPrettier />,
+  "tooling-profesional/vitest-y-depuracion": () => <VitestYDepuracion />,
+  "tooling-profesional/dependencias-y-variables-de-entorno": () => <DependenciasYVariablesDeEntorno />,
+  "tooling-profesional/ci-con-github-actions": () => <CiConGithubActions />,
   "web-y-herramientas/http-y-el-navegador": () => <HttpYElNavegador />,
   "web-y-herramientas/devtools-y-terminal": () => <DevtoolsYTerminal />,
   "web-y-herramientas/git-y-github": () => <GitYGithub />,

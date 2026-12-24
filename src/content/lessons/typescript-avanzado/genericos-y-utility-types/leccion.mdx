@@ -1,0 +1,444 @@
+## Un `any` que se cuela en producción
+
+Un martes llega este ticket de un proyecto Next.js con panel de pedidos:
+
+> **#913 — "El detalle de pedido muestra `NaN €` y nadie lo vio venir".** Tras renombrar el
+> campo `total` a `importe` en la API, el panel mostró `NaN €` en producción durante un día. El
+> compilador no avisó de nada. Además, el formulario de edición de pedidos tiene su propia copia
+> del tipo `Pedido` escrita a mano, y alguien añadió `moneda` al modelo pero no al formulario.
+
+Abres el código y encuentras dos piezas que cualquiera habría escrito con prisa:
+
+```ts
+async function fetchJson(url: string): Promise<any> {
+  const res = await fetch(url);
+  return res.json();
+}
+
+// En un componente: ¿qué tipo tiene `pedido`? any.
+const pedido = await fetchJson("/api/pedidos/7");
+pedido.total.toFixed(2); // compila... aunque el campo ya no exista
+```
+
+y, en otro archivo:
+
+```ts
+interface Pedido {
+  id: number;
+  cliente: string;
+  importe: number;
+  moneda: "EUR" | "USD";
+}
+
+// Copiado a mano del anterior hace seis meses. Se quedó sin `moneda`.
+interface PedidoFormulario {
+  cliente: string;
+  importe: number;
+}
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo escribes una función que sirva para cualquier tipo **sin** perder el tipo, como hace `any`?
+2. ¿Cómo limitas lo que acepta (`extends`) y cuándo un parámetro de tipo **sobra**?
+3. ¿Cómo derivas `PedidoFormulario` de `Pedido` en vez de copiarlo?
+4. ¿Por qué `Omit` sobre una unión se comporta de una forma tan rara?
+
+---
+
+## Por qué existen los genéricos
+
+En JavaScript una función como `primero(items)` sirve para cualquier array. En TypeScript tienes que
+decidir qué dices del tipo: si escribes `any`, la función sigue sirviendo para todo, pero **el compilador
+deja de comprobar** lo que sale de ella (es lo que ocurrió con `pedido.total`). Si escribes `number[]`,
+la comprobación vuelve, pero la función ya solo sirve para números.
+
+La salida es la que otros lenguajes con tipos estáticos también adoptaron: **parámetros de tipo**.
+Una función se escribe una vez y deja un **hueco** que se rellena en cada uso. El manual de TypeScript lo
+describe así: una variable de tipo «captura» el tipo que le pasa quien llama y puedes reutilizarlo en
+el resto de la firma.
+
+## El molde con huecos
+
+Para esta lección usarás una sola imagen: un tipo genérico es un **molde con huecos**. Cada vez que lo
+usas, rellenas los huecos y obtienes una pieza concreta. Los **utility types** son los moldes de la casa:
+vienen incluidos en el propio lenguaje, en el archivo `lib.es5.d.ts`, y puedes abrirlos y leerlos.
+
+Una advertencia que la imagen no recoge sola: los moldes **solo existen mientras compila el compilador**.
+Cuando TypeScript genera el JavaScript, los tipos se borran. Nada de lo que hagas con genéricos añade
+una sola línea al programa que se ejecuta.
+
+```ts
+function primero<T>(items: T[]): T {
+  return items[0];
+}
+
+const a = primero([1, 2, 3]); // T = number  → a: number
+const b = primero(["x", 1]);  // T = string | number → b: string | number
+```
+
+`T` es el hueco. No escribiste `primero<number>(...)`: el compilador **infirió** el argumento de tipo a
+partir de lo que le pasaste. Puedes escribirlo explícitamente (`primero<number>([1, 2, 3])`) y casi
+nunca hace falta.
+
+<Pregunta id="genericos-inferencia-argumento" />
+
+<AntesDeSeguir>
+
+¿Compila esta llamada?
+
+```ts
+function par<T>(a: T, b: T): T[] {
+  return [a, b];
+}
+
+par(1, "a");
+```
+
+<Respuesta>
+
+**No compila** (TS2345). `T` tiene que ser un solo tipo que valga para los dos argumentos, y el compilador
+lo infiere del primero: `number`. Entonces `"a"` no cabe. Si de verdad quieres mezclar, lo dices tú:
+`par<string | number>(1, "a")`. El manual lo muestra con un ejemplo parecido: inferir bien no siempre es
+posible y a veces hay que indicar el argumento de tipo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Restricciones: el perfil del hueco
+
+Un hueco sin más acepta cualquier pieza, y por eso dentro de la función no puedes asumir nada: el
+compilador solo sabe que `T` es «algo». Si necesitas que tenga cierta forma, pones una **restricción**
+con `extends`:
+
+```ts
+function masLargo<T extends { length: number }>(a: T, b: T) {
+  return a.length >= b.length ? a : b;
+}
+
+masLargo([1, 2], [1, 2, 3]); // number[]
+masLargo("hola", "adiós");   // "hola" | "adiós"
+masLargo(10, 100);           // error TS2345: number no tiene length
+```
+
+`extends` aquí no es herencia de clases: significa «`T` debe ser asignable a este tipo». Es el perfil del
+hueco: encajan strings y arrays porque ambos tienen una propiedad `length` numérica. Fíjate además en lo
+que **no** pierdes: la función devuelve `T`, no `{ length: number }`. Para `"hola"` y `"adiós"`, `T` se
+infiere como el tipo literal de cada uno y el resultado es `"hola" | "adiós"`.
+
+<Pregunta id="genericos-restriccion-extends" />
+
+### Tipos genéricos: interfaces, clases y valores por defecto
+
+Los huecos no son solo de funciones. Una interfaz o un alias pueden tenerlos, y entonces el parámetro de
+tipo pertenece al tipo entero:
+
+```ts
+interface Respuesta<T = unknown> {
+  data: T;
+  status: number;
+}
+
+const r1: Respuesta<number> = { data: 42, status: 200 };
+const r2: Respuesta = { data: 42, status: 200 }; // T = unknown (el valor por defecto)
+```
+
+El `= unknown` es un **valor por defecto**: si no escribes el argumento de tipo, se usa ese. Las reglas del
+manual: un parámetro con valor por defecto es opcional, los obligatorios no pueden ir después de los
+opcionales y el valor por defecto debe cumplir la restricción. Un detalle que despista: una anotación
+como `const r2: Respuesta` **no infiere** `T` mirando el valor; usa el valor por defecto.
+
+<Pregunta id="genericos-parametro-por-defecto" />
+
+Las clases también pueden ser genéricas, y funcionan igual: el hueco se pone tras el nombre de la clase.
+
+```ts
+class Caja<T> {
+  constructor(public contenido: T) {}
+  mapear<U>(fn: (valor: T) => U): Caja<U> {
+    return new Caja(fn(this.contenido));
+  }
+}
+
+const n = new Caja(21).mapear((x) => x * 2); // Caja<number>
+const s = new Caja("hola").mapear((x) => x.length); // Caja<number>
+```
+
+Hay `T` (de la clase, fijo para cada instancia) y `U` (de un método, que se infiere de lo que devuelva
+`fn`). Una limitación documentada: los miembros `static` de una clase no pueden usar el parámetro de
+tipo de la clase, porque ese parámetro pertenece a las instancias.
+
+---
+
+## La regla de las dos apariciones
+
+Los parámetros de tipo no son gratis: cada uno es un hueco más que quien lee la firma tiene que
+entender y que quien llama puede equivocarse al rellenar. El manual de TypeScript da tres consejos para
+escribir buenas funciones genéricas. El más útil de recordar es este:
+
+<Callout type="clave">
+
+Los parámetros de tipo sirven para **relacionar** los tipos de varios valores (dos argumentos entre sí, o
+la entrada con la salida). Si un parámetro de tipo aparece **en un solo sitio** de la firma, no está
+relacionando nada: replantéate si lo necesitas.
+
+</Callout>
+
+```ts
+// Sobra: T solo aparece una vez y el retorno es void.
+function registrar<T extends string>(items: T[]): void { /* … */ }
+
+// Equivalente, más simple. Acepta exactamente los mismos argumentos.
+function registrar(items: string[]): void { /* … */ }
+```
+
+Los otros dos consejos del manual encajan con esa regla. **Usa menos parámetros de tipo**: si un
+`Func extends (arg: Type) => boolean` no relaciona dos valores, es solo ruido. Y **empuja los parámetros
+de tipo hacia abajo**: `function primero<T>(arr: T[])` devuelve `T`, mientras que
+`function primero<T extends any[]>(arr: T)` devuelve `any`, porque al evaluar `arr[0]` el compilador usa
+la restricción en vez de «esperar» al tipo concreto de cada llamada.
+
+<Pregunta id="genericos-dos-apariciones" />
+
+<Profundiza titulo="¿Y `fetchJson<T>(url): Promise<T>`? Un genérico que parece relacionar y no relaciona">
+
+Es el parche típico para el ticket #913:
+
+```ts
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  return res.json() as Promise<T>;
+}
+
+const pedido = await fetchJson<Pedido>("/api/pedidos/7");
+```
+
+Mejora el panel: `pedido.total` ahora falla porque `Pedido` no tiene `total`. Pero fíjate en dónde
+aparece `T`: **una sola vez**, en el retorno, y nada de lo que entra se relaciona con él. Es una
+afirmación («te prometo que esto es un `Pedido`»), no una relación: si la API devuelve otra cosa, el
+compilador no se entera, porque el JSON se creó en tiempo de ejecución. Los tipos se borran, así que no
+pueden comprobar datos externos. Esa comprobación hay que hacerla en ejecución; en este módulo la verás
+con Zod.
+
+</Profundiza>
+
+---
+
+## Los moldes de la casa: utility types
+
+Volvamos al `PedidoFormulario` copiado a mano. Una copia es una promesa de mantenimiento que nadie cumple.
+TypeScript trae moldes para derivar un tipo de otro y los define en `lib.es5.d.ts`. Estos son los seis
+básicos tal como aparecen en la versión instalada (TypeScript 5.9.3):
+
+```ts
+type Partial<T> = {
+    [P in keyof T]?: T[P];
+};
+
+type Required<T> = {
+    [P in keyof T]-?: T[P];
+};
+
+type Readonly<T> = {
+    readonly [P in keyof T]: T[P];
+};
+
+type Pick<T, K extends keyof T> = {
+    [P in K]: T[P];
+};
+
+type Record<K extends keyof any, T> = {
+    [P in K]: T;
+};
+
+type Omit<T, K extends keyof any> = Pick<T, Exclude<keyof T, K>>;
+```
+
+No hace falta entender todavía esa sintaxis de corchetes (los **tipos mapeados** son el tema de la
+siguiente lección): basta saber que son moldes con huecos como los de arriba, y que `Omit` está
+construido con otros dos.
+
+| Utility | Qué hace |
+|---|---|
+| `Partial<T>` | todas las propiedades de `T` pasan a opcionales |
+| `Required<T>` | todas pasan a obligatorias |
+| `Readonly<T>` | todas pasan a `readonly` |
+| `Pick<T, K>` | solo las propiedades `K` |
+| `Omit<T, K>` | todas menos las propiedades `K` |
+| `Record<K, V>` | un objeto con una propiedad de tipo `V` por cada clave de `K` |
+
+Con ellos, el formulario del ticket queda así, y si alguien añade un campo a `Pedido`, el formulario lo
+hereda sin tocarlo:
+
+```ts
+type PedidoNuevo = Omit<Pedido, "id">;          // no se envía el id al crear
+type PedidoCambios = Partial<PedidoNuevo>;      // PATCH: cualquier subconjunto
+type PedidoResumen = Pick<Pedido, "id" | "cliente">;
+```
+
+<Pregunta id="utility-partial-llamadas" />
+
+### Record: una entrada por clave
+
+`Record<K, V>` es la forma de decir «un valor de tipo `V` por cada miembro de la unión `K`», y esa
+exhaustividad es su gran ventaja: si añades `"invitado"` a una unión `Rol`, todo `Record<Rol, …>` del
+proyecto deja de compilar hasta que lo completes.
+
+<Pregunta id="utility-record-clave-faltante" />
+
+### Readonly es superficial (y no existe en ejecución)
+
+`Readonly<T>` solo marca como `readonly` las propiedades del primer nivel, y solo para el compilador. El
+manual de TypeScript lo dice sin rodeos: `readonly` no cambia nada en ejecución y no implica que el
+contenido sea inmutable; solo impide reescribir esa propiedad.
+
+<Pregunta id="utility-readonly-superficial" />
+
+Si quieres que el motor lo imponga en ejecución, necesitas otra cosa: `Object.freeze`. Y también es
+superficial.
+
+<Pregunta id="utility-freeze-vs-readonly" />
+
+---
+
+## Moldes que filtran y que leen funciones
+
+Otro grupo trabaja con uniones y con funciones. Sus definiciones reales:
+
+```ts
+type Exclude<T, U> = T extends U ? never : T;
+type Extract<T, U> = T extends U ? T : never;
+type NonNullable<T> = T & {};
+type Parameters<T extends (...args: any) => any> = T extends (...args: infer P) => any ? P : never;
+type ReturnType<T extends (...args: any) => any> = T extends (...args: any) => infer R ? R : any;
+```
+
+`Exclude` y `Extract` filtran los miembros de una unión; `Parameters` y `ReturnType` leen la firma de
+una función. Usan **tipos condicionales** (`T extends U ? X : Y`) e `infer`, un concepto del que se ocupa
+otra lección del módulo; por ahora basta saber qué hacen.
+
+<AntesDeSeguir>
+
+¿Qué tipos resultan?
+
+```ts
+type A = Exclude<"a" | "b" | "c", "a" | "c">;
+type B = Extract<string | number | (() => void), Function>;
+type C = NonNullable<string | null | undefined>;
+```
+
+<Respuesta>
+
+`A` es `"b"` (se quitan los miembros asignables a `"a" | "c"`), `B` es `() => void` (solo la función es
+asignable a `Function`) y `C` es `string`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+`NonNullable<T>` está definido como `T & {}`. No siempre fue así: hasta TypeScript 4.8 era el tipo
+condicional `T extends null | undefined ? never : T`, y la intersección con `{}` se adoptó porque se
+simplifica mejor.
+
+<Pregunta id="utility-nonnullable-definicion" />
+
+### ReturnType y Awaited: el tipo sin escribirlo
+
+Para tipar «lo que devuelve esta función» sin repetirlo a mano, combinas `typeof` (que convierte un
+valor en su tipo, más en la siguiente lección) con `ReturnType`. Y como una función `async` devuelve
+una promesa, `Awaited` hace lo que haría `await`: desenvuelve la promesa, también si hay promesas
+dentro de promesas.
+
+```ts
+async function cargarPedido(id: number) {
+  return { id, cliente: "Ana", importe: 40 };
+}
+
+type Pedido = Awaited<ReturnType<typeof cargarPedido>>;
+// { id: number; cliente: string; importe: number }
+type Args = Parameters<typeof cargarPedido>;
+// [id: number]
+```
+
+<Pregunta id="utility-returntype-awaited" />
+
+---
+
+## La trampa de Omit con uniones
+
+Hasta aquí, `Omit` ha funcionado como esperabas porque `Pedido` es un tipo de objeto simple. Con una
+**unión** el resultado sorprende. Mira la definición: `Omit<T, K>` es `Pick<T, Exclude<keyof T, K>>`. Y
+`keyof` sobre una unión da solo las claves que tienen **todos** los miembros.
+
+<Pregunta id="utility-omit-union" />
+
+Para uniones como `Evento` necesitas un `Omit` que se aplique a cada miembro por separado. Se escribe con
+un tipo condicional, que se **distribuye** sobre las uniones:
+
+```ts
+type OmitDistribuido<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
+
+type SinTipo = OmitDistribuido<Evento, "tipo">;
+// Omit<{ tipo: "click"; … }, "tipo"> | Omit<{ tipo: "tecla"; … }, "tipo">
+```
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #913, con las cuatro preguntas.
+
+**1. ¿Una función para cualquier tipo sin perder el tipo?** Con un parámetro de tipo: `primero<T>(items: T[]): T`.
+El compilador infiere `T` en cada llamada y el resultado conserva su tipo; `any` lo habría tirado a la
+basura. Para `fetchJson<T>` sirve de promesa, no de prueba: ayuda a que `pedido.total` falle, pero no
+valida lo que llega por la red.
+
+**2. ¿Restringir y cuándo sobra?** Con `extends` pones el perfil del hueco (`T extends { length: number }`)
+y dentro de la función puedes usar esa forma. Y un parámetro que aparece una sola vez en la firma, sin
+relacionar nada, casi siempre sobra.
+
+**3. ¿Derivar `PedidoFormulario`?** `Omit<Pedido, "id">` para crear y `Partial<Omit<Pedido, "id">>`
+para editar. Cuando alguien añadió `moneda` al modelo, el formulario la habría heredado automáticamente
+y el desajuste del ticket no habría ocurrido.
+
+**4. ¿Por qué `Omit` rarito con uniones?** Porque `keyof` de una unión solo conserva las claves comunes y
+`Omit` no se distribuye. Con `OmitDistribuido` cada miembro de la unión se trata por separado.
+
+---
+
+## Práctica: de las promesas del ticket a tipos que protegen
+
+Cuatro ejercicios, de la historia al tipo. Los tests usan el compilador real de TypeScript en el
+navegador, así que lo que ves es lo que dice `tsc`.
+
+El historial de pantallas del ticket era un `any[]`. Conviértelo en una pila genérica.
+
+<Ejercicio id="genericos-stack" />
+
+El panel de pedidos agrupa por estado. Escribe el `groupBy` genérico cuyo tipo de resultado se infiere solo.
+
+<Ejercicio id="genericos-group-by" />
+
+Ahora el formulario: deriva sus tipos de `Usuario` y de las funciones en vez de copiarlos.
+
+<Ejercicio id="utility-derivar-tipos" />
+
+Y para terminar, un truco muy útil en la práctica: `// @ts-expect-error` falla si la línea siguiente **no** es
+un error. Endurece los tipos hasta que los tres errores esperados lo sean de verdad.
+
+<Ejercicio id="utility-endurecer-tipos" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un tipo genérico como un molde con huecos: sabes decir qué es el parámetro de tipo, cómo se
+infiere a partir de los argumentos, cómo lo limitas con `extends`, qué aporta un valor por defecto y por
+qué a veces un parámetro de tipo sobra. Sabes también leer los moldes de la casa en `lib.es5.d.ts`,
+elegir entre `Partial`, `Pick`, `Omit` y `Record` según lo que quieras derivar, usar `ReturnType` y
+`Awaited` para no repetir tipos, y por qué `Readonly` y `Omit` tienen los límites que tienen.
+
+Te queda una pregunta: los moldes que acabas de usar tienen una sintaxis misteriosa
+(`[P in keyof T]: T[P]`). ¿Qué significa `keyof`, qué hace `typeof` en un tipo y cómo se escribe uno
+mismo `Pick` o `Partial`? Es la siguiente lección: **`keyof`, `typeof`, tipos indexados y tipos mapeados**.
