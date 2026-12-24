@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/current-user";
 import { getConceptStatuses } from "@/lib/data/progress";
 import { lessonsForModule } from "@/content/lessons";
 import { moduleCounts } from "@/lib/progress/summary";
+import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { StatusDot, StatusLegend, statusLabel } from "@/components/status";
 
@@ -38,8 +39,18 @@ async function ConceptMap() {
   const user = await getCurrentUser();
   const statuses = await getConceptStatuses(user.id);
 
+  const evaluated = modules.some((m) => m.concepts.some((c) => statuses.has(c.id)));
+
   return (
     <div className="space-y-8">
+      {!evaluated && (
+        <Card className="flex flex-col gap-3 border-primary/40 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm">Aún no hay conceptos evaluados: haz el diagnóstico y el mapa se rellenará solo.</p>
+          <Link href="/diagnostico" className={buttonClasses("primary", "w-full shrink-0 sm:w-auto")}>
+            Hacer el diagnóstico
+          </Link>
+        </Card>
+      )}
       {blocks.map((block) => (
         <section key={block.id} className="space-y-3">
           <h2 className="text-lg font-semibold">
@@ -66,7 +77,7 @@ async function ConceptMap() {
                           {m.number}. {m.title}
                         </Link>
                         <span className="shrink-0 text-xs text-muted">
-                          {counts.dominado}/{total}
+                          {counts.dominado}/{total} dominados
                         </span>
                       </div>
                       <p className="text-xs text-muted">
@@ -90,7 +101,7 @@ async function ConceptMap() {
                       )}
                     </div>
                     <details className="group">
-                      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1 text-sm text-primary">
+                      <summary className="flex min-h-11 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:min-h-9 list-none items-center gap-1 text-sm text-primary">
                         <span aria-hidden className="transition-transform group-open:rotate-90">›</span>
                         Ver conceptos
                       </summary>

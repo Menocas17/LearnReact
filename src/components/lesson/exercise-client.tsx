@@ -27,6 +27,8 @@ export function ExerciseClient({ id, title, instructions, starter, tests, hints,
   const [hintCount, setHintCount] = useState(0);
   const [solution, setSolution] = useState<Record<string, string> | null>(null);
   const [pending, startTransition] = useTransition();
+  const [confirming, setConfirming] = useState(false);
+  const [solutionError, setSolutionError] = useState(false);
 
   return (
     <section className="not-prose space-y-4 rounded-lg border border-border bg-card p-4 sm:p-5">
@@ -43,33 +45,63 @@ export function ExerciseClient({ id, title, instructions, starter, tests, hints,
 
       <ExerciseSandbox id={id} starter={starter} tests={tests} />
 
-      {hintCount > 0 && (
-        <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
-          {hints.slice(0, hintCount).map((hint) => (
-            <li key={hint}>{hint}</li>
-          ))}
-        </ol>
-      )}
+      <div aria-live="polite">
+        {hintCount > 0 && (
+          <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
+            {hints.slice(0, hintCount).map((hint, i) => (
+              <li key={hint}>
+                <span className="sr-only">Pista {i + 1}: </span>
+                {hint}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         {hintCount < hints.length && (
           <Button variant="secondary" onClick={() => setHintCount((n) => n + 1)}>
-            {hintCount === 0 ? "Ver una pista" : "Otra pista"}
+            {hintCount === 0 ? "Ver una pista" : `Otra pista (${hintCount}/${hints.length})`}
           </Button>
         )}
-        {!solution && (
-          <Button
-            variant="ghost"
-            disabled={pending}
-            onClick={() => {
-              if (!window.confirm("¿Seguro? Intenta resolverlo antes; ver la solución no cuenta como aprobado.")) return;
-              startTransition(async () => setSolution(await revealSolution(id)));
-            }}
-          >
+        {!solution && !confirming && (
+          <Button variant="ghost" disabled={pending} onClick={() => setConfirming(true)}>
             Ver solución
           </Button>
         )}
       </div>
+
+      {!solution && confirming && (
+        <div role="group" aria-label="Confirmar ver la solución" className="space-y-3 rounded-md border border-border bg-subtle p-3 text-sm">
+          <p>Intenta resolverlo antes: ver la solución no cuenta como aprobado. ¿Mostrarla igualmente?</p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  setSolutionError(false);
+                  try {
+                    setSolution(await revealSolution(id));
+                  } catch {
+                    setSolutionError(true);
+                  }
+                })
+              }
+            >
+              {pending ? "Cargando…" : "Sí, mostrar solución"}
+            </Button>
+            <Button variant="ghost" autoFocus disabled={pending} onClick={() => setConfirming(false)}>
+              Seguir intentándolo
+            </Button>
+          </div>
+          {solutionError && (
+            <p role="alert" className="text-hueco">
+              No se pudo cargar la solución. Inténtalo de nuevo.
+            </p>
+          )}
+        </div>
+      )}
 
       {solution &&
         Object.entries(solution).map(([file, code]) => (
