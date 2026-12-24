@@ -11,6 +11,14 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 export const metadata: Metadata = {
   title: "LearnReact",
   description: "De los fundamentos de JavaScript a React avanzado, sin vacíos.",
+  applicationName: "LearnReact",
+  openGraph: {
+    title: "LearnReact",
+    description: "De los fundamentos de JavaScript a React avanzado, sin vacíos.",
+    siteName: "LearnReact",
+    locale: "es_ES",
+    type: "website",
+  },
 };
 
 export const viewport: Viewport = {

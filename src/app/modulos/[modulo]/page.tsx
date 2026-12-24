@@ -118,7 +118,22 @@ async function LessonDone({ lessonId }: { lessonId: string }) {
 
 async function ConceptListWithStatus({ mod }: { mod: ModuleDef }) {
   const user = await getCurrentUser();
-  return <ConceptList mod={mod} statuses={await getConceptStatuses(user.id)} />;
+  const statuses = await getConceptStatuses(user.id);
+  const evaluated = mod.concepts.some((c) => statuses.has(c.id));
+  return (
+    <div className="space-y-3">
+      {!evaluated && (
+        <p className="text-sm text-muted">
+          Aún no evaluado.{" "}
+          <Link href="/diagnostico" className="text-primary underline underline-offset-2">
+            Haz el diagnóstico
+          </Link>{" "}
+          para ver tu estado en estos conceptos.
+        </p>
+      )}
+      <ConceptList mod={mod} statuses={statuses} />
+    </div>
+  );
 }
 
 function ConceptList({ mod, statuses }: { mod: ModuleDef; statuses?: Map<string, ConceptStatus> }) {

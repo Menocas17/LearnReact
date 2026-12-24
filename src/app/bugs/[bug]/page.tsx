@@ -55,7 +55,7 @@ async function Bug({ params }: Pick<PageProps<"/bugs/[bug]">, "params">) {
               <span className="text-muted">Reportado por {bug.report.reportedBy}</span>
             </div>
             <h1 className="text-xl font-semibold">{bug.title}</h1>
-            <dl className="grid gap-3 text-sm sm:grid-cols-[10rem_1fr]">
+            <dl className="grid gap-x-4 gap-y-0.5 text-sm sm:grid-cols-[10rem_1fr] sm:gap-y-3 [&>dd]:mb-3 sm:[&>dd]:mb-0">
               <dt className="font-medium text-muted">Dónde</dt>
               <dd>{bug.report.where}</dd>
               <dt className="font-medium text-muted">Descripción</dt>

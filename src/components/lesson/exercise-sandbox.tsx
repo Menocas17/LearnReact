@@ -7,7 +7,7 @@ import {
   useSandpack,
   type SandpackFiles,
 } from "@codesandbox/sandpack-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { recordExercisePassed } from "@/app/modulos/actions";
 import { Button } from "@/components/ui/button";
 import { runInWorker } from "@/lib/test-runner/client";
@@ -42,26 +42,61 @@ export default function ExerciseSandbox({ id, starter, tests }: Props) {
     };
   }, [starterKey, testsKey]);
 
+  // Altura según el código inicial (sin un hueco enorme en ejercicios cortos).
+  const lines = Math.max(...Object.values(starter).map((code) => code.split("\n").length));
+  const editorHeight = Math.min(460, Math.max(220, lines * 21 + 70));
+
   return (
     <SandpackProvider files={files} options={options} theme="auto">
-      <SandpackLayout>
-        <SandpackCodeEditor showLineNumbers showTabs wrapContent style={{ height: 380 }} />
-      </SandpackLayout>
-      <TestPanel id={id} paths={paths} />
+      <Workspace id={id} paths={paths} editorHeight={editorHeight} />
     </SandpackProvider>
   );
 }
 
-function TestPanel({ id, paths }: { id: string; paths: string[] }) {
+function Workspace({ id, paths, editorHeight }: { id: string; paths: string[]; editorHeight: number }) {
+  const runRef = useRef<() => void>(() => {});
+  return (
+    <div
+      onKeyDown={(event) => {
+        // Ctrl/Cmd + Enter ejecuta los tests desde el editor.
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          runRef.current();
+        }
+      }}
+    >
+      <SandpackLayout>
+        <SandpackCodeEditor showLineNumbers showTabs wrapContent style={{ height: editorHeight }} />
+      </SandpackLayout>
+      <TestPanel id={id} paths={paths} runRef={runRef} />
+    </div>
+  );
+}
+
+function TestPanel({
+  id,
+  paths,
+  runRef,
+}: {
+  id: string;
+  paths: string[];
+  runRef: { current: () => void };
+}) {
   const { sandpack } = useSandpack();
   const [result, setResult] = useState<RunResult | null>(null);
   const [running, setRunning] = useState(false);
   const recorded = useRef(false);
 
   async function run() {
+    if (running) return;
     setRunning(true);
     const current = Object.fromEntries(paths.map((p) => [p, sandpack.files[p]?.code ?? ""]));
-    const next = await runInWorker(current);
+    let next: RunResult;
+    try {
+      next = await runInWorker(current);
+    } catch {
+      next = { results: [], logs: [], error: "No se pudo iniciar el ejecutor de tests. Recarga la página." };
+    }
     setResult(next);
     setRunning(false);
     const passed = next.results.filter((r) => r.passed).length;
@@ -71,21 +106,32 @@ function TestPanel({ id, paths }: { id: string; paths: string[] }) {
     }
   }
 
+  useEffect(() => {
+    runRef.current = () => void run();
+  });
+
   const passed = result?.results.filter((r) => r.passed).length ?? 0;
   const total = result?.results.length ?? 0;
   const allPassed = !!result && !result.error && total > 0 && passed === total;
 
   return (
     <div className="mt-2 space-y-3 rounded-md border border-border p-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={run} disabled={running}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button onClick={run} disabled={running} aria-keyshortcuts="Control+Enter Meta+Enter">
           {running ? "Ejecutando…" : "▶ Ejecutar tests"}
         </Button>
-        {result && (
-          <p role="status" className={allPassed ? "text-sm font-medium text-dominado" : "text-sm text-muted"}>
-            {result.error ? "Error" : `${passed}/${total} tests aprobados${allPassed ? " ✓" : ""}`}
-          </p>
-        )}
+        <p role="status" className={allPassed ? "text-sm font-medium text-dominado" : "text-sm text-muted"}>
+          {running
+            ? "Preparando y ejecutando (la primera vez tarda un poco)…"
+            : result
+              ? result.error
+                ? "Error al ejecutar"
+                : `${passed}/${total} tests aprobados${allPassed ? " ✓ ¡Resuelto!" : ""}`
+              : ""}
+        </p>
+        <kbd className="ml-auto hidden rounded border border-border px-1.5 py-0.5 font-mono text-xs text-muted sm:inline">
+          Ctrl/⌘ + Enter
+        </kbd>
       </div>
       {result?.error && (
         <pre role="alert" className="overflow-x-auto rounded bg-hueco/10 p-2 font-mono text-xs whitespace-pre-wrap">
@@ -95,9 +141,12 @@ function TestPanel({ id, paths }: { id: string; paths: string[] }) {
       {result && result.results.length > 0 && (
         <ul className="space-y-1 font-mono text-xs">
           {result.results.map((r) => (
-            <li key={r.name}>
-              <span className={r.passed ? "text-dominado" : "text-hueco"}>{r.passed ? "✓" : "✗"}</span> {r.name}
-              {r.error && <span className="block pl-4 whitespace-pre-wrap text-muted">{r.error}</span>}
+            <li key={r.name} className="[overflow-wrap:anywhere]">
+              <span className={r.passed ? "text-dominado" : "text-hueco"} aria-hidden>
+                {r.passed ? "✓" : "✗"}
+              </span>
+              <span className="sr-only">{r.passed ? "Aprobado:" : "Fallido:"}</span> {r.name}
+              {r.error && <span className="block pl-4 whitespace-pre-wrap text-foreground/70">{r.error}</span>}
             </li>
           ))}
         </ul>

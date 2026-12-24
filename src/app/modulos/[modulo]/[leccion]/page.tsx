@@ -145,7 +145,7 @@ async function Lesson({
           lessonId={lesson.id}
         />
       </article>
-      <aside>
+      <aside className="hidden xl:block xl:sticky xl:top-20 xl:self-start">
         <LessonToc headings={headings} variant="desktop" />
       </aside>
     </div>

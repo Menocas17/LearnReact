@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { modules } from "@/content/curriculum";
 import { getDiagnosticQuestion } from "@/content/diagnostic";
@@ -50,5 +51,18 @@ async function Report() {
     completedLessons: lessons,
     passedExercises: exercises,
   });
-  return <CopyReport text={text} />;
+  return (
+    <div className="space-y-4">
+      {!run && (
+        <Card className="text-sm text-muted">
+          Aún no has hecho el diagnóstico, así que el resumen está casi vacío.{" "}
+          <Link href="/diagnostico" className="text-primary underline underline-offset-2">
+            Empieza por el diagnóstico
+          </Link>
+          .
+        </Card>
+      )}
+      <CopyReport text={text} />
+    </div>
+  );
 }

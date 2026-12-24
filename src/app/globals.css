@@ -12,9 +12,9 @@
   --subtle: #f2f1ec;
   --primary: #3b5bdb;
   --primary-foreground: #ffffff;
-  --dominado: #2f9e44;
-  --fragil: #e08a00;
-  --hueco: #e03131;
+  --dominado: #237a35;
+  --fragil: #a85400;
+  --hueco: #c92a2a;
   --sin-evaluar: #a8a8a2;
   --code-bg: #f6f6f3;
 }
@@ -60,6 +60,16 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Foco visible global para cualquier elemento interactivo sin estilo propio. */
+:where(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -69,6 +79,16 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 

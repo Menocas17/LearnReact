@@ -22,11 +22,37 @@ export default function HomePage() {
         </p>
       </section>
 
+      <section aria-labelledby="como-funciona" className="space-y-3">
+        <h2 id="como-funciona" className="text-lg font-semibold">
+          Cómo funciona
+        </h2>
+        <ol className="grid gap-3 sm:grid-cols-3">
+          {[
+            ["Diagnóstico", "Responde preguntas sin buscar nada para ver qué dominas."],
+            ["Mapa", "Cada concepto queda como dominado, frágil o hueco."],
+            ["Estudio", "Sigue la ruta recomendada: lecciones, ejercicios y proyecto."],
+          ].map(([title, text], i) => (
+            <li key={title} className="flex gap-3 rounded-lg border border-border bg-card p-4">
+              <span
+                aria-hidden
+                className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-medium text-primary"
+              >
+                {i + 1}
+              </span>
+              <div className="space-y-0.5">
+                <p className="font-medium">{title}</p>
+                <p className="text-sm text-muted">{text}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
       <Suspense fallback={null}>
         <BookmarkCard />
       </Suspense>
 
-      <Suspense fallback={<Card>Cargando tu progreso…</Card>}>
+      <Suspense fallback={<Card className="min-h-36 animate-pulse bg-subtle" aria-busy>Cargando tu progreso…</Card>}>
         <NextStep />
       </Suspense>
 
@@ -53,10 +79,12 @@ export default function HomePage() {
                           <span>
                             {m.number}. {m.title}
                           </span>
-                          {lessonCount > 0 && (
+                          {lessonCount > 0 ? (
                             <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
                               {lessonCount} lecciones
                             </span>
+                          ) : (
+                            <span className="shrink-0 text-xs text-muted">Próximamente</span>
                           )}
                         </Link>
                       </li>

@@ -1,13 +1,15 @@
-import Link from "next/link";
 import { Suspense } from "react";
 import { bugs, levelLabel } from "@/content/bugs";
 import { getModuleById } from "@/content/curriculum";
 import { lessons } from "@/content/lessons";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { getPassedExercises } from "@/lib/data/progress";
-import { Card } from "@/components/ui/card";
+import type { BugLevel } from "@/content/types";
+import { BugList } from "./bug-list";
 
 export const metadata = { title: "Bugs · LearnReact" };
+
+const moduleIds = [...new Set(bugs.map((b) => b.moduleId))];
 
 export default function BugsPage() {
   return (
@@ -19,40 +21,23 @@ export default function BugsPage() {
           quedó resuelto. Si te atascas, cada bug enlaza a la lección que explica la causa.
         </p>
       </header>
-      {[...new Set(bugs.map((b) => b.moduleId))].map((moduleId) => {
-        const mod = getModuleById(moduleId);
-        const list = bugs.filter((b) => b.moduleId === moduleId);
-        return (
-          <section key={moduleId} className="space-y-3">
-            <h2 className="text-lg font-semibold">
-              Módulo {mod?.number} · {mod?.title} <span className="text-sm font-normal text-muted">({list.length})</span>
-            </h2>
-            <ol className="space-y-2">
-              {list.map((bug) => {
-                const lesson = lessons.find((l) => l.id === bug.lessonId);
-                return (
-                  <li key={bug.id}>
-                    <Card className="flex items-center justify-between gap-4 p-4">
-                      <div className="space-y-1">
-                        <Link href={`/bugs/${bug.id}`} className="font-medium hover:underline">
-                          {bug.title}
-                        </Link>
-                        <p className="text-xs text-muted">
-                          {levelLabel[bug.level]}
-                          {lesson && ` · ${lesson.title}`}
-                        </p>
-                      </div>
-                      <Suspense fallback={null}>
-                        <Solved id={bug.id} />
-                      </Suspense>
-                    </Card>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-        );
-      })}
+      <BugList
+        levels={(Object.keys(levelLabel) as BugLevel[]).map((id) => ({ id, label: levelLabel[id] }))}
+        modules={moduleIds.map((id) => ({ id, label: `Módulo ${getModuleById(id)?.number} · ${getModuleById(id)?.title}` }))}
+        rows={bugs.map((bug) => ({
+          id: bug.id,
+          title: bug.title,
+          level: bug.level,
+          levelLabel: levelLabel[bug.level],
+          moduleId: bug.moduleId,
+          lessonTitle: lessons.find((l) => l.id === bug.lessonId)?.title,
+          solved: (
+            <Suspense fallback={null}>
+              <Solved id={bug.id} />
+            </Suspense>
+          ),
+        }))}
+      />
     </div>
   );
 }
@@ -60,5 +45,5 @@ export default function BugsPage() {
 async function Solved({ id }: { id: string }) {
   const user = await getCurrentUser();
   const passed = await getPassedExercises(user.id);
-  return passed.has(id) ? <span className="shrink-0 text-sm text-dominado">✓ resuelto</span> : null;
+  return passed.has(id) ? <span className="shrink-0 rounded-full bg-dominado/10 px-2.5 py-0.5 text-sm font-medium text-dominado">✓ resuelto</span> : null;
 }

@@ -21,20 +21,11 @@ export async function getLessonHeadings(lessonId: string): Promise<Heading[]> {
   return headings;
 }
 
-/** Índice de la lección: desplegable en móvil, columna fija en pantallas grandes. */
+import { TocList } from "./toc-list";
+
+/** Índice de la lección: desplegable en móvil, columna fija (sticky) en pantallas grandes. */
 export function LessonToc({ headings, variant }: { headings: Heading[]; variant: "mobile" | "desktop" }) {
   if (headings.length < 3) return null;
-  const list = (
-    <ol className="space-y-1 text-sm">
-      {headings.map((h) => (
-        <li key={h.id}>
-          <a href={`#${h.id}`} className="block rounded px-2 py-1.5 text-muted hover:bg-subtle hover:text-foreground">
-            {h.title}
-          </a>
-        </li>
-      ))}
-    </ol>
-  );
   if (variant === "mobile") {
     return (
       <details className="group rounded-lg border border-border bg-card xl:hidden">
@@ -45,17 +36,15 @@ export function LessonToc({ headings, variant }: { headings: Heading[]; variant:
           </span>
         </summary>
         <nav aria-label="Índice de la lección" className="border-t border-border p-2">
-          {list}
+          <TocList headings={headings} mobile />
         </nav>
       </details>
     );
   }
   return (
-    <nav aria-label="Índice de la lección" className="hidden xl:block">
-      <div className="sticky top-20 max-h-[calc(100vh-6rem)] space-y-2 overflow-y-auto">
-        <p className="px-2 text-xs font-semibold tracking-wide text-muted uppercase">En esta lección</p>
-        {list}
-      </div>
+    <nav aria-label="Índice de la lección" className="max-h-[calc(100vh-6.5rem)] space-y-2 overflow-y-auto overscroll-contain">
+      <p className="px-2 text-xs font-semibold tracking-wide text-muted uppercase">En esta lección</p>
+      <TocList headings={headings} />
     </nav>
   );
 }
