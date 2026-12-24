@@ -5,6 +5,7 @@ import {
   getConcept,
   getModuleById,
   getModuleBySlug,
+  modules,
 } from "@/content/curriculum";
 import { getLesson, lessons, lessonsForModule } from "@/content/lessons";
 import { lessonContent } from "@/content/lessons/mdx";
@@ -12,6 +13,7 @@ import { getCurrentUser } from "@/lib/auth/current-user";
 import { getBookmark, getCompletedLessons } from "@/lib/data/progress";
 import { BookmarkControls } from "@/components/lesson/bookmark-controls";
 import { Card } from "@/components/ui/card";
+import { ReadingProgress } from "@/components/lesson/reading-progress";
 import { VideoList } from "@/components/lesson/video";
 import { LessonToc, getLessonHeadings } from "@/components/lesson/toc";
 import { CompleteLessonButton } from "./complete-button";
@@ -62,16 +64,26 @@ async function Lesson({
 
   return (
     <div className="mx-auto xl:grid xl:max-w-5xl xl:grid-cols-[minmax(0,46rem)_13rem] xl:justify-center xl:gap-12">
-      <article className="min-w-0 space-y-8">
+      <ReadingProgress />
+      <article data-lesson-article className="min-w-0 space-y-8">
         <header className="space-y-3">
           <nav aria-label="Migas de pan" className="text-sm text-muted">
-            <Link href="/mapa" className="hover:underline">
-              Mapa
-            </Link>
-            <span aria-hidden> / </span>
-            <Link href={`/modulos/${mod.slug}`} className="hover:underline">
-              Módulo {mod.number}: {mod.title}
-            </Link>
+            <ol className="flex flex-wrap items-center gap-x-1.5">
+              <li>
+                <Link href="/mapa" className="inline-flex min-h-11 items-center hover:underline sm:min-h-0">
+                  Mapa
+                </Link>
+              </li>
+              <li aria-hidden>/</li>
+              <li>
+                <Link
+                  href={`/modulos/${mod.slug}`}
+                  className="inline-flex min-h-11 items-center hover:underline sm:min-h-0"
+                >
+                  Módulo {mod.number}: {mod.title}
+                </Link>
+              </li>
+            </ol>
           </nav>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
             {lesson.title}
@@ -175,36 +187,42 @@ function LessonNav({
   const index = list.findIndex((l) => l.id === lessonId);
   const prev = list[index - 1];
   const next = list[index + 1];
+  const nextModule = next ? undefined : modules[modules.findIndex((m) => m.id === moduleId) + 1];
   const card =
-    "flex min-h-16 flex-col justify-center gap-0.5 rounded-lg border border-border bg-card px-4 py-3 transition-colors hover:bg-subtle active:bg-subtle";
+    "flex min-h-16 flex-col justify-center gap-0.5 rounded-lg border border-border bg-card px-4 py-3 transition-colors hover:bg-subtle active:bg-subtle focus-visible:outline-2 focus-visible:outline-primary";
+  const forward = `${card} sm:items-end sm:text-right`;
   return (
-    <nav
-      aria-label="Lecciones del módulo"
-      className="grid gap-3 sm:grid-cols-2"
-    >
-      {prev ? (
-        <Link href={`/modulos/${moduleSlug}/${prev.slug}`} className={card}>
-          <span className="text-xs text-muted">← Anterior</span>
-          <span className="font-medium">{prev.title}</span>
-        </Link>
-      ) : (
-        <span className="hidden sm:block" />
-      )}
-      {next ? (
+    <nav aria-labelledby="que-sigue" className="space-y-3">
+      <h2 id="que-sigue" className="text-sm font-semibold text-muted">
+        {next ? "Siguiente paso" : "Has terminado el módulo"}
+      </h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {prev ? (
+          <Link href={`/modulos/${moduleSlug}/${prev.slug}`} className={card}>
+            <span className="text-xs text-muted">← Anterior</span>
+            <span className="font-medium">{prev.title}</span>
+          </Link>
+        ) : (
+          <span className="hidden sm:block" />
+        )}
+        {next ? (
+          <Link href={`/modulos/${moduleSlug}/${next.slug}`} className={`${forward} border-primary/50`}>
+            <span className="text-xs text-muted">Siguiente →</span>
+            <span className="font-medium">{next.title}</span>
+          </Link>
+        ) : (
+          <Link href={`/modulos/${moduleSlug}`} className={`${forward} border-primary/50`}>
+            <span className="text-xs text-muted">Volver al módulo →</span>
+            <span className="font-medium">Repasa y practica el módulo</span>
+          </Link>
+        )}
+      </div>
+      {nextModule && (
         <Link
-          href={`/modulos/${moduleSlug}/${next.slug}`}
-          className={`${card} sm:items-end sm:text-right`}
+          href={`/modulos/${nextModule.slug}`}
+          className="flex min-h-11 items-center text-sm text-primary hover:underline"
         >
-          <span className="text-xs text-muted">Siguiente →</span>
-          <span className="font-medium">{next.title}</span>
-        </Link>
-      ) : (
-        <Link
-          href={`/modulos/${moduleSlug}`}
-          className={`${card} sm:items-end sm:text-right`}
-        >
-          <span className="text-xs text-muted">Has llegado al final →</span>
-          <span className="font-medium">Volver al módulo</span>
+          Después, el módulo {nextModule.number}: {nextModule.title} →
         </Link>
       )}
     </nav>

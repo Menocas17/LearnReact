@@ -21,9 +21,17 @@ export default function BugsPage() {
           quedó resuelto. Si te atascas, cada bug enlaza a la lección que explica la causa.
         </p>
       </header>
+      <Suspense fallback={<div className="min-h-96 animate-pulse rounded-lg bg-subtle" aria-busy />}>
       <BugList
         levels={(Object.keys(levelLabel) as BugLevel[]).map((id) => ({ id, label: levelLabel[id] }))}
-        modules={moduleIds.map((id) => ({ id, label: `Módulo ${getModuleById(id)?.number} · ${getModuleById(id)?.title}` }))}
+        modules={moduleIds.map((id) => {
+          const m = getModuleById(id);
+          return {
+            id,
+            label: `Módulo ${m?.number} · ${m?.title}`,
+            short: `M${m?.number} · ${m?.title.replace("JavaScript", "JS")}`,
+          };
+        })}
         rows={bugs.map((bug) => ({
           id: bug.id,
           title: bug.title,
@@ -38,6 +46,7 @@ export default function BugsPage() {
           ),
         }))}
       />
+      </Suspense>
     </div>
   );
 }

@@ -21,7 +21,7 @@ export async function getLessonHeadings(lessonId: string): Promise<Heading[]> {
   return headings;
 }
 
-import { TocList } from "./toc-list";
+import { TocList, TocSummaryLabel } from "./toc-list";
 
 /** Índice de la lección: desplegable en móvil, columna fija (sticky) en pantallas grandes. */
 export function LessonToc({ headings, variant }: { headings: Heading[]; variant: "mobile" | "desktop" }) {
@@ -30,8 +30,8 @@ export function LessonToc({ headings, variant }: { headings: Heading[]; variant:
     return (
       <details className="group rounded-lg border border-border bg-card xl:hidden">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2 text-sm font-medium">
-          <span>En esta lección · {headings.length} secciones</span>
-          <span aria-hidden className="text-muted transition-transform group-open:rotate-180">
+          <TocSummaryLabel headings={headings} />
+          <span aria-hidden className="shrink-0 text-muted transition-transform group-open:rotate-180">
             ▾
           </span>
         </summary>

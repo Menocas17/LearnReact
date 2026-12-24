@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { getConcept, getModuleBySlug, modules } from "@/content/curriculum";
 import { lessonsForModule } from "@/content/lessons";
-import type { ConceptStatus, ModuleDef } from "@/content/types";
+import type { ConceptStatus, LessonDef, ModuleDef } from "@/content/types";
+import { cn } from "@/lib/cn";
+import { lessonState, type LessonState } from "@/lib/progress/study";
 import { getCurrentUser } from "@/lib/auth/current-user";
-import { getCompletedLessons, getConceptStatuses } from "@/lib/data/progress";
+import { getBookmark, getCompletedLessons, getConceptStatuses, getStartedLessons } from "@/lib/data/progress";
 import { Card } from "@/components/ui/card";
 import { StatusBadge, StatusLegend } from "@/components/status";
 
@@ -53,37 +55,9 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
             Las lecciones de este módulo se generan cuando llegues a él, adaptadas a tu diagnóstico.
           </Card>
         ) : (
-          <ul className="space-y-2.5">
-            {lessons.map((l, i) => (
-              <li key={l.id}>
-                {/* Toda la tarjeta es el enlace: objetivo táctil grande. */}
-                <Card className="relative flex items-start gap-3 p-4 transition-colors focus-within:bg-subtle hover:bg-subtle sm:items-center sm:gap-4">
-                  <span
-                    aria-hidden
-                    className="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium text-muted"
-                  >
-                    {i + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <Link
-                      href={`/modulos/${mod.slug}/${l.slug}`}
-                      className="font-medium after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
-                    >
-                      {l.title}
-                    </Link>
-                    <p className="text-sm text-muted">{l.summary}</p>
-                    <p className="mt-1 text-xs text-muted">
-                      {l.minutes} min · {l.exercises.length} ejercicios · {l.questions.length} preguntas
-                      <Suspense fallback={null}>
-                        <LessonDone lessonId={l.id} />
-                      </Suspense>
-                    </p>
-                  </div>
-                  <span aria-hidden className="self-center text-muted">›</span>
-                </Card>
-              </li>
-            ))}
-          </ul>
+          <Suspense fallback={<LessonList mod={mod} lessons={lessons} />}>
+            <LessonListWithState mod={mod} lessons={lessons} />
+          </Suspense>
         )}
       </section>
 
@@ -110,10 +84,110 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
   );
 }
 
-async function LessonDone({ lessonId }: { lessonId: string }) {
+const stateInfo: Record<LessonState, { icon: string; label: string; className: string }> = {
+  completada: { icon: "✓", label: "Completada", className: "text-dominado" },
+  "en-curso": { icon: "◐", label: "En curso", className: "text-primary" },
+  pendiente: { icon: "○", label: "Pendiente", className: "text-muted" },
+};
+
+async function LessonListWithState({ mod, lessons }: { mod: ModuleDef; lessons: readonly LessonDef[] }) {
   const user = await getCurrentUser();
-  const done = await getCompletedLessons(user.id);
-  return done.has(lessonId) ? <span className="ml-2 font-medium text-dominado">✓ completada</span> : null;
+  const [completed, started, saved] = await Promise.all([
+    getCompletedLessons(user.id),
+    getStartedLessons(user.id),
+    getBookmark(user.id),
+  ]);
+  const states = new Map(lessons.map((l) => [l.id, lessonState(l.id, completed, started, saved?.lessonId)]));
+  const nextId =
+    lessons.find((l) => states.get(l.id) === "en-curso")?.id ??
+    lessons.find((l) => states.get(l.id) === "pendiente")?.id;
+  const done = lessons.filter((l) => states.get(l.id) === "completada").length;
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1">
+        <div
+          role="progressbar"
+          aria-label="Progreso del módulo"
+          aria-valuemin={0}
+          aria-valuemax={lessons.length}
+          aria-valuenow={done}
+          aria-valuetext={`${done} de ${lessons.length} lecciones completadas`}
+          className="h-2 overflow-hidden rounded-full bg-subtle"
+        >
+          <div className="h-full bg-primary" style={{ width: `${(done / lessons.length) * 100}%` }} />
+        </div>
+        <p className="text-sm text-muted">
+          {done}/{lessons.length} lecciones completadas
+        </p>
+      </div>
+      <LessonList mod={mod} lessons={lessons} states={states} nextId={nextId} />
+    </div>
+  );
+}
+
+function LessonList({
+  mod,
+  lessons,
+  states,
+  nextId,
+}: {
+  mod: ModuleDef;
+  lessons: readonly LessonDef[];
+  states?: Map<string, LessonState>;
+  nextId?: string;
+}) {
+  return (
+    <ul className="space-y-2.5">
+      {lessons.map((l, i) => {
+        const state = states?.get(l.id);
+        const info = state && stateInfo[state];
+        const isNext = l.id === nextId;
+        return (
+          <li key={l.id}>
+            {/* Toda la tarjeta es el enlace: objetivo táctil grande. */}
+            <Card
+              className={cn(
+                "relative flex items-start gap-3 p-4 transition-colors focus-within:bg-subtle hover:bg-subtle sm:items-center sm:gap-4",
+                isNext && "border-primary/60",
+              )}
+            >
+              <span
+                aria-hidden
+                className="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium text-muted"
+              >
+                {i + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <Link
+                  href={`/modulos/${mod.slug}/${l.slug}`}
+                  className="font-medium after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                >
+                  {l.title}
+                </Link>
+                <p className="text-sm text-muted">{l.summary}</p>
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
+                  <span>
+                    {l.minutes} min · {l.exercises.length} ejercicios · {l.questions.length} preguntas
+                  </span>
+                  {info && (
+                    <span className={cn("font-medium", info.className)}>
+                      <span aria-hidden>{info.icon}</span> {info.label}
+                    </span>
+                  )}
+                  {isNext && (
+                    <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">
+                      Siguiente
+                    </span>
+                  )}
+                </p>
+              </div>
+              <span aria-hidden className="self-center text-muted">›</span>
+            </Card>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 async function ConceptListWithStatus({ mod }: { mod: ModuleDef }) {

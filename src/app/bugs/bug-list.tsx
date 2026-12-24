@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 
@@ -15,11 +16,22 @@ export type BugRow = {
   solved: ReactNode;
 };
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+function Chip({
+  active,
+  onClick,
+  children,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  label?: string;
+}) {
   return (
     <button
       type="button"
       aria-pressed={active}
+      aria-label={label}
       onClick={onClick}
       className={cn(
         "min-h-11 rounded-full border px-3.5 py-1 text-sm transition-colors sm:min-h-8",
@@ -39,10 +51,23 @@ export function BugList({
 }: {
   rows: BugRow[];
   levels: { id: string; label: string }[];
-  modules: { id: string; label: string }[];
+  modules: { id: string; label: string; short: string }[];
 }) {
-  const [level, setLevel] = useState<string | null>(null);
-  const [moduleId, setModuleId] = useState<string | null>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const level = levels.some((l) => l.id === params.get("nivel")) ? params.get("nivel") : null;
+  const moduleId = modules.some((m) => m.id === params.get("modulo")) ? params.get("modulo") : null;
+  // Los filtros viven en la URL: se pueden compartir y sobreviven a recargar o volver atrás.
+  function setFilter(key: "nivel" | "modulo", value: string | null) {
+    const next = new URLSearchParams(params.toString());
+    if (value) next.set(key, value);
+    else next.delete(key);
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
+  const setLevel = (v: string | null) => setFilter("nivel", v);
+  const setModuleId = (v: string | null) => setFilter("modulo", v);
   const visible = rows.filter((r) => (!level || r.level === level) && (!moduleId || r.moduleId === moduleId));
   const groups = modules
     .map((m) => ({ ...m, list: visible.filter((r) => r.moduleId === m.id) }))
@@ -66,8 +91,18 @@ export function BugList({
             Todos los módulos
           </Chip>
           {modules.map((m) => (
-            <Chip key={m.id} active={moduleId === m.id} onClick={() => setModuleId(moduleId === m.id ? null : m.id)}>
-              {m.label}
+            <Chip
+              key={m.id}
+              active={moduleId === m.id}
+              label={m.label}
+              onClick={() => setModuleId(moduleId === m.id ? null : m.id)}
+            >
+              <span className="sm:hidden" aria-hidden>
+                {m.short}
+              </span>
+              <span className="hidden sm:inline" aria-hidden>
+                {m.label}
+              </span>
             </Chip>
           ))}
         </div>

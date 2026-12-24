@@ -3,19 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { Heading } from "./toc";
 
-/** Lista de secciones con resaltado de la sección activa y barra de progreso de lectura. */
-export function TocList({ headings, mobile = false }: { headings: Heading[]; mobile?: boolean }) {
+/** Id de la sección que se está leyendo: la última cuyo título ya pasó la línea bajo la cabecera. */
+export function useActiveHeading(headings: Heading[]) {
   const [active, setActive] = useState<string | null>(null);
-  const activeRef = useRef<HTMLAnchorElement | null>(null);
-
   useEffect(() => {
     const els = headings
       .map((h) => document.getElementById(h.id))
       .filter((el): el is HTMLElement => el !== null);
     if (els.length === 0) return;
     const update = () => {
-      // La sección activa es la última cuyo título ya pasó la línea bajo la cabecera.
-      let current = els[0].id;
+      let current: string | null = null;
       for (const el of els) if (el.getBoundingClientRect().top <= 120) current = el.id;
       setActive(current);
     };
@@ -28,6 +25,31 @@ export function TocList({ headings, mobile = false }: { headings: Heading[]; mob
       window.removeEventListener("scroll", update);
     };
   }, [headings]);
+  return active;
+}
+
+/** Texto del resumen del índice móvil: muestra la sección actual para saber dónde estás. */
+export function TocSummaryLabel({ headings }: { headings: Heading[] }) {
+  const active = useActiveHeading(headings);
+  const current = headings.find((h) => h.id === active);
+  return (
+    <span className="min-w-0 truncate">
+      {current ? (
+        <>
+          <span className="text-muted">Estás en · </span>
+          {current.title}
+        </>
+      ) : (
+        <>En esta lección · {headings.length} secciones</>
+      )}
+    </span>
+  );
+}
+
+/** Lista de secciones con resaltado de la sección activa. */
+export function TocList({ headings, mobile = false }: { headings: Heading[]; mobile?: boolean }) {
+  const active = useActiveHeading(headings);
+  const activeRef = useRef<HTMLAnchorElement | null>(null);
 
   useEffect(() => {
     if (!mobile) activeRef.current?.scrollIntoView({ block: "nearest" });

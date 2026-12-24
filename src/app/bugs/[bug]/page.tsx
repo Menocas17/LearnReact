@@ -84,7 +84,7 @@ async function Bug({ params }: Pick<PageProps<"/bugs/[bug]">, "params">) {
         {lesson ? (
           <>
             Lección:{" "}
-            <Link href={`/modulos/${lesson.id}`} className="text-primary hover:underline">
+            <Link href={`/modulos/${lesson.id}`} className="inline-flex min-h-11 items-center text-primary hover:underline">
               {lesson.title}
             </Link>
           </>
@@ -99,9 +99,31 @@ async function Bug({ params }: Pick<PageProps<"/bugs/[bug]">, "params">) {
           )
         )}
       </p>
-      <nav className="flex justify-between text-sm">
-        {prev ? <Link href={`/bugs/${prev.id}`} className="hover:underline">← {prev.title}</Link> : <span />}
-        {next ? <Link href={`/bugs/${next.id}`} className="hover:underline">{next.title} →</Link> : <span />}
+      <nav aria-label="Bug anterior y siguiente" className="grid gap-2 text-sm sm:grid-cols-2">
+        {prev ? (
+          <Link
+            href={`/bugs/${prev.id}`}
+            rel="prev"
+            className="flex min-h-11 flex-col justify-center rounded-lg border border-border px-4 py-2 hover:bg-subtle active:bg-subtle"
+          >
+            <span className="text-xs text-muted">← Anterior</span>
+            <span className="font-medium">{prev.title}</span>
+          </Link>
+        ) : (
+          <span />
+        )}
+        {next ? (
+          <Link
+            href={`/bugs/${next.id}`}
+            rel="next"
+            className="flex min-h-11 flex-col justify-center rounded-lg border border-border px-4 py-2 text-right hover:bg-subtle active:bg-subtle sm:col-start-2"
+          >
+            <span className="text-xs text-muted">Siguiente →</span>
+            <span className="font-medium">{next.title}</span>
+          </Link>
+        ) : (
+          <span />
+        )}
       </nav>
     </article>
   );
