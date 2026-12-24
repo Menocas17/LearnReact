@@ -88,7 +88,7 @@ type QuestionBase = {
   /** "trampa": diseñada para que falle quien lo usa sin entenderlo del todo. */
   difficulty: "base" | "trampa";
   prompt: string;
-  code?: { lang: "js" | "ts" | "tsx" | "jsx"; source: string };
+  code?: { lang: "js" | "ts" | "tsx" | "jsx" | "css" | "html"; source: string };
   options: readonly QuestionOption[];
   correct: string;
   explanation: string;

@@ -1,0 +1,370 @@
+## Un ticket que se rompe en el móvil
+
+Un jueves llega este ticket, con captura de pantalla incluida:
+
+> **#744 — "El listado de planes se rompe en pantallas pequeñas".** En el escritorio las tres
+> tarjetas de planes se ven bien. En un móvil de 360px las tarjetas quedan aplastadas, con el
+> texto apretado en columnas estrechísimas. Además, en la versión para tabletas (donde alguien añadió
+> `flex-wrap: wrap`), cuando hay más de tres planes las tarjetas de la segunda fila tienen anchos
+> distintos a las de la primera y los botones "Contratar" no quedan en columna.
+
+Abres el CSS y encuentras lo que cualquiera habría escrito:
+
+```css
+.planes {
+  display: flex;
+  gap: 16px;
+}
+.plan {
+  width: 300px;
+}
+```
+
+Tres tarjetas de 300px y dos huecos de 16px suman 932px. En un contenedor de 360px **no caben**,
+pero tampoco se salen: se encogen todas a la vez hasta unos 109px cada una (mientras su contenido lo permita) y el texto se aprieta.
+¿Por qué se encogen y no desbordan? Y el segundo síntoma, ¿por qué flexbox no alinea filas distintas?
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué hace exactamente `display: flex` con el espacio sobrante y con el que falta?
+2. ¿Qué significan `flex: 1`, `flex: auto` y `flex: 0 0 300px`, y cómo se calculan?
+3. ¿Qué te da `grid` que no tenga flexbox, y qué son `fr`, `minmax()` y `auto-fit`?
+4. ¿Cómo decides entre uno y otro?
+
+---
+
+## Por qué hacían falta dos sistemas
+
+Durante años, la maquetación en CSS se resolvía con herramientas que no estaban pensadas para ello:
+tablas, `float`, `inline-block` con espacios en blanco molestos. Centrar algo en vertical era un
+chiste recurrente. Flexbox y grid son los dos sistemas que el CSS tiene hoy **diseñados para
+maquetar**, y no compiten: resuelven problemas distintos.
+
+- **Flexbox** es unidimensional: coloca elementos a lo largo de **un eje**, una fila o una columna.
+- **Grid** es bidimensional: controla **filas y columnas a la vez**.
+
+MDN lo resume en dos frases que conviene recordar: flexbox trabaja **de dentro hacia fuera**
+(los items se dimensionan por su contenido y se reparten el espacio) y grid, **de fuera hacia
+dentro** (defines las pistas y luego colocas los items en ellas).
+
+## Los muelles en una barra
+
+Para esta lección usarás una sola imagen. Un contenedor flex es **una barra de longitud fija**, y
+cada item es **una caja unida a un muelle**:
+
+- **`flex-basis`** es la longitud de la caja **en reposo**, antes de que nadie empuje.
+- **`flex-grow`** es cuánto empuja el muelle cuando **sobra sitio** en la barra.
+- **`flex-shrink`** es cuánto cede el muelle cuando **falta sitio**.
+
+Un grid, en cambio, es **una rejilla de carriles fijada al suelo**: primero se instalan los
+carriles (las pistas) y luego se encajan las cajas. Los carriles también pueden tener muelles:
+eso es `fr`.
+
+### Los ejes
+
+El eje **principal** lo marca `flex-direction`: con `row` (el valor por defecto) es el eje en el
+que se escribe el texto, y con `column`, el eje en que se apilan los bloques. El eje **cruzado**
+es el perpendicular. Flexbox no habla de "izquierda" y "derecha" sino de inicio y final, por lo
+que se adapta a idiomas de derecha a izquierda.
+
+| Propiedad (en el contenedor) | Actúa sobre |
+|---|---|
+| `justify-content` | El eje **principal** (cómo se reparte el sitio sobrante) |
+| `align-items` | El eje **cruzado** (cómo se alinean los items en su línea). Su valor inicial es `normal`, que en flexbox se comporta como `stretch` |
+| `align-self` (en un item) | Lo mismo que `align-items`, solo para ese item |
+| `align-content` | El eje cruzado, **entre líneas**; solo importa con `flex-wrap` |
+
+<Pregunta id="css-flex-eje-column" />
+
+<Pregunta id="css-flex-align-stretch" />
+
+### Una sola línea, por defecto (flex-wrap)
+
+Por defecto `flex-wrap` es `nowrap`: los items **no pasan a otra línea**. Si no caben, se encogen,
+o desbordan si no pueden encogerse. Esto es lo que ocurrió con las tarjetas del ticket. Con
+`flex-wrap: wrap`, los que no caben saltan a una línea nueva, y cada línea reparte su propio espacio.
+El atajo `flex-flow: row wrap` combina dirección y wrap.
+
+### gap
+
+`gap` (`row-gap` y `column-gap`) crea huecos **solo entre items** y entre líneas, no en los bordes.
+Funciona en grid y en flexbox, y sustituye con ventaja a los márgenes porque no hay que quitar el
+del último. Con dos valores, en grid el primero es la separación entre filas y el segundo entre
+columnas.
+
+<Pregunta id="css-flex-gap-bordes" />
+
+---
+
+## El reparto del espacio
+
+La parte importante de flexbox es qué pasa con los píxeles. El proceso de la especificación, resumido:
+
+1. Cada item parte de su **tamaño base** (`flex-basis`). Con `auto`, usa su `width` si lo tiene y
+   si no, su contenido.
+2. Se suman los tamaños base. Si la suma es **menor** que la barra, sobra sitio y se usa
+   **`flex-grow`**. Si es **mayor**, falta sitio y se usa **`flex-shrink`**.
+3. **Sobra sitio**: el espacio libre se reparte entre los items en proporción a su `flex-grow`. Un
+   item con `flex-grow: 2` recibe el doble que uno con `flex-grow: 1`. Un `flex-grow` de 0 (el valor
+   por defecto) no crece.
+4. **Falta sitio**: cada item cede una parte del déficit proporcional a `flex-shrink` x su tamaño
+   base. Los items grandes ceden más; por eso no se aplasta el pequeño antes que el grande.
+5. Los resultados se **acotan** por `min-width` y `max-width`. Si algún item choca con su límite, se
+   **congela** en ese tamaño y el reparto se repite con el resto.
+
+Los valores iniciales son `flex-grow: 0`, `flex-shrink: 1` y `flex-basis: auto`, que en el atajo
+`flex` es `flex: initial` (`0 1 auto`): las cajas **no crecen, pero sí se encogen**. De ahí lo del
+ticket.
+
+<AntesDeSeguir>
+
+Un contenedor de 500px tiene dos items: `flex: 1 1 100px` y `flex: 3 1 100px`. ¿Cuánto mide cada uno?
+
+<Respuesta>
+
+El espacio libre es 500 - 200 = 300px. Se divide en 4 partes (1 + 3) de 75px: el primer item recibe 75
+y el segundo, 225. Anchos finales: **175px** y **325px**. Fíjate en que el reparto de crecimiento es
+1:3, pero los anchos finales no: el `flex-basis` de 100px es el punto de partida de los dos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="css-flex-grow-reparto" />
+
+### Los atajos de flex
+
+Casi nunca se escriben las tres propiedades por separado. El atajo `flex` tiene valores con nombre:
+
+| Declaración | Equivale a | Efecto |
+|---|---|---|
+| `flex: initial` (el valor sin declarar) | `0 1 auto` | No crece; se encoge si falta sitio |
+| `flex: 1` | `1 1 0%` | Base 0: todo el ancho es sitio libre y se reparte por partes iguales |
+| `flex: auto` | `1 1 auto` | Parte de su `width` o contenido y luego crece y se encoge |
+| `flex: none` | `0 0 auto` | Rígido: ni crece ni se encoge |
+
+Ojo: cuando omites partes del atajo, no se rellenan con los valores iniciales sino con otros:
+un número sin unidad como `flex: 2` significa `2 1 0%`.
+
+<Pregunta id="css-flex-uno-vs-auto" />
+
+<Pregunta id="css-flex-shrink-ponderado" />
+
+### El suelo oculto: min-width automático
+
+Hay una trampa clásica. Por defecto, un item de flex **no puede encogerse por debajo de su tamaño
+mínimo de contenido** (su `min-width` automático, limitado por su `width` si lo tiene, y que no se aplica si es un contenedor de scroll). Una URL
+larga sin espacios, una tabla o una imagen grande actúan como suelo, y el item desborda aunque tenga
+`flex-shrink: 1`. El arreglo es dejar que se encoja con `min-width: 0` y, si es texto, permitir que se
+parta (`overflow-wrap: anywhere`).
+
+<Pregunta id="css-flex-min-width-auto" />
+
+<Profundiza titulo="El algoritmo completo de la especificación">
+
+La sección 9.7 de la especificación ("Resolving Flexible Lengths") define el bucle con precisión:
+determinar si se usa el factor de grow o de shrink; congelar los items inflexibles (factor 0, o cuyo
+tamaño base ya está en el lado equivocado de su tamaño hipotético); calcular el espacio libre; repartirlo
+en proporción a los factores (en shrink, a `flex-shrink` x tamaño base interno); acotar por min/max;
+sumar las violaciones; y congelar los que violaron el mínimo (si la suma es positiva) o el máximo (si es
+negativa). Hay una sutileza más: si la suma de los factores de los items no congelados es **menor que 1**,
+solo se reparte esa fracción del espacio libre. Es lo que ocurre con `flex-grow: 0.25` en un único
+item: ocupa un cuarto del espacio libre, no todo. El primer ejercicio de la lección lo implementa.
+
+</Profundiza>
+
+---
+
+## Grid: la rejilla de carriles
+
+Si flexbox es una barra con muelles, grid es **una rejilla de carriles** que defines tú, con
+`grid-template-columns` y `grid-template-rows`. Cada valor de la lista es una **pista**, y los
+elementos se colocan dentro, automáticamente o por nombre.
+
+```css
+.layout {
+  display: grid;
+  grid-template-columns: 200px 1fr 1fr;
+  gap: 20px;
+}
+```
+
+### fr: los muelles de los carriles
+
+`fr` ("fracción") es una unidad que representa una parte **del espacio sobrante** del contenedor.
+El reparto ocurre después de reservar las pistas no flexibles: el espacio sobrante se divide entre la
+suma de los factores y cada pista recibe su factor multiplicado por esa parte. Con `200px 1fr 1fr` en
+800px y `gap: 20px`: sobran 800 - 40 - 200 = 560px y cada `1fr` vale 280px.
+
+<AntesDeSeguir>
+
+Un grid de 800px con `grid-template-columns: 1fr 3fr` y `gap: 20px`. ¿Cuánto mide cada columna?
+
+<Respuesta>
+
+Los huecos descuentan 20px, quedan 780px. Se dividen en 4 partes de 195px: la primera columna mide
+**195px** y la segunda, **585px**. El hueco no pertenece a ninguna pista y por eso se descuenta antes de
+repartir.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="css-grid-fr-reparto" />
+
+Hay un detalle que explica muchos desbordes: un `1fr` sin más es en realidad `minmax(auto, 1fr)`, es
+decir, su mínimo es el tamaño mínimo de su contenido, igual que el `min-width` automático de flex. Si
+dentro hay algo que no se encoge (una tabla, un `<pre>`), la pista **crece** y rompe el reparto. La solución
+es `minmax(0, 1fr)`: pista que puede valer desde 0 hasta una fracción.
+
+`minmax(min, max)` define una pista **no menor que `min` ni mayor que `max`**. Las reglas verificadas
+en MDN: `fr` solo puede usarse como máximo (no como mínimo), `auto` como mínimo representa el mayor
+tamaño mínimo de los items de la pista, y si `max` < `min`, se ignora `max`. Y una regla de la
+especificación para la unidad: si la suma de los factores es menor que 1, las pistas solo ocupan esa
+fracción del espacio sobrante (no se estiran para llenarlo).
+
+### repeat(): auto-fill y auto-fit
+
+El patrón más útil de grid para una galería es:
+
+```css
+.galeria {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+}
+```
+
+Se lee así: "tantas columnas de al menos 250px como quepan; las que sobren de ancho, repártelas". Sin
+`@media`, pasa de 4 columnas en escritorio a 1 en un móvil. El número de repeticiones es el mayor n
+tal que n columnas mínimas, más los huecos, caben en el contenedor, y siempre hay como mínimo 1.
+
+`auto-fill` y `auto-fit` calculan **lo mismo**, y solo se diferencian cuando hay menos items que
+columnas posibles: `auto-fill` mantiene las pistas vacías (siguen ocupando sitio) y `auto-fit` las
+colapsa a 0, de modo que las pistas ocupadas se reparten todo el ancho.
+
+<Pregunta id="css-grid-auto-fit-fill" />
+
+### Áreas con nombre
+
+Para esqueletos de página, `grid-template-areas` permite **dibujar** el layout:
+
+```css
+.pagina {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "cabecera cabecera"
+    "nav      main"
+    "pie      pie";
+}
+.pagina > header { grid-area: cabecera; }
+.pagina > nav    { grid-area: nav; }
+.pagina > main   { grid-area: main; }
+.pagina > footer { grid-area: pie; }
+```
+
+Cada cadena es una fila, cada palabra una columna, un `.` es una celda vacía, y las celdas con el
+mismo nombre forman un área que **tiene que ser un rectángulo**; todas las filas deben tener el mismo
+número de celdas.
+
+<Pregunta id="css-grid-areas-rectangulares" />
+
+<Profundiza titulo="Subgrid">
+
+Con `grid-template-columns: subgrid` (o `grid-template-rows`), un grid anidado **hereda las pistas de su
+padre** en lugar de definir las suyas. Sirve para alinear los contenidos de tarjetas distintas: por
+ejemplo, que el título, el texto y el botón de todas las tarjetas queden a la misma altura aunque el texto
+de una ocupe más líneas. MDN lo clasifica como Baseline "ampliamente disponible", presente en todos los
+navegadores principales desde septiembre de 2023.
+
+</Profundiza>
+
+---
+
+## ¿Flex o grid?
+
+La regla de MDN es corta: **si solo necesitas controlar filas o solo columnas, flexbox; si necesitas
+las dos a la vez, grid.** Y un indicador práctico: si te ves quitando la flexibilidad de los items de
+un flex (anchos fijos para que se alineen con la fila de arriba), lo que querías era grid.
+
+| Flexbox | Grid |
+|---|---|
+| Una dimensión | Dos dimensiones |
+| De dentro hacia fuera: el contenido manda | De fuera hacia dentro: el diseño manda |
+| Barras de navegación, filas de botones, centrar un elemento, un campo con icono | Esqueleto de página, galerías, formularios con etiquetas alineadas, dashboards |
+| Con wrap, **cada línea es independiente** | Las columnas valen para todas las filas |
+
+<Callout type="clave">
+
+No hay que elegir uno para toda la página. Lo habitual es un grid para el esqueleto y flexbox dentro de
+cada componente: un `header` en grid cuyo menú es una fila flex.
+
+</Callout>
+
+<Pregunta id="css-flex-vs-grid-eleccion" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #744.
+
+1. **¿Qué hace `display: flex` con el espacio?** Si sobra, lo reparte según `flex-grow`; si falta,
+   hace que los items cedan según `flex-shrink` x tamaño base. Las tarjetas de 300px en 360px no
+   cabían, así que cada una cedió hasta unos 109px.
+2. **Qué significan los atajos.** `flex: 1` es `1 1 0%`; `flex: auto`, `1 1 auto`; `flex: none`, `0 0 auto`.
+   Para tarjetas que crecen pero no bajan de cierto ancho, `flex: 1 1 250px` más `flex-wrap: wrap` basta.
+3. **Qué da grid de más.** Columnas compartidas entre filas: con `repeat(auto-fit, minmax(250px, 1fr))`
+   las tarjetas pasan de tres a una columna sin media queries, y los botones de la segunda fila alinean
+   con los de la primera porque pertenecen a las mismas columnas.
+4. **Cómo decidir.** Una dimensión: flex. Dos: grid. En el ticket, el listado de planes es grid, y la
+   fila de datos dentro de cada tarjeta (precio y botón) es flex.
+
+La solución del ticket queda así:
+
+```css
+.planes {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+}
+```
+
+---
+
+## Práctica: las cuentas detrás del layout
+
+Como en la lección anterior, el runner solo ejecuta JavaScript, así que **modelas** cada algoritmo con una
+función. Empieza por el reparto de espacio de flexbox, la pieza que explica el ticket.
+
+<Ejercicio id="css-flex-reparto-espacio" />
+
+Ahora el equivalente en grid: pistas fijas, `fr` con mínimo y pistas `auto`.
+
+<Ejercicio id="css-grid-resolver-pistas" />
+
+La galería responsive del ticket, sin media queries: cuántas columnas caben y cómo difieren `auto-fit` y `auto-fill`.
+
+<Ejercicio id="css-grid-repeat-auto-fit-fill" />
+
+Y para cerrar, un generador de CSS que valida las reglas de `grid-template-areas`.
+
+<Ejercicio id="css-grid-generar-areas" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un contenedor flex como una barra con muelles: sabes decir cuál es el eje principal y cuál el
+cruzado, por qué un item no crece si no pides `flex-grow`, cómo se reparte el espacio sobrante y el que falta,
+qué significan `flex: 1` y `flex: auto`, y por qué un texto largo impide que un item se encoja hasta que pones
+`min-width: 0`. Del lado de grid, sabes calcular las pistas con `fr` y `px`, cuándo usar `minmax(0, 1fr)`,
+qué hacen `auto-fit` y `auto-fill`, cómo se escribe un `grid-template-areas` válido y que `subgrid` existe
+para alinear contenidos anidados.
+
+Te queda una pregunta que ninguno de los dos sistemas responde por sí solo: **¿cómo cambia el layout según el
+dispositivo?** `auto-fit` y `flex-wrap` dan cierta adaptación gratuita, pero un diseño real necesita decidir
+con media queries, container queries y un enfoque mobile-first. Es el siguiente concepto del módulo:
+**responsive**.

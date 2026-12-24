@@ -1,0 +1,399 @@
+## "Ayer compilaba y hoy no"
+
+Un lunes, con el equipo ya en la oficina, el pipeline de integración continua se pone en rojo en una rama que
+nadie ha tocado desde el viernes.
+
+> **#1226 — "El build de ayer pasaba y hoy falla"**. Nadie ha cambiado una línea de código. El error sale
+> dentro de una librería de formularios que usamos. En mi portátil compila; en el CI no. El único cambio:
+> el CI ha hecho una instalación limpia esta mañana.
+
+Resulta que el `package.json` decía `"form-lib": "^2.4.0"` y entre el viernes y el lunes se publicó la
+versión `2.7.0`. El portátil conservaba la `2.4.0` en su `node_modules`; el CI, sin nada instalado, resolvió el
+rango contra lo publicado ese día y se encontró con la nueva. Y no había lockfile en el repositorio.
+
+Una semana después, otro ticket de una naturaleza distinta:
+
+> **#1211 — "¿Qué es este paquete nuevo?"**. En la revisión de una pull request aparece una dependencia
+> que nadie recuerda haber pedido, con un nombre casi igual al de la librería de fechas que usamos. Hay
+> que decidir si se queda.
+
+Los dos tickets son la cara de una misma cosa: **tu proyecto no es solo tu código, es también todo lo que
+descargas para que funcione**. Al final de la lección podrás responder:
+
+1. ¿Qué es Node y qué dice exactamente un `package.json` sobre las versiones que necesitas?
+2. ¿Qué significan `^1.2.3`, `~1.2.3` y `^0.2.3`, y por qué un rango no es una versión?
+3. ¿Qué hace el lockfile y por qué `npm ci` es el comando del CI?
+4. ¿Qué riesgos tiene instalar y ejecutar paquetes de terceros y cómo se reducen a nivel básico?
+
+---
+
+## De dónde viene
+
+Durante años, JavaScript solo se ejecutaba en el navegador. **Node.js** lo sacó de ahí: su propia
+documentación lo define como un entorno de ejecución de JavaScript **asíncrono y orientado a eventos**,
+pensado para construir aplicaciones de red escalables. Con Node, JavaScript puede leer archivos, levantar
+un servidor o ejecutar las herramientas que construyen tu aplicación (el compilador de TypeScript, el
+linter, el servidor de desarrollo de Next.js, los tests): todo eso es código de Node.
+
+Y alrededor de Node nació un ecosistema de **paquetes**: trozos de código reutilizables, publicados en un
+**registro** público. **npm** es a la vez ese registro y la herramienta de línea de comandos que descarga,
+instala y ejecuta paquetes. Hoy hay alternativas que leen el mismo `package.json`, como **pnpm** y **Yarn**;
+cambian cómo guardan los paquetes en disco, no la idea.
+
+---
+
+## La lista de la compra y el recibo
+
+Para toda la lección, una imagen: **hacer la compra**.
+
+- El **`package.json`** es **la lista de la compra**: "necesito leche, algo parecido a esta marca,
+  cualquier versión compatible". Dice **qué** quieres y con **qué margen**.
+- El **lockfile** (`package-lock.json`) es **el recibo**: la lista exacta de lo que se compró, con marca y
+  versión. Si repites la compra con el recibo, te llevas lo mismo.
+- **`node_modules`** es **la despensa**: lo que realmente hay en casa ahora mismo. Se puede tirar y rehacer
+  desde la lista y el recibo; por eso no se sube al repositorio.
+
+El ticket #1226 es lo que pasa cuando mandas a otra persona a comprar con **solo la lista** y entre
+tanto el supermercado sacó un producto nuevo que "encaja".
+
+---
+
+## Node y los dos sistemas de módulos
+
+Lo primero es saber **qué sistema de módulos** usa un archivo, porque cambia la sintaxis. Node soporta dos:
+
+- **CommonJS (CJS)**, el original de Node: `const x = require("x")` y `module.exports = …`.
+- **Módulos ES (ESM)**, el estándar de JavaScript: `import x from "x"` y `export`.
+
+La documentación de Node explica cómo decide: un archivo es ESM si tiene extensión `.mjs`, o si su
+`package.json` más cercano tiene `"type": "module"`; es CommonJS con `.cjs` o con `"type": "commonjs"`. Si no
+hay marca explícita, Node inspecciona el código en busca de sintaxis de módulos ES. Las diferencias que
+más muerden: en un módulo ES **no existen** `require`, `exports` ni `module.exports`, ni `__filename` ni
+`__dirname` (sus equivalentes son `import.meta.filename` y `import.meta.dirname`); y al importar archivos
+propios **hay que escribir la extensión** (`./util.js`, no `./util`).
+
+<Pregunta id="npm-esm-sin-require" />
+
+Los dos sistemas conviven: un módulo ES puede importar uno CommonJS (lo exportado por `module.exports` llega
+como exportación por defecto), y desde CommonJS se puede cargar un módulo ES con `import()`.
+
+<Callout type="nota">
+En el código del curso (React, Next, Vite) casi todo es ESM con `import`; aquí aparece sobre todo porque los
+paquetes de npm publicados pueden venir en uno u otro formato, y una herramienta puede quejarse de "no
+puedo hacer `require` de un módulo ES". Ahora ya sabes qué significa (en Node 22.12 o posterior,
+`require()` ya puede cargar módulos ES que no usen `await` de nivel superior, pero conviene conocer el
+mensaje: sigue apareciendo con versiones anteriores y con módulos asíncronos).
+</Callout>
+
+---
+
+## package.json: la lista de la compra
+
+El `package.json` es un archivo **JSON** (sin comentarios, sin comas finales) en la raíz del proyecto.
+Los campos que más vas a tocar:
+
+```json
+{
+  "name": "tienda",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": { "node": ">=22" }
+}
+```
+
+<AntesDeSeguir>
+
+Los `package.json` son JSON estricto. ¿Qué pasa con una coma final al final de un objeto?
+
+```js
+try {
+  JSON.parse('{ "a": 1, }');
+  console.log("ok");
+} catch (error) {
+  console.log(error.name);
+}
+```
+
+<Respuesta>
+
+```text
+SyntaxError
+```
+
+JSON no admite comas finales (ni comentarios). Un `package.json` mal escrito hace fallar a npm antes de
+ejecutar nada.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### dependencies y devDependencies
+
+**`dependencies`** guarda lo que tu código necesita para **ejecutarse** (React, Next); **`devDependencies`**
+guarda las herramientas que solo hacen falta mientras **desarrollas** (el compilador de TypeScript, el
+framework de tests, el linter). La documentación de npm lo dice así: no pongas arneses de test,
+transpiladores ni otras herramientas de desarrollo en `dependencies`. `npm install paquete` lo guarda en
+`dependencies` por defecto y `npm install -D paquete` (`--save-dev`) en `devDependencies`. Con
+`--omit=dev` se instalan sin las de desarrollo.
+
+<Pregunta id="npm-dev-vs-deps" />
+
+### scripts: atajos para tus herramientas
+
+La sección `scripts` es un diccionario de **comandos con nombre**: `npm run build` ejecuta el script `build`.
+Hay dos ventajas que explican por qué todo el mundo los usa.
+
+La primera: cuando npm ejecuta un script, los **binarios de tus dependencias locales** están disponibles sin
+escribir la ruta (`node_modules/.bin` se enlaza para ello). Por eso en `"test": "vitest run"` basta con
+`vitest`, aunque no lo tengas instalado globalmente.
+
+La segunda: para un script con nombre `x`, si existen `prex` y `postx`, npm los ejecuta antes y después de
+`x` en `npm run x`. Y `npm test` y `npm start` ejecutan los scripts `test` y `start`.
+
+### engines: una nota, no una puerta
+
+El campo `engines` declara la versión de Node que tu proyecto soporta. Tiene un matiz que sorprende: la
+documentación lo describe como **orientativo** (_advisory only_): produce advertencias, y solo cuando tu
+paquete se instala como dependencia. No instala Node ni impide nada por sí solo.
+
+<Pregunta id="npm-engines-orientativo" />
+
+### Leer un package.json con código
+
+Todo esto es JSON, y JSON es un objeto de JavaScript.
+
+<Pregunta id="npm-leer-package-json" />
+
+<Ejercicio id="node-informe-package-json" />
+
+---
+
+## Versiones semánticas
+
+Cada paquete tiene una versión `MAJOR.MINOR.PATCH`, y la convención **semver** da significado a cada número:
+
+- **MAJOR** sube cuando hay cambios **incompatibles** en la API pública.
+- **MINOR** sube cuando se añade funcionalidad **compatible**.
+- **PATCH** sube con correcciones de errores **compatibles**.
+
+Dos matices de la especificación. La versión `0.y.z` es de desarrollo inicial: **todo puede cambiar en cualquier
+momento** y la API no debe considerarse estable. Y una versión con **prerelease** (`1.0.0-alpha`, `2.0.0-rc.1`)
+tiene **menor precedencia** que su versión normal (`1.0.0-alpha < 1.0.0`): indica que es inestable. Los
+metadatos de compilación (`1.0.0+build5`) se ignoran al comparar.
+
+El orden se calcula **número a número**, no como texto. `1.10.0` es posterior a `1.9.0`:
+
+<AntesDeSeguir>
+
+¿Qué dice la comparación de texto y qué la de números?
+
+```js
+console.log("1.10.0" < "1.9.0", Number("10") < Number("9"));
+```
+
+<Respuesta>
+
+```text
+true false
+```
+
+Como texto, `"1.1…"` va antes que `"1.9…"`, así que `"1.10.0" < "1.9.0"` es `true`, que es justo el error
+que una herramienta de versiones no puede cometer. Como números, `10` no es menor que `9`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="npm-orden-versiones" />
+
+Las prereleases se comparan identificador a identificador, de izquierda a derecha: los numéricos como
+números y **por debajo** de los alfanuméricos; los alfanuméricos en orden ASCII; y si todos los comunes
+son iguales, gana el que tiene más identificadores.
+
+<Pregunta id="npm-prerelease-orden" />
+
+Para construir esa lógica tú mismo:
+
+<Ejercicio id="node-semver-comparar" />
+
+---
+
+## Rangos: ^ y ~
+
+Si el `package.json` exigiera siempre una versión exacta, tendrías que editar el archivo cada vez que alguien
+publica un parche. Por eso lo habitual es declarar un **rango**: un conjunto de versiones aceptables.
+
+- **`^1.2.3`** (caret): "compatible con 1.2.3". Permite cambios que **no modifican el primer elemento
+  distinto de cero** de `[major, minor, patch]`.
+- **`~1.2.3`** (tilde): "aproximadamente 1.2.3". Permite cambios de **parche** cuando se especifica el minor.
+
+La documentación de node-semver (la librería que usa npm) lo escribe como equivalencias: `^1.2.3` es
+`>=1.2.3 <2.0.0-0`; `~1.2.3` es `>=1.2.3 <1.3.0-0`. Fíjate en ese `-0` del final del techo: es la prerelease
+más baja posible, y sirve para que **ni siquiera `2.0.0-beta` entre** en `^1.2.3`.
+
+La frase "primer elemento distinto de cero" tiene una consecuencia que desconcierta: con `0.x` el rango es
+**mucho más estrecho**, porque el primer número distinto de cero ya no es el major.
+
+<AntesDeSeguir>
+
+¿En qué posición (empezando en 0) está el primer elemento distinto de cero de cada versión?
+
+```js
+const primeroNoCero = (v) => v.split(".").findIndex((n) => n !== "0");
+console.log(["1.2.3", "0.2.3", "0.0.3"].map(primeroNoCero).join(""));
+```
+
+<Respuesta>
+
+```text
+012
+```
+
+En `1.2.3` es el major (posición 0); en `0.2.3`, el minor (1); en `0.0.3`, el patch (2). El caret deja
+cambiar todo lo que está **a la derecha** de ese elemento y fija lo que está a su izquierda y él mismo. Por
+eso `^1.2.3` llega hasta antes de `2.0.0`, `^0.2.3` hasta antes de `0.3.0` y `^0.0.3` hasta antes de `0.0.4`
+(solo esa versión).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="npm-techo-caret-tilde" />
+
+### Las prereleases y los rangos
+
+Por defecto, una versión con prerelease **no entra** en un rango, aunque numéricamente esté dentro. La regla
+de node-semver: una prerelease solo satisface el rango si **al menos un comparador del rango tiene la misma
+terna** `[major, minor, patch]` y también lleva prerelease. Así, `^1.2.3-beta.2` acepta `1.2.3-beta.4`, pero
+no `1.4.0-beta.1`. (Existe una opción, `includePrerelease`, para saltarse esta regla.)
+
+Con estas reglas ya puedes escribir el núcleo de una resolución simple: entre las versiones publicadas, quedarte
+con la **más alta** que cumple el rango (el criterio habitual; npm aplica además otras reglas en las que no entramos).
+
+<Ejercicio id="node-rangos-caret-tilde" />
+
+---
+
+## El lockfile: el recibo
+
+Y llegamos al ticket #1226. Un rango no es una versión: **es un conjunto**, y qué versión concreta se instala
+depende de **cuándo** instalas. Para que dos instalaciones sean iguales hace falta guardar el resultado de
+la resolución, y eso es el **lockfile**.
+
+`package-lock.json` describe el árbol exacto que se instaló, para que instalaciones posteriores produzcan
+árboles idénticos. Lo genera npm cuando modifica `node_modules` o el `package.json`, y **está pensado para
+subirse al repositorio**: así tus compañeros, el despliegue y el CI instalan lo mismo. Con `npm install`,
+si hay lockfile, la instalación se guía por él. Otros gestores tienen el suyo: Yarn usa `yarn.lock` y pnpm
+usa `pnpm-lock.yaml`.
+
+<Pregunta id="npm-lockfile-fija" />
+
+### npm install frente a npm ci
+
+Para el CI conviene un comando distinto: **`npm ci`**. Según la documentación, se parece a `npm install`,
+pero **exige** un lockfile, **borra** `node_modules` antes de instalar, **nunca escribe** ni el
+`package.json` ni el lockfile y **termina con error** si las dependencias no coinciden en lugar de
+actualizar el lockfile. Solo instala proyectos enteros.
+
+<Pregunta id="npm-ci-vs-install" />
+
+Es lo que queremos de un CI: reproducible y ruidoso. Pruébalo con un modelo.
+
+<Ejercicio id="node-npm-ci-simulado" />
+
+<Callout type="clave">
+`package.json` dice **qué rangos aceptas**; el lockfile dice **qué versiones exactas se instalaron**;
+`node_modules` es solo el resultado y se regenera. Sube el lockfile al repositorio y usa `npm ci` en el CI.
+</Callout>
+
+---
+
+## node_modules, npx y otros gestores
+
+`node_modules` es donde una instalación local pone los paquetes (en la raíz del proyecto), y los
+ejecutables de esos paquetes se enlazan en `node_modules/.bin` para que los scripts los encuentren. Un paquete
+instalado se puede cargar por su nombre (`require("nombre")` o `import "nombre"`), y por defecto su punto de
+entrada es el campo `main` de su `package.json` (por defecto, `index.js`).
+
+**`npx`** ejecuta un comando de un paquete local o remoto: si el ejecutable está en `node_modules/.bin` del
+proyecto lo usa; si el paquete no está entre las dependencias, lo descarga a la caché de npm tras mostrar un
+aviso (que se puede suprimir con `--yes` o `--no`). Es cómodo para herramientas de arranque, y justo por eso
+conviene pensarlo antes de aceptar.
+
+**pnpm** y **Yarn** leen el mismo `package.json`. pnpm, por ejemplo, guarda cada paquete una sola vez en un
+almacén direccionable por contenido y enlaza los archivos en vez de copiarlos, y en el `node_modules` de
+tu proyecto expone solo tus dependencias directas con enlaces simbólicos, no todo el árbol aplanado. Este curso
+usa pnpm; los conceptos de esta lección son los mismos con cualquiera de los tres.
+
+<Pregunta id="npm-npx-descarga" />
+
+---
+
+## La cadena de suministro, a nivel básico
+
+Cada dependencia es código escrito por otra persona que se ejecuta en tu máquina (y a menudo en tu
+servidor). Y esas dependencias tienen sus propias dependencias. Esa cadena es la **cadena de suministro** de
+software, y el ticket #1211 era un aviso sobre ella.
+
+npm documenta además que un paquete puede declarar **scripts de ciclo de vida** (`preinstall`, `install`,
+`postinstall`, `prepare`…) que se ejecutan en torno a `npm install`. No hace falta alarmarse: son muy
+útiles (compilar módulos nativos, por ejemplo). Pero significan que **instalar** es también **ejecutar** código de
+terceros.
+
+Medidas básicas, todas razonables a este nivel:
+
+- **Sube el lockfile y revisa sus cambios en las PR**: una dependencia nueva debe ser una decisión, no una
+  sorpresa. Es exactamente el ticket #1211.
+- **Comprueba el nombre** antes de instalar un paquete nuevo o de ejecutar `npx` sobre algo que no
+  conoces: un nombre casi igual puede ser otro paquete.
+- **Menos dependencias, mejores dependencias.** Cada una es superficie de ataque y de mantenimiento.
+- **Ejecuta `npm audit` de vez en cuando**: envía al registro una descripción de tus dependencias y devuelve
+  un informe de vulnerabilidades **conocidas**. No encuentra lo que nadie ha reportado, y `npm audit fix`
+  no puede arreglar todo: algunas cosas exigen revisión manual.
+
+<Pregunta id="npm-audit-alcance" />
+
+<Callout type="cuidado">
+Cero vulnerabilidades en `npm audit` no significa "seguro". Significa "sin avisos conocidos para estas
+versiones". La seguridad de la cadena de suministro es sobre todo disciplina: lockfile en el repositorio,
+revisión de cambios y desconfianza razonable ante lo nuevo.
+</Callout>
+
+---
+
+## Los dos tickets, resueltos
+
+**#1226, el build que falla sin cambios.** El `package.json` pedía `^2.4.0`, un rango; el CI resolvió, en una
+carpeta vacía, el rango contra lo publicado y se quedó con `2.7.0`, mientras el portátil conservaba la `2.4.0`. Faltaba
+el lockfile. La solución: generar y subir `package-lock.json`, y usar `npm ci` en el CI para que falle de forma
+visible si el lockfile y el `package.json` se separan. El error de la `2.7.0` es otro asunto (¿un cambio
+incompatible en un minor?, ¿un fallo de la librería?): ahora se puede investigar con las dos versiones fijadas.
+
+**#1211, el paquete misterioso.** Es precisamente lo que el lockfile hace visible en una PR. Se comprueba que
+el nombre es el de la librería correcta, se mira quién la mantiene, se decide si hace falta y se retira del
+`package.json` si no. Ninguna herramienta lo hace por ti.
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora sabes qué es Node y cómo decide si un archivo es CommonJS o ESM, cómo se lee un `package.json` (scripts,
+`dependencies` frente a `devDependencies`, `engines`), qué significan los tres números de una versión y
+por qué se comparan como números, qué acepta realmente `^1.2.3`, `~1.2.3` o `^0.2.3`, por qué el
+lockfile existe y por qué el CI usa `npm ci`, y que instalar paquetes es confiar en código ajeno. Con la
+lección anterior (Git y GitHub) ya tienes el entorno completo: un repositorio, un flujo de trabajo y un
+proyecto que se instala igual en todas las máquinas.
+
+Con eso termina la parte de herramientas y empieza el lenguaje: lo siguiente es JavaScript.

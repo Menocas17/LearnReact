@@ -1,0 +1,520 @@
+## El deploy que nadie ve
+
+Es lunes, llevas una semana en el equipo de una tienda online y el canal de soporte se llena de
+tickets. Tres de ellos tienen la misma raíz, aunque no lo parezca.
+
+> **#1204 — "Subimos el arreglo del botón de pago el jueves y la mitad de los clientes sigue
+> viendo el botón roto."** Los que arreglan el problema recargando con Ctrl+Mayús+R ven el botón
+> bien. Los demás, no. El código nuevo está desplegado: has comprobado el servidor.
+
+> **#1209 — "Cuando caduca la sesión, la pantalla de pedidos se queda en blanco."** El panel
+> hace una petición a la API; si el token ha caducado, la API responde, pero la interfaz no
+> enseña nada, ni un error, ni el login.
+
+> **#1215 — "La página de producto tarda cuatro segundos en mostrar algo, pero el servidor
+> responde en 200 ms."** El equipo de backend jura que su parte va bien, y tiene razón.
+
+Los tres tienen que ver con lo mismo: entre tu código y la pantalla del usuario hay una
+conversación entre dos máquinas (**HTTP**) y un programa muy complejo que la convierte en píxeles
+(**el navegador**). Si no conoces las reglas de esa conversación, los bugs parecen magia. Al final
+vas a poder responder:
+
+1. ¿Por qué unos usuarios ven el JavaScript viejo después de un deploy, y qué cabeceras lo
+   controlan?
+2. ¿Qué significa de verdad un `401` frente a un `403` o un `500`, y por qué `fetch` no se
+   queja de ninguno de ellos?
+3. ¿Qué pasa exactamente entre que pulsas Enter y ves el primer píxel, y por qué un
+   `<script>` en mal sitio o una página que se pinta en el navegador lo retrasan?
+
+---
+
+## De dónde viene HTTP
+
+HTTP nació como un protocolo diminuto. Según MDN, la primera versión (la 0.9) era "el protocolo
+de una línea": la petición era solo `GET` seguido de la ruta, la respuesta era el propio fichero
+HTML, y no había cabeceras ni códigos de estado. Si algo fallaba, el servidor generaba una página
+HTML explicando el error.
+
+Cada versión añadió lo que hacía falta. HTTP/1.0 incorporó la versión en la petición, una línea de
+estado al principio de la respuesta y **cabeceras** para ambos lados, con lo que ya se podían
+enviar imágenes y otros tipos de documento. HTTP/1.1 añadió, entre otras cosas, reutilizar
+conexiones, control de caché y la cabecera `Host`. HTTP/2 pasó a un formato binario con varias
+peticiones multiplexadas por la misma conexión, y HTTP/3 cambió TCP por QUIC como transporte.
+
+Lo importante es lo que **no** cambió: la **semántica**. Métodos, códigos de estado y cabeceras
+significan lo mismo en HTTP/1.1, 2 o 3. Lo que aprendas aquí vale para todas, y es lo que ves en
+las herramientas de desarrollo aunque el formato por el cable sea binario.
+
+---
+
+## La ventanilla
+
+Para todo lo que sigue vamos a usar una imagen: **una ventanilla de archivo**.
+
+Tú (el navegador) llegas a la ventanilla con un **impreso**: dice qué quieres (*método*), de qué
+documento hablas (*ruta*) y lleva anotaciones en los márgenes (*cabeceras*). El funcionario (el
+servidor) devuelve otro impreso: un sello con el resultado (*código de estado*), sus propias
+anotaciones (*cabeceras de respuesta*) y, si procede, el documento (*cuerpo*).
+
+La regla clave es que **el funcionario no te recuerda**. MDN lo resume así: HTTP es *stateless*,
+no hay vínculo entre dos peticiones sucesivas. Y otra: siempre empieza el navegador; el servidor
+nunca llama a la puerta por su cuenta.
+
+Un mensaje HTTP/1.1 es texto legible. Esto es una petición real, mínima:
+
+```http
+GET /pedidos/42 HTTP/1.1
+Host: shop.example.com
+Accept: application/json
+```
+
+Y esta es una respuesta:
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-cache
+
+{"id": 42, "estado": "abierto"}
+```
+
+Primera línea (método, ruta y versión; versión, código y mensaje), cabeceras (`Nombre: valor`),
+línea en blanco y cuerpo opcional. Los nombres de las cabeceras no distinguen mayúsculas de
+minúsculas, así que `content-type` y `Content-Type` son lo mismo.
+
+Con esa ventanilla en la cabeza, recorramos las piezas.
+
+---
+
+## Métodos: qué quieres hacer
+
+El método dice la intención. Tres propiedades importan en la práctica:
+
+| Método | ¿Seguro? | ¿Idempotente? | Para qué |
+|---|---|---|---|
+| `GET` | sí | sí | Pedir una representación del recurso |
+| `HEAD` | sí | sí | Como GET, pero solo la respuesta sin cuerpo |
+| `OPTIONS` | sí | sí | Opciones de comunicación del recurso |
+| `PUT` | no | sí | Reemplazar el recurso con el contenido enviado |
+| `DELETE` | no | sí | Borrar el recurso |
+| `POST` | no | no | Enviar datos que suelen provocar cambios en el servidor |
+| `PATCH` | no | no | Aplicar cambios parciales |
+
+**Seguro** (RFC 9110) quiere decir que su semántica es esencialmente de solo lectura: el cliente
+no pide ni espera ningún cambio de estado en el servidor (que el servidor anote la visita en un
+registro no la convierte en insegura). **Idempotente** quiere decir que el efecto buscado de
+hacer la misma petición diez veces es el mismo que el de hacerla una vez. `DELETE /pedidos/42`
+diez veces deja el pedido igual de borrado que una; `POST /pedidos` diez veces puede crear diez
+pedidos.
+
+Esto no es teoría de libro: decide qué se puede **reintentar sin miedo**. La propia especificación
+(RFC 9110) menciona que algunas peticiones pueden reintentarse automáticamente si falla la
+conexión, y esa idea descansa en la idempotencia. Si al pagar la conexión se corta justo después
+de enviar un `POST`, no sabes si el servidor lo procesó: reintentarlo a ciegas puede cobrar dos
+veces. Lo vas a poner en práctica en el último ejercicio.
+
+---
+
+## Códigos de estado: el sello
+
+La respuesta lleva un número de tres cifras. La primera cifra es la **clase**, y la clase te dice
+de quién es la culpa:
+
+- **2xx**, éxito. `200 OK` (el contenido depende del método), `201 Created` (se creó un recurso,
+  típico de un `POST`), `204 No Content` (todo bien, no hay cuerpo).
+- **3xx**, redirección. `301` y `308` son permanentes; `302` y `307` temporales. La diferencia
+  entre `301`/`302` y `308`/`307` es que estos últimos **obligan a no cambiar el método**: un
+  `POST` sigue siendo `POST` tras la redirección. `304 Not Modified` es especial: es el sello de
+  la caché, "lo que tienes sigue valiendo".
+- **4xx**, error del cliente: algo va mal en **tu petición**. `400` (petición mal formada),
+  `401`, `403`, `404`, `409` (conflicto con el estado actual) y `429` (demasiadas peticiones).
+- **5xx**, error del servidor: la petición parecía válida y el servidor no pudo. `500` es el
+  genérico, `502` y `504` los dan puertas de enlace (proxys) cuando el servidor de detrás responde
+  mal o tarda demasiado, y `503` indica que no está listo, por mantenimiento o sobrecarga.
+
+La parte que más se confunde, y que tiene que ver con el ticket #1209:
+
+> **`401` significa "no autenticado"**: el servidor no sabe quién eres (falta el token, es
+> inválido o caducó). **`403` significa "sin permiso"**: sabe quién eres y no te deja.
+
+MDN advierte que el estándar llama "Unauthorized" al `401` aunque su sentido real sea
+"unauthenticated". El nombre engaña; el significado, no. Un cliente bien hecho trata distinto
+cada caso: con un `401` manda al usuario a iniciar sesión, con un `403` iniciar sesión otra vez no
+sirve de nada. (MDN añade un matiz útil: un servidor puede devolver `404` en lugar de `403` para
+no revelar que un recurso existe.)
+
+Y el matiz que explica #1209: **`fetch` no rechaza su promesa por un código de error**. Solo se
+rechaza si la petición falla (red caída, URL mal formada). Si el servidor responde `401`,
+`fetch` te entrega un `Response` perfectamente normal con `ok === false`.
+
+<AntesDeSeguir>
+
+Con tres respuestas del servidor y un fallo de red, ¿cuántas entran en el `catch` de este código?
+
+```js
+const intentos = [
+  Promise.resolve(new Response("ok", { status: 200 })),
+  Promise.resolve(new Response("no autorizado", { status: 401 })),
+  Promise.reject(new Error("sin red")),
+];
+
+let enCatch = 0;
+for (const intento of intentos) {
+  try {
+    await intento;
+  } catch {
+    enCatch++;
+  }
+}
+console.log(enCatch);
+```
+
+<Respuesta>
+
+```text
+1
+```
+
+Solo el fallo de red. El `401` es una respuesta HTTP válida: la promesa se cumple y el `Response`
+trae `ok: false`. El panel de pedidos del ticket #1209 hace `const datos = await res.json()` sin
+mirar `res.ok`: el cuerpo de error no tiene la forma que espera y la interfaz se queda sin nada que
+pintar, sin que nadie haya capturado nada.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="http-fetch-no-rechaza" />
+
+<Pregunta id="http-401-vs-403" />
+
+<Callout type="clave">
+
+Con `fetch`, el manejo de errores HTTP es **tuyo**: comprueba `res.ok` (o `res.status`) antes de
+leer el cuerpo, y decide qué hace tu interfaz con un `401`, un `404` o un `503`. Distinguir la
+clase del código es la mitad del trabajo.
+
+</Callout>
+
+---
+
+## Cabeceras: las anotaciones del margen
+
+Las cabeceras son pares `nombre: valor` que llevan metadatos. Las que necesitas ya:
+
+- `Content-Type`: qué formato tiene el cuerpo (`application/json`, `text/html`…).
+- `Location`: dónde está el recurso, en las redirecciones.
+- `Retry-After`: cuánto esperar antes de reintentar. En un `503` indica cuánto va a estar caído
+  el servicio y en un `429` cuánto esperar antes de la siguiente petición. Su valor es o un número
+  de segundos (`Retry-After: 120`) o una fecha HTTP.
+- `Cache-Control`, `ETag`, `If-None-Match`: la caché, en la siguiente sección.
+- `Set-Cookie` (respuesta) y `Cookie` (petición): las cookies, dos secciones más abajo.
+
+En JavaScript, la clase `Headers` ofrece una API que no distingue mayúsculas en los nombres. Hay
+una excepción curiosa: una respuesta puede traer varias cabeceras `Set-Cookie`, y para leerlas
+todas existe `getSetCookie()`, que devuelve un array con los valores de cada una.
+
+---
+
+## Caché: la copia en tu escritorio
+
+Cada descarga cuesta tiempo y datos. La idea de la caché es que el navegador se quede con una
+copia y la **reutilice** sin volver a la ventanilla. La cuestión es *hasta cuándo es de fiar la
+copia*. HTTP responde con dos conceptos: **frescura** y **revalidación**.
+
+**Frescura.** Con `Cache-Control: max-age=604800` el servidor dice "esta respuesta es válida durante
+604800 segundos" (una semana). Mientras la antigüedad de la copia (la cabecera `Age`, o el
+tiempo que lleva guardada) sea menor, la copia es **fresca** y se usa sin preguntar. Cuando la
+supera, es **obsoleta**. Lo que queda de frescura es `max-age - Age`: con una antigüedad de un
+día, quedan 518400 segundos.
+
+<Pregunta id="http-cache-fresca" />
+
+**Revalidación.** Una copia obsoleta no se tira: se *pregunta*. Si la respuesta traía un
+`ETag` (una etiqueta arbitraria que genera el servidor, por ejemplo `"33a64df5"`), el cliente
+repite la petición con `If-None-Match: "33a64df5"`. Si el recurso no ha cambiado, el servidor
+contesta `304 Not Modified` con **solo cabeceras**, sin cuerpo, y el cliente vuelve a considerar
+fresca su copia. Si cambió, contesta `200` con el contenido nuevo. Es un viaje de ida y vuelta,
+pero sin descargar el archivo.
+
+Las directivas que decides tú:
+
+- `max-age=N`: fresca N segundos.
+- `no-cache`: se **puede guardar**, pero **no reutilizar sin revalidar**. El nombre confunde.
+- `no-store`: no se guarda en ninguna caché. Esa sí es la que "no guarda".
+- `private` / `public`: contenido personalizado solo para la caché del navegador, o válido para
+  cachés compartidas.
+- `immutable`: indica que el contenido nunca cambia bajo esa URL, así que ni siquiera hace falta
+  revalidar al recargar.
+
+<Pregunta id="http-no-cache-no-store" />
+
+Y MDN añade algo que sorprende: **si no pones `Cache-Control`, las respuestas se guardan igual**
+y se reutilizan por una heurística (la especificación sugiere alrededor del 10 % del tiempo
+transcurrido desde la última modificación). Por eso la recomendación es declarar siempre la
+política.
+
+### Resolviendo el ticket #1204
+
+Con la caché ya entendida, el ticket del botón roto tiene una causa y una receta.
+
+Alguien había servido `index.html` con una caché larga. El HTML es el **punto de entrada**: su URL
+no cambia nunca (`/`), y dentro lleva la referencia al bundle (`app.js`). Si el navegador conserva
+el HTML viejo durante días, sigue pidiendo el bundle viejo, por mucho que el servidor tenga uno
+nuevo. Ctrl+Mayús+R (recarga forzada, la que recoge la documentación de atajos de Chrome DevTools) ignora la caché, por eso a algunos les iba bien.
+
+La receta que describe MDN, y que cualquier framework moderno sigue, tiene dos mitades:
+
+- **El HTML**, sin caché larga: `Cache-Control: no-cache` (se revalida siempre; si no cambió, un
+  `304` casi gratis).
+- **Los archivos con hash en el nombre** (`app.3f9a1c.js`): `Cache-Control: public,
+  max-age=31536000, immutable`. El hash cambia cuando cambia el contenido, así que ese nombre
+  nunca contendrá algo distinto: se puede guardar un año. Cuando haces un deploy, el HTML nuevo
+  apunta a `app.7b2e44.js`, un nombre que ningún navegador tenía.
+
+La documentación de Next.js confirma el patrón: para sus recursos verdaderamente inmutables, con
+un hash en el nombre del archivo, envía `Cache-Control: public, max-age=31536000, immutable`.
+
+<Pregunta id="http-estrategia-deploy" />
+
+<Profundiza titulo="Cachés privadas y compartidas">
+
+La caché del navegador es una **caché privada**, de un solo usuario. Entre el servidor y el
+usuario puede haber **cachés compartidas** (una CDN, un proxy) que guardan una copia para muchos
+usuarios. De ahí viene la diferencia entre `private` y `public`: MDN indica que, si una respuesta
+contiene contenido personalizado y solo debe guardarse en la caché privada, hay que declararlo con
+`private`, y que una cookie por sí sola no hace privada una respuesta. El modelo mental es el mismo
+en todos los niveles: **frescura primero, revalidación después**.
+
+</Profundiza>
+
+---
+
+## Cookies: el número de turno
+
+Si el funcionario no te recuerda, ¿cómo "sigues conectado"? Con una **cookie**: un papelito que el
+servidor te da y que tú le enseñas en cada visita. MDN lo explica así: HTTP es *stateless*, pero
+las cookies permiten crear sesiones encima.
+
+El servidor la entrega con `Set-Cookie` y el navegador la devuelve en cada petición con `Cookie`:
+
+```http
+HTTP/1.1 200 OK
+Set-Cookie: sesion=abc123; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax
+
+GET /pedidos HTTP/1.1
+Host: shop.example.com
+Cookie: sesion=abc123; tema=oscuro
+```
+
+Fíjate en la asimetría: en `Cookie` van solo `nombre=valor`, separados por punto y coma y un
+espacio. **Los atributos no viajan de vuelta**; son instrucciones para el navegador sobre cuándo
+enviarla.
+
+Los atributos que importan:
+
+- `Max-Age` (segundos) y `Expires` (fecha): cuánto vive. Si faltan ambos es una **cookie de
+  sesión**, que se borra cuando se cierra el cliente. Si están los dos, **manda `Max-Age`**. Un
+  valor cero o negativo la expira de inmediato.
+- `Path` y `Domain`: a qué rutas y dominios se envía. Sin `Domain` es una cookie *host-only*: solo
+  para el dominio que la creó. MDN avisa de que `Path` no es una medida de seguridad.
+- `Secure`: solo se envía por `https:` (con la excepción de localhost).
+- `HttpOnly`: JavaScript no puede leerla con `document.cookie`. Pero el navegador **sigue enviándola** en
+  las peticiones, incluidas las iniciadas desde JavaScript. Es la defensa estándar contra que un
+  script malicioso robe el identificador de sesión.
+- `SameSite`: `Strict` (solo peticiones del mismo sitio), `Lax` (también navegaciones de nivel
+  superior con método seguro) o `None` (cualquier petición, y exige `Secure`). Algunos navegadores
+  aplican `Lax` por defecto cuando no se indica.
+
+<Pregunta id="http-cookie-httponly" />
+
+El primer ejercicio de la lección sale de aquí: leer una cabecera `Set-Cookie` para construir la
+cabecera `Cookie` y calcular cuánto vive la cookie.
+
+---
+
+## Del URL al píxel
+
+Ya sabes cómo se pide algo. Ahora, ¿qué hace el navegador desde que escribes
+`https://shop.example.com/producto/7` hasta que ves el producto? Es un recorrido por tramos.
+
+### Anatomía de un URL
+
+Antes de conectar, el navegador **parsea el URL**. La clase `URL` hace lo mismo en JavaScript y es
+la forma correcta de manipularlos: cada parte tiene su propiedad (`origin`, `pathname`, `search`,
+`hash`, `searchParams`…) y el constructor lanza una excepción si el URL no es válido (`URL.canParse`
+permite comprobarlo antes). Cuando solo escribes una ruta relativa, `new URL(ruta, base)` la
+resuelve como lo haría un enlace. `URLSearchParams` gestiona la consulta: codifica los caracteres
+especiales (el espacio se escribe `+`), admite claves repetidas, y distingue `get` (primer valor),
+`getAll`, `append` (añade) y `set` (sustituye todos los valores de esa clave).
+
+<Pregunta id="http-url-partes" />
+
+<Pregunta id="http-url-relativa" />
+
+<Pregunta id="http-searchparams-set-append" />
+
+Un error clásico es construir los URLs por concatenación, como en el buscador de la tienda:
+una `&` o un espacio en el texto de búsqueda rompe la consulta. Con `URLSearchParams` el
+escapado es automático. Eso es lo que practicarás en el segundo ejercicio.
+
+### La conexión: DNS, TCP, TLS
+
+Para pedir la página hace falta una conexión con la máquina correcta, y eso ocurre en tres pasos
+(tomados de la descripción de MDN):
+
+1. **DNS.** El navegador consulta un servidor de nombres, que responde con una dirección IP.
+2. **TCP.** Con la IP conocida, se abre una conexión con un *three-way handshake*.
+3. **TLS.** En `https`, se negocia el cifrado. Un handshake completo de TLS 1.3 cuesta un viaje de ida
+   y vuelta antes de poder enviar la petición; el de TLS 1.2 cuesta dos.
+
+HTTP/3 usa QUIC en lugar de TCP, pero la idea es la misma: antes del primer byte útil hay
+varios viajes de ida y vuelta, y cada uno depende de la distancia. Esa es una de las razones de
+que acercar el servidor al usuario (una CDN) ayude tanto.
+
+Después viaja la petición HTTP que acabas de aprender, y llega el primer trozo de la respuesta.
+Según MDN, el primer envío suele ser de unos **14 KB**, y por eso conviene que lo imprescindible
+para empezar a pintar quepa en ese primer trozo.
+
+### Parsear: DOM y CSSOM
+
+El navegador no puede pintar texto, necesita estructuras. A medida que llega el HTML lo analiza y
+construye el **DOM**, un árbol que describe el contenido. Con el CSS construye en paralelo el
+**CSSOM**, otro árbol con las reglas de estilo. MDN lo subraya: son dos árboles
+independientes. Cuando están, el navegador los combina en el **árbol de renderizado**, que contiene
+solo los nodos visibles con sus estilos calculados.
+
+Para que el pintado no espere a todo, existe un **escáner de precarga** (*preload scanner*) que
+va mirando el HTML por delante y pide ya los recursos prioritarios, como CSS, JavaScript y
+fuentes.
+
+### Layout y paint
+
+Con el árbol de renderizado, el navegador hace el **layout**: calcula el tamaño y la posición de
+cada caja. Luego el **paint**: convierte cada caja en píxeles de pantalla. Todo lo que ocurre en
+el hilo principal (estilos, layout, pintado, y tu JavaScript) tiene que caber, según MDN, en
+menos de 16,67 ms por fotograma para que el scroll y las animaciones vayan fluidos; esos 16,67 ms
+son un fotograma a 60 por segundo.
+
+<Pregunta id="http-orden-recorrido" />
+
+### El script que bloquea
+
+El ticket #1215 tenía una pista: el servidor respondía rápido, pero el usuario no veía nada. La
+causa más frecuente es un `<script>` colocado sin cuidado.
+
+MDN: los `<script>` **sin `async` ni `defer`** bloquean el renderizado y pausan el análisis del
+HTML. Mientras se descarga y se ejecuta, el navegador no sigue construyendo el DOM, así que no hay nada nuevo
+que pintar. Tienes tres opciones:
+
+| Cómo se carga | Descarga | Ejecución | Orden |
+|---|---|---|---|
+| Script clásico normal | Pausa el análisis | Inmediata | El del documento |
+| `async` | En paralelo | En cuanto llega (puede pausar el análisis) | Ninguno garantizado |
+| `defer` | En paralelo | Tras terminar el análisis, antes de `DOMContentLoaded` | El del documento |
+| `type="module"` | En paralelo | Diferido, como `defer` | El del documento |
+
+Los módulos (`type="module"`) se difieren por defecto, que es una de las razones por las que el
+código moderno ya no sufre este problema. Los scripts con `defer` retrasan `DOMContentLoaded`
+hasta que se han cargado y ejecutado.
+
+<Pregunta id="http-script-bloqueante" />
+
+Con la tabla en la mano, el ticket #1215 se puede reproducir en miniatura. Este ejercicio simula el camino
+crítico con las reglas de MDN y de la especificación de HTML (scripts clásicos, `async`, `defer`, módulos y CSS): calcula qué pausa el
+análisis, cuándo salta `DOMContentLoaded` y qué retrasa el primer pintado. El enunciado detalla lo que se
+simplifica frente a un navegador real.
+
+<Ejercicio id="http-camino-critico-render" />
+
+<Profundiza titulo="Por qué HTTP/2 cambió las reglas del juego">
+
+Con HTTP/1.1, cada conexión TCP atendía una petición a la vez, y los navegadores lo esquivaban
+abriendo hasta seis conexiones paralelas por origen (lo dice MDN, y las herramientas de red de
+Chrome lo reflejan en la fase de espera en cola de HTTP/1.x). HTTP/2 permite hacer peticiones
+paralelas por la misma conexión. La semántica (métodos, estados, cabeceras) no cambia: solo
+cómo viaja.
+
+</Profundiza>
+
+---
+
+## Por qué esto importa para React y Next
+
+Ahora puedes entender, desde la ventanilla, la diferencia entre **renderizar en el cliente** y
+**en el servidor**. web.dev lo define sin vueltas:
+
+- **Renderizado en el cliente (CSR)**: el navegador usa JavaScript para construir el DOM.
+- **Renderizado en el servidor (SSR)**: el servidor construye el HTML y lo envía.
+- **Hidratación**: ejecutar scripts en el cliente para añadir estado e interactividad a HTML que
+  ya llegó renderizado.
+
+Una aplicación React clásica en el cliente entrega un HTML casi vacío (un `<div>` donde montar)
+y un bundle de JavaScript. Hasta que el bundle se descarga, se analiza y se ejecuta, el primer
+píxel con contenido no existe: toda la cadena de este tema (conexión, HTML, script, ejecución)
+queda **antes** del contenido. Con renderizado en el servidor, el HTML que llega ya trae el
+contenido y el navegador puede pintarlo mientras baja el JavaScript, que después hidrata.
+
+La documentación de Next.js describe justo eso para la primera carga: el HTML se usa para mostrar
+de inmediato una vista previa no interactiva, y el JavaScript sirve para hidratar los Client
+Components y hacer la aplicación interactiva. web.dev recuerda además que no es gratis (generar
+la página en el servidor tarda, y el SSR puede aumentar el TTFB, el tiempo hasta el primer
+byte) y que conviene **medir** dónde está el cuello de botella antes de elegir.
+
+Todo lo de esta lección vuelve en Next: las cabeceras de caché de tus páginas, las cookies de
+sesión, los códigos de estado de tus route handlers, el `fetch` en el servidor y en el cliente.
+
+---
+
+## Los tres tickets, resueltos
+
+- **#1204, el deploy invisible.** El HTML se servía con caché larga, así que los navegadores
+  seguían pidiendo el bundle antiguo. Solución: `no-cache` en el HTML (se revalida, `304` si no
+  cambió) y `public, max-age=31536000, immutable` en los archivos con hash.
+- **#1209, la pantalla en blanco.** La API respondía `401` por el token caducado, pero `fetch`
+  no se rechaza por códigos de error y el panel leía el cuerpo sin mirar `res.ok`. Solución:
+  comprobar `res.ok`, tratar el `401` como "iniciar sesión de nuevo" y mostrar un error claro en
+  el resto.
+- **#1215, los cuatro segundos.** Servidor rápido, pero un script clásico en el `<head>` pausaba
+  el análisis. Solución: `defer` (o módulos), y valorar si la página debe renderizarse en el
+  servidor para que el contenido llegue ya en el HTML.
+
+---
+
+## Práctica
+
+Las cuatro herramientas de la ventanilla, ahora en código. No hay red real en el ejercicio: el
+`fetch` es una función que recibes, justamente para poder simular respuestas.
+
+El buscador de la tienda también tenía un bug: construye y lee URLs sin concatenar cadenas.
+
+<Ejercicio id="http-url-construir-leer" />
+
+Convierte una cabecera `Set-Cookie` en datos, reconstruye la cabecera `Cookie` y calcula cuánto
+vive la cookie.
+
+<Ejercicio id="http-cookies-parsear" />
+
+Simula la decisión de una caché leyendo `Cache-Control`.
+
+<Ejercicio id="http-cache-control-decidir" />
+
+Y para cerrar, el cliente robusto: un `fetch` que reintenta lo que merece reintento y falla rápido
+con lo que no.
+
+<Ejercicio id="http-fetch-reintentos" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ya ves una petición como una conversación en la ventanilla: un impreso con método, ruta y
+cabeceras; un sello de estado cuya clase te dice de quién es la culpa; una copia que se
+reutiliza mientras esté fresca y se revalida cuando caduca; y un número de turno (la cookie) que
+da memoria a un protocolo que no la tiene. Puedes explicar por qué un `POST` no se reintenta a ciegas,
+por qué `fetch` no se queja de un `404`, por qué el HTML y los bundles con hash tienen políticas
+de caché opuestas y qué recorrido hace un URL antes del primer píxel.
+
+Lo que sigue es aprender a **mirar esa conversación mientras ocurre**. Todo lo que has leído hoy en
+cabeceras, tiempos, cookies y árboles se puede ver con DevTools. Y para trabajar a fondo con el
+código y las herramientas que hay alrededor, necesitarás además manejar la terminal.

@@ -1,0 +1,508 @@
+## Un carrito que compra de más (solo en tu máquina)
+
+Es martes. Entra un ticket que nadie quiere:
+
+> **#611 — "El carrito duplica artículos y el botón Ordenar no hace nada".** En local, cada
+> artículo que añado aparece dos veces. En producción dicen que va bien. Y "Ordenar por precio"
+> no hace nada: el array cambia de orden (lo he comprobado en la consola) pero la lista se queda
+> como estaba.
+
+Abres el reducer del carrito. Lo escribió alguien con prisa, pero a primera vista parece
+razonable:
+
+```jsx
+function cartReducer(state, action) {
+  switch (action.type) {
+    case "added":
+      state.items.push(action.item);
+      return { ...state };
+    case "sorted_by_price":
+      state.items.sort((a, b) => a.price - b.price);
+      return state;
+    default:
+      return state;
+  }
+}
+
+function Cart() {
+  const [state, dispatch] = useReducer(cartReducer, { items: [] });
+  // …
+}
+```
+
+Funciona. Hace lo que dice. Y sin embargo hay un bug que solo aparece en desarrollo y otro que
+aparece siempre. Tres preguntas, que no son de este reducer sino de **cualquier función que
+escribas**:
+
+1. ¿Por qué el carrito duplica artículos solo en desarrollo?
+2. ¿Por qué el array cambia de orden pero la pantalla no se entera?
+3. ¿Qué significa exactamente que una función sea "pura", y cómo escribes el reducer para que lo
+   sea?
+
+Para contestarlas hay que empezar por algo que parece lejano: qué es una función.
+
+---
+
+## Trasfondo: la función que ya conocías de matemáticas
+
+En matemáticas, una función es una relación entre entradas y salidas: a cada entrada le
+corresponde una salida, y **solo** depende de esa entrada. `f(3)` vale lo mismo hoy, mañana y
+dentro de un millón de llamadas. La programación funcional parte de esa idea (con raíces en el
+cálculo lambda de Alonzo Church, de la década de 1930) y se pregunta qué pasa si
+programamos con funciones que se comportan así.
+
+JavaScript no es un lenguaje funcional "puro", pero tiene lo necesario para escribir así: las
+funciones son **de primera clase**. MDN lo define como que se tratan como cualquier otra variable:
+puedes pasarlas como argumento, devolverlas desde otra función y asignarlas a una variable. Y
+define también el segundo concepto de esta lección: una función que devuelve una función o que
+recibe otras funciones como argumento es una **función de orden superior**.
+
+Esta lección tiene, por tanto, dos mitades. La primera trata de **qué hace que una función sea
+fiable** (pureza). La segunda, de **qué puedes construir cuando las funciones son valores** (orden
+superior). React se apoya en las dos: asume que tus componentes y tus reducers son puros, y su API
+está llena de funciones que reciben funciones.
+
+---
+
+## Un modelo mental: la receta
+
+A lo largo de la lección vas a pensar en funciones como **recetas de cocina**.
+
+Una receta **pura** es la que de verdad podría estar en un libro: dados los mismos ingredientes,
+siempre sale el mismo plato. Solo usa lo que le das (los argumentos) y no toca nada más: no abre
+la despensa del vecino, no cambia lo que había en tu cocina, no llama por teléfono a nadie.
+
+Dicho sin metáfora, una función es pura cuando:
+
+- **Mismos argumentos, mismo resultado.** El resultado no depende de nada que no sea un
+  parámetro: ni de variables externas que cambian, ni de la hora, ni de números aleatorios.
+- **Sin efectos secundarios.** No cambia nada fuera de ella: no modifica sus argumentos, no
+  escribe en variables externas, no hace peticiones, no imprime.
+
+React lo dice con casi estas mismas palabras: una función pura no cambia los objetos ni las
+variables que existían antes de ser llamada y, con las mismas entradas, devuelve siempre el mismo
+resultado.
+
+<AntesDeSeguir>
+
+Esta función no modifica nada y siempre devuelve un número. ¿Es pura? ¿Qué imprime?
+
+```js
+let tasa = 10;
+const total = (precio) => precio + (precio * tasa) / 100;
+
+console.log(total(100));
+tasa = 20;
+console.log(total(100));
+```
+
+<Respuesta>
+
+```
+110
+120
+```
+
+No es pura, aunque no escriba en ningún sitio. Con el mismo argumento (`100`) devuelve dos
+resultados distintos porque **lee** algo que no es un parámetro. La primera condición de la receta
+(mismos ingredientes, mismo plato) también se rompe cuando el plato depende de un ingrediente
+escondido en la despensa. La versión pura recibe la tasa como argumento: `total(precio, tasa)`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba justo esa idea:
+
+<Pregunta id="fp-puras-estado-externo" />
+
+### Qué no cuenta como impureza
+
+Hay una excepción que evita volverse paranoico. Una función **sí puede mutar lo que ella misma
+creó** durante su ejecución. React lo llama *mutación local* y lo considera correcto: cambiar
+variables y objetos que acabas de crear mientras renderizas está bien; lo que no se debe tocar es
+lo que existía antes de llamar a la función.
+
+En la cocina: puedes ensuciar tu propia encimera todo lo que quieras mientras cocinas. Lo que no
+puedes es reorganizar la despensa que te prestaron.
+
+Fíjate en que eso reduce la pregunta a **quién es el dueño del objeto**. Un array que recibes como
+argumento no es tuyo: lo creó otro y otros lo siguen usando.
+
+<Pregunta id="fp-puras-mutacion-local" />
+
+---
+
+## La mutación escondida
+
+Si "mutar un argumento" fuera siempre evidente, no habría tickets como el #611. El problema es que
+JavaScript tiene muchas operaciones que mutan sin avisar.
+
+<AntesDeSeguir>
+
+¿Qué imprime?
+
+```js
+function agregar(lista, x) {
+  lista.push(x);
+  return lista;
+}
+
+const a = [1];
+const b = agregar(a, 2);
+console.log(a.length + " " + b.length + " " + (a === b));
+```
+
+<Respuesta>
+
+```
+2 2 true
+```
+
+`push` modifica el array que recibe, y `return lista` devuelve **ese mismo** array: `a` y `b`
+son dos nombres para un único objeto. El que llamó a `agregar(a, 2)` no sabía que su `a` iba a
+cambiar. Esto es un *efecto secundario*: un cambio que ocurre fuera de lo que la función
+devuelve.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+`sort` es el caso más traicionero porque parece un cálculo. Según MDN ordena el array *en el sitio*
+y devuelve una referencia al mismo array. Además, sin función de comparación convierte los
+elementos a cadenas y los ordena por unidades de código UTF-16: con números, `"80"` va antes que
+`"9"`. Son dos trampas en una sola línea.
+
+<Pregunta id="fp-puras-sort-por-defecto" />
+
+### Las listas de "usa esto, no esto"
+
+React tiene una tabla para el estado que es una guía muy útil de qué métodos de array mutan y cuáles
+devuelven una copia:
+
+| | Evita (muta el array) | Prefiere (devuelve uno nuevo) |
+|---|---|---|
+| añadir | `push`, `unshift` | `concat`, `[...arr]` |
+| quitar | `pop`, `shift`, `splice` | `filter`, `slice` |
+| reemplazar | `splice`, `arr[i] = …` | `map` |
+| ordenar | `reverse`, `sort` | copiar primero y ordenar la copia |
+
+Para ordenar, la copia es `[...lista].sort(…)`. Existe también `toSorted`, la versión de `sort`
+que ya devuelve una copia (MDN la marca como disponible en todos los navegadores desde julio de
+2023). Y ojo con dos nombres que se parecen: `slice` copia, `splice` muta.
+
+### Copiar no basta: la copia superficial
+
+Cuando copias con spread, `{ ...estado }` o `[...lista]`, la copia es **superficial**: solo copia un
+nivel. Los objetos anidados se comparten entre original y copia.
+
+<AntesDeSeguir>
+
+¿Qué imprime?
+
+```js
+const estado = { user: { nombre: "Ana" }, n: 1 };
+const siguiente = { ...estado, n: 2 };
+siguiente.user.nombre = "Eva";
+console.log(estado.user.nombre + " " + estado.n + " " + (siguiente.user === estado.user));
+```
+
+<Respuesta>
+
+```
+Eva 1 true
+```
+
+`n` es un número y la copia es independiente: `estado.n` sigue valiendo 1. Pero `user` es un
+objeto, y el spread copia la **referencia**, no el objeto. `siguiente.user` y `estado.user` son
+el mismo objeto, así que cambiar uno cambia el otro. Para actualizar algo anidado hay que copiar
+cada nivel que cambia: `{ ...estado, user: { ...estado.user, nombre: "Eva" } }`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Una herramienta para cazar estas mutaciones en tests es `Object.freeze`, pero tiene una trampa que
+conviene conocer. Es superficial, igual que el spread. Y su comportamiento depende del modo del
+código: en modo estricto, una escritura en una propiedad congelada lanza un `TypeError`; en modo
+sloppy falla en silencio. Los módulos ES son siempre estrictos, y los tests de esta lección lo
+aprovechan.
+
+<Pregunta id="fp-puras-freeze-superficial" />
+
+<Profundiza titulo="Mutación local no significa permiso para todo">
+
+La excepción de la mutación local tiene una letra pequeña: la función debe seguir pareciendo
+pura **desde fuera**. Un `reduce` que va rellenando un acumulador que creó él mismo (como el de
+`groupBy` en los ejercicios) es puro. Pero si ese acumulador viene de fuera, o si lo guardas en un
+sitio donde otro código puede verlo, ya no lo es. La pregunta correcta no es "¿mutas algo?", es
+"¿podría alguien notar desde fuera que mutaste algo?".
+
+</Profundiza>
+
+---
+
+## Por qué React llama dos veces a tu reducer
+
+Ahora tienes todo para el primer misterio del ticket. React asume que tus reducers son puros, y
+la documentación de `useReducer` lo dice sin rodeos: un reducer debe ser puro, recibir el estado y
+la acción y devolver el siguiente estado. En desarrollo, en **Strict Mode**, React llama a tu
+reducer **dos veces** para ayudarte a encontrar impurezas accidentales. El resultado de una de las
+llamadas se ignora, y todo esto es solo en desarrollo: no afecta a producción.
+
+Si el reducer es una receta pura, llamarla dos veces con los mismos ingredientes da el mismo plato
+y nadie se entera. Si **muta**, la segunda llamada parte de un estado que la primera ya ensució.
+Es el caso de `state.items.push(action.item)`: la doble llamada deja el artículo dos veces en el mismo array. La
+documentación de React muestra precisamente este ejemplo (un reducer que hace `push` y añade el
+elemento dos veces) y avisa de que, una vez arreglado, llamarlo una vez más no cambia nada.
+
+<Pregunta id="fp-puras-reducer-doble-llamada" />
+
+Strict Mode no es el problema: es el **detector**. Que el bug "solo aparezca en desarrollo" es
+justo lo que quiere React, porque en producción el mismo reducer impuro seguiría estando
+roto de maneras menos visibles.
+
+Y el segundo misterio, el del botón que "no hace nada". React ignora una actualización si el
+estado siguiente es igual al anterior, según una comparación `Object.is`. El reducer del ticket hace `state.items.sort(…); return state;`. Ordena el array de verdad (por
+eso la consola mostraba el orden nuevo) y devuelve **el mismo objeto de estado**. Para React,
+anterior y siguiente son idénticos: descarta la actualización y no vuelve a renderizar. Mutar y
+devolver la misma referencia es lo peor de los dos mundos: cambia los datos y oculta el cambio.
+
+<Pregunta id="fp-puras-object-is-sin-render" />
+
+El arreglo del reducer es devolver objetos nuevos, que es también lo que React pide: trata cualquier
+objeto que pongas en el estado como de solo lectura y, en vez de mutarlo, reemplázalo.
+
+```jsx
+function cartReducer(state, action) {
+  switch (action.type) {
+    case "added":
+      return { ...state, items: [...state.items, action.item] };
+    case "sorted_by_price":
+      return { ...state, items: [...state.items].sort((a, b) => a.price - b.price) };
+    default:
+      return state;
+  }
+}
+```
+
+Fíjate en que la receta ahora es de verdad una receta: recibe `state` y `action`, no toca nada
+más, y devuelve un plato nuevo. Llamarla dos veces da el mismo resultado.
+
+<Callout type="nota">
+
+La pureza se exige en el **renderizado**, en los reducers, en los inicializadores y en funciones
+como la de `useMemo`. Los *event handlers* no necesitan ser puros: React explica que son el mejor
+sitio para los efectos secundarios, y por eso nunca los llama dos veces. Un `onClick` puede hacer
+una petición, guardar en `localStorage` o llamar a `dispatch`; un reducer, no.
+
+</Callout>
+
+---
+
+## Segunda mitad: las recetas que reciben recetas
+
+Hasta ahora las funciones eran un plato. Pero las funciones también son **valores**, así que
+pueden ser ingredientes. Seguimos en la cocina: imagina un **robot de cocina** al que tú no le dices
+cómo cortar, solo le das la receta de cómo cortar *una* verdura y él se encarga de recorrer todas.
+Ese robot es `map`; sin él tendrías que escribir el bucle cada vez.
+
+Eso es una función de orden superior: recibe (o devuelve) otra función. Y reparte el trabajo de
+forma útil: el orden superior decide **cómo recorrer**, la función que le pasas decide **qué
+hacer con cada elemento**.
+
+Los tres clásicos:
+
+- `map(fn)`: transforma cada elemento y devuelve un array nuevo de la misma longitud.
+- `filter(fn)`: se queda con los elementos para los que `fn` devuelve un valor verdadero y devuelve
+  un array nuevo.
+- `reduce(fn, inicial)`: acumula todos los elementos en un único valor.
+
+Los tres devuelven un array o valor nuevo y no modifican el array sobre el que se llaman, lo que los convierte en las
+herramientas naturales para escribir funciones puras sobre listas (la tabla de antes lo mostraba:
+`filter`, `map` y `concat` están en la columna "prefiere").
+
+### Qué argumentos recibe tu callback
+
+La trampa clásica de los órdenes superiores es **con cuántos argumentos llaman a tu función**.
+`map` y `filter` llaman a su callback con tres: el elemento, el índice y el array. Si le pasas una
+función que se comporta distinto según cuántos argumentos recibe, el resultado sorprende.
+
+<AntesDeSeguir>
+
+¿Qué crees que imprime? Piensa en cuántos argumentos recibe `parseInt`.
+
+```js
+console.log(["1", "2", "3"].map(parseInt).join(","));
+```
+
+<Respuesta>
+
+```
+1,NaN,NaN
+```
+
+`parseInt` acepta un segundo argumento, la base numérica (*radix*), y `map` le pasa el índice como
+segundo argumento: `parseInt("1", 0)`, `parseInt("2", 1)` y `parseInt("3", 2)`. La primera usa base
+0, que significa "dedúcela": sin prefijo `0x`, decimal, así que da 1. La segunda usa base 1, fuera
+del rango válido (2–36), y da siempre `NaN`. La tercera usa base 2, donde el `3` no es un dígito
+válido, y también da `NaN`. La versión correcta es `.map((s) => parseInt(s, 10))`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fp-puras-parseint-map" />
+
+Las cadenas de `filter` y `map` tienen otra sutileza: **cada paso es una pasada completa**. No hay
+evaluación perezosa: `filter` termina por entero y entrega un array nuevo antes de que `map`
+empiece.
+
+<Pregunta id="fp-puras-filter-map-orden" />
+
+Y `reduce` tiene una trampa de borde que sí aparece en producción: **sin valor inicial**, sobre un
+array vacío, lanza un `TypeError` (nunca llama al callback). Un total sin valor inicial funciona
+hasta el día que alguien vacía el carrito.
+
+<Pregunta id="fp-puras-reduce-vacio" />
+
+### Funciones que devuelven funciones
+
+La otra mitad del orden superior es **devolver** funciones. Cuando una función devuelve otra, la
+devuelta recuerda las variables del sitio donde nació: eso es un **cierre** (*closure*), la
+combinación de una función con las referencias a su entorno léxico. MDN lo ilustra con una
+"fábrica de funciones":
+
+```js
+function makeAdder(x) {
+  return function (y) {
+    return x + y;
+  };
+}
+
+const add5 = makeAdder(5);
+const add10 = makeAdder(10);
+console.log(add5(2)); // 7
+console.log(add10(2)); // 12
+```
+
+`add5` y `add10` comparten el mismo código y tienen entornos distintos: en uno `x` vale 5 y en el
+otro 10. En la cocina, es una fábrica de recetas: le dices "pon 5 de sal" y te devuelve la receta ya
+ajustada.
+
+<AntesDeSeguir>
+
+¿Qué imprime?
+
+```js
+const porcentaje = (p) => (x) => (x * p) / 100;
+const iva = porcentaje(21);
+console.log(iva(100) + " " + porcentaje(10)(50));
+```
+
+<Respuesta>
+
+```
+21 5
+```
+
+`porcentaje(21)` devuelve una función que recuerda `p = 21`. Esa función es la que se llama como
+`iva(100)`: `100 * 21 / 100 = 21`. La segunda llamada fabrica y usa en el acto otra función con
+`p = 10`. Esta forma de fabricar funciones configuradas es la semilla de la siguiente lección.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Una advertencia que cierra el círculo con la primera mitad:
+
+<Pregunta id="fp-puras-contador-cierre" />
+
+Ese contador devuelto por `crearContador` **no es puro**: llamarlo dos veces con los mismos
+argumentos (ninguno) da resultados distintos. `crearContador`, la fábrica, sí lo es (siempre
+devuelve una función nueva e independiente). Un cierre sobre una variable que cambia es una forma
+perfectamente legítima de guardar estado, pero ya no es una receta de libro. Conviene saber
+cuándo estás de un lado y cuándo del otro.
+
+Y para fijar qué cuenta como orden superior, con una trampa:
+
+<Pregunta id="fp-orden-superior-cual-es" />
+
+### El tipo de una función que recibe funciones
+
+En TypeScript escribes una función de orden superior describiendo el tipo de la función que
+recibe: el manual lo llama *function type expression* (`(a: string) => void`: una función con un
+parámetro `a` de tipo `string` que no devuelve nada), y usa los genéricos para relacionar los tipos
+de entrada y salida, como en su versión autónoma de `map`:
+
+```ts
+function map<Input, Output>(arr: Input[], func: (arg: Input) => Output): Output[] {
+  return arr.map(func);
+}
+```
+
+TypeScript infiere `Input` del array y `Output` del valor que devuelve la función. En el módulo de
+TypeScript volverás sobre esto con calma; por ahora, quédate con la idea de que el tipo de una
+función de orden superior "conecta" lo que recibe con lo que devuelve.
+
+---
+
+## El caso, resuelto
+
+Vuelve al ticket #611 con las tres preguntas.
+
+**¿Por qué el carrito duplicaba artículos solo en desarrollo?** Porque `state.items.push(…)` muta
+el estado del que parte, y en Strict Mode React llama al reducer dos veces con la misma acción
+para delatar justo ese tipo de impureza. No era un bug de desarrollo: era un bug que el
+desarrollo deja ver.
+
+**¿Por qué el array cambiaba de orden y la pantalla no?** Porque el reducer ordenaba el array en
+el sitio y devolvía el mismo objeto de estado. React comparó anterior y siguiente con `Object.is`,
+las vio iguales y descartó la actualización.
+
+**¿Qué es una función pura y cómo se arregla?** Es una función cuyo resultado depende solo de sus
+argumentos y que no cambia nada fuera de sí. El reducer se arregla devolviendo objetos y arrays
+nuevos (`[...state.items, item]`, `[...state.items].sort(…)`), nunca los de entrada.
+
+Es lo que vas a escribir tú ahora. Primero, el reducer del carrito: el mismo que produjo el
+ticket, pero con una condición dura. Los tests congelan el estado y la acción, y cualquier
+mutación lanza un error.
+
+<Ejercicio id="fp-puras-cart-reducer" />
+
+El segundo ticket de la semana pide ordenar la lista de tareas por prioridad y por título. Necesitas
+un `sortBy` reutilizable que no toque la lista original y que se comporte bien con números (con la
+trampa del `sort` por defecto de antes).
+
+<Ejercicio id="fp-puras-sort-by" />
+
+Ahora la mitad de orden superior. El panel de tareas necesita agrupar por estado, por proyecto y por
+persona: tres bucles casi iguales. Con un `reduce` queda en una función. Hay una trampa
+aprendida a las malas por mucha gente: las claves de un objeto literal no están "vacías".
+
+<Ejercicio id="fp-orden-superior-group-by" />
+
+Y para terminar, una función que **envuelve** a otra sin que la otra lo note: contar cuántas veces
+se llama a un callback (útil para depurar renders o para tests). Es orden superior en las dos
+direcciones: recibe una función y devuelve otra.
+
+<Ejercicio id="fp-orden-superior-count-calls" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si mañana alguien te pregunta por qué React ejecuta tu reducer dos veces en desarrollo, sabes que
+no es una rareza: es un detector de impurezas. Sabes que un reducer que muta y devuelve la misma
+referencia rompe dos cosas a la vez (los datos y la comparación `Object.is`), que `sort` y `splice`
+mutan, que `slice` y `toSorted` copian, y que copiar con spread solo copia un nivel.
+
+También sabes qué es una función de orden superior sin que suene a jerga: una función que recibe o
+devuelve funciones, desde `map`, `filter` y `reduce` hasta la fábrica de funciones que recuerda su
+entorno. Y sabes los dos baches típicos: `map(parseInt)` y un `reduce` sin valor inicial.
+
+Pero queda una pregunta en el aire. Con `porcentaje(21)` has visto que una función puede devolver
+otra ya configurada. Si las funciones puras son tan cómodas de combinar, ¿se puede construir una
+función grande **encadenando** funciones pequeñas, sin escribir el pegamento a mano cada vez? Eso
+es la composición, y el truco de las funciones que se configuran por partes tiene nombre propio:
+el currying. Es la siguiente lección.
