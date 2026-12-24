@@ -1,0 +1,598 @@
+## El listado que se traba
+
+Te toca revisar la página de catálogo. Es un listado de productos con scroll infinito, hecho hace
+un par de años con lo que había a mano: un escucha de `scroll` en la ventana.
+
+```js
+window.addEventListener("scroll", () => {
+  const pie = document.querySelector("#pie-listado");
+  const { top } = pie.getBoundingClientRect();
+  if (top < window.innerHeight + 300) cargarSiguientePagina();
+
+  for (const img of document.querySelectorAll("img[data-src]")) {
+    const { top } = img.getBoundingClientRect();
+    if (top < window.innerHeight) img.src = img.dataset.src;
+  }
+});
+```
+
+Llegan tres tickets en la misma semana.
+
+> **#702 — "El listado va a tirones".** En móviles de gama media, al hacer scroll rápido la lista se
+> traba. En el panel de rendimiento aparece el escucha de `scroll` ejecutándose una y otra vez, y
+> casi todo su tiempo se va en `getBoundingClientRect`.
+
+> **#703 — "Se piden tres páginas a la vez".** Si el usuario llega al final, a veces se cargan
+> varias páginas seguidas y salen productos duplicados. Además, las imágenes del listado se
+> piden **en bloque** cuando el usuario salta al final, y el escucha vuelve a evaluar todas, incluso las ya cargadas, en cada scroll.
+
+> **#704 — "El gráfico no se redibuja".** El panel lateral se puede arrastrar para hacerlo más
+> ancho, pero el gráfico de ventas conserva el ancho de antes hasta que recargas la página. Alguien
+> sugiere escuchar `window.resize`, pero el navegador no cambia de tamaño: solo cambia el panel.
+
+Los tres tienen la misma raíz: el código **pregunta** al navegador en lugar de **pedirle que
+avise**. Al final vas a poder responder:
+
+1. ¿Por qué un escucha de `scroll` que mide cosas es caro, y qué hace distinto un observer?
+2. ¿Cómo se hace carga perezosa y scroll infinito sin ningún evento de `scroll`?
+3. ¿Qué observa cada uno de los tres observers (`IntersectionObserver`, `ResizeObserver`,
+   `MutationObserver`) y qué recibe tu callback?
+4. ¿Qué pasa si te olvidas de `disconnect`, y qué tiene que ver con el cleanup de `useEffect`?
+
+---
+
+## De preguntar a suscribirse
+
+Los observers existen porque antes no había otra salida. Durante años, saber si un elemento estaba
+a la vista significaba escuchar `scroll`, leer posiciones con `getBoundingClientRect` y comparar con
+la altura de la ventana. Saber si un elemento había cambiado de tamaño era peor: el evento `resize`
+solo avisa de la **ventana**, así que se recurría a trucos como comprobar cada cierto tiempo.
+Y para enterarse de cambios en el DOM, la plataforma tuvo los *Mutation Events*
+(`DOMNodeInserted` y compañía), que se ejecutaban de forma síncrona dentro de la propia
+modificación y eran tan lentos que acabaron declarados obsoletos. Los observers actuales son su
+reemplazo.
+
+Fíjate en el patrón común, porque la lección entera es una variación de él.
+
+La imagen que vamos a usar es **una suscripción a un boletín**. Con el escucha de `scroll` eres el
+vecino que baja al buzón cada cinco minutos a ver si ha llegado algo: muchos viajes, casi todos en
+vano. Con un observer te **suscribes** una vez, explicas qué te interesa y el navegador te manda un
+**resumen** cuando hay novedades. Tres momentos tiene esa suscripción, y los vamos a ir añadiendo:
+
+1. **Suscribirte** (`observe`): dices qué elemento y qué te interesa.
+2. **Recibir el resumen** (el callback): llega **por lotes**, no un aviso por cambio.
+3. **Darte de baja** (`unobserve` y `disconnect`): si no lo haces, los avisos siguen llegando.
+
+Los tres observers comparten la forma. Los tres se crean con `new`, reciben un callback, y tienen
+`observe`, `unobserve` (menos `MutationObserver`) y `disconnect`:
+
+```js
+const observer = new IntersectionObserver((entradas, observer) => {
+  // entradas: un array con los cambios de este lote
+}, opciones);
+
+observer.observe(elemento);   // me suscribo
+observer.unobserve(elemento); // dejo de vigilar un elemento
+observer.disconnect();        // me doy de baja de todo
+```
+
+### Por qué un escucha de scroll es caro
+
+Piensa en lo que hace el escucha del ticket #702 en cada ejecución: recorre todas las imágenes y
+lee la geometría de cada una. Leer posiciones obliga al navegador a tener el **layout al día**; si
+tu código modifica algo entre lecturas (por ejemplo, asignando `src` y cambiando así la altura de
+una imagen), el navegador tiene que recalcular el layout cada vez que vuelves a leer. Todo ocurre
+en el hilo principal, el mismo que dibuja y atiende los clics del usuario. Con cientos de imágenes
+y un scroll rápido, ese hilo no da abasto.
+
+Con un observer cambias el trato: **declaras** qué te interesa y es el navegador quien calcula las
+intersecciones con su propio ritmo, y te avisa solo de lo que cambió.
+
+<Pregunta id="observers-scroll-vs-observer" />
+
+---
+
+## Segunda capa: el resumen llega por lotes
+
+El callback de un observer no se ejecuta una vez **por cambio**, sino una vez por **lote** de
+cambios que el navegador ha ido acumulando. Recibes un array, aunque casi siempre tenga un solo
+elemento. Esta es la idea que más se olvida: un código que solo mira `entradas[0]` funciona en la
+demo y pierde avisos en producción.
+
+Vamos a construir un observer sencillo a mano, con la misma forma que los del navegador, para ver
+el mecanismo por dentro. Acumula registros y los entrega en una microtarea:
+
+```js
+class Observador {
+  constructor(callback) {
+    this.callback = callback;
+    this.cola = [];
+    this.programado = false;
+  }
+  notificar(registro) {
+    this.cola.push(registro);
+    if (this.programado) return;
+    this.programado = true;
+    queueMicrotask(() => {
+      this.programado = false;
+      const lote = this.takeRecords();
+      if (lote.length > 0) this.callback(lote);
+    });
+  }
+  takeRecords() {
+    const lote = this.cola;
+    this.cola = [];
+    return lote;
+  }
+}
+```
+
+La clase real de `MutationObserver` también entrega sus registros en una microtarea y también tiene
+`takeRecords()`. Las otras dos (`IntersectionObserver` y `ResizeObserver`) los entregan en otro
+momento del ciclo de renderizado, pero la idea del lote es idéntica. Esta pregunta pone a prueba el
+reparto por lotes:
+
+<AntesDeSeguir>
+
+Con ese `Observador`, ¿qué orden de impresión sale aquí?
+
+```js
+const o = new Observador(() => console.log("observador"));
+setTimeout(() => console.log("timeout"), 0);
+o.notificar(1);
+Promise.resolve().then(() => console.log("promesa"));
+console.log("sync");
+```
+
+<Respuesta>
+
+```text
+sync
+observador
+promesa
+timeout
+```
+
+Primero termina el código síncrono. Después se vacía la cola de microtareas **en el orden en que se
+programaron**: `notificar` programó la suya antes de que existiera el `then`, así que sale
+"observador" antes que "promesa". El `setTimeout` es una tarea normal y espera a que las
+microtareas terminen. Es el esquema del event loop que ya conoces: el aviso se reparte fuera del
+código que provocó el cambio, nunca dentro de él.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="observers-lote" />
+
+Y esta, el método `takeRecords`, que saca lo pendiente sin esperar al callback:
+
+<Pregunta id="observers-take-records" />
+
+<Callout type="clave">
+El callback de un observer recibe **un lote**. Recórrelo siempre entero (`for (const entrada of
+entradas)`), no asumas que trae un solo elemento.
+</Callout>
+
+---
+
+## IntersectionObserver: ¿se ve?
+
+`IntersectionObserver` responde a una sola pregunta: **cuánto de este elemento se cruza con otra
+caja** (normalmente la ventana visible). Es la herramienta para la carga perezosa, el scroll
+infinito, los anuncios que cuentan si se vieron, las animaciones al entrar en pantalla y el
+"marcar como leído" al llegar al final de un artículo.
+
+```js
+const observer = new IntersectionObserver(
+  (entradas) => {
+    for (const entrada of entradas) {
+      console.log(entrada.target, entrada.isIntersecting, entrada.intersectionRatio);
+    }
+  },
+  { root: null, rootMargin: "200px", threshold: [0, 0.5, 1] },
+);
+
+observer.observe(elemento);
+```
+
+Cada **entrada** describe un elemento en un instante:
+
+| Campo | Qué es |
+|---|---|
+| `target` | el elemento observado |
+| `isIntersecting` | `true` si ahora se cruza con la raíz |
+| `intersectionRatio` | proporción (0 a 1) del elemento que se cruza |
+| `boundingClientRect`, `intersectionRect`, `rootBounds` | las cajas, por si necesitas medir |
+
+Y las **opciones** son tres:
+
+- `root`: la caja con la que se compara. Con `null` (el valor por defecto) es el viewport; también
+  puede ser un contenedor con scroll propio.
+- `rootMargin`: un margen que agranda o encoge la raíz, con sintaxis de `margin` de CSS
+  (`"200px"`, `"0px 0px 300px 0px"`). Sirve para **anticiparse**: con `"300px"`, el aviso llega
+  cuando el elemento aún está a 300 px de entrar.
+- `threshold`: en qué proporciones quieres que se te avise. Un número o una lista, de 0 a 1.
+  Con `[0, 0.5, 1]` recibes un aviso cuando empieza a verse, cuando se ve la mitad y cuando se ve
+  entero. El valor por defecto es `0`: en cuanto aparece el primer píxel.
+
+<Pregunta id="observers-root-margin" />
+
+Una sorpresa frecuente: **el primer aviso llega siempre**, aunque nadie haya hecho scroll.
+Al llamar a `observe`, el navegador te entrega el estado actual del elemento (visible o no).
+No lo hace dentro de la llamada, sino poco después, como cualquier aviso.
+
+<Pregunta id="observers-estado-inicial" />
+
+### Carga perezosa
+
+La carga perezosa de imágenes tiene dos formas. La primera es **nativa** y la que debes probar
+antes: el atributo `loading="lazy"` en `<img>` y `<iframe>` hace que el navegador decida cuándo
+descargarlos según la distancia a la zona visible.
+
+```html
+<img src="/producto-17.jpg" alt="Zapatillas" width="400" height="300" loading="lazy" />
+```
+
+Para la mayoría de imágenes es todo lo que necesitas. El observer entra cuando quieres **más
+control** (decidir tú el margen, cargar fondos de CSS o componentes enteros, o reaccionar con una
+animación al entrar). El patrón es éste:
+
+```js
+const observer = new IntersectionObserver(
+  (entradas) => {
+    for (const entrada of entradas) {
+      if (!entrada.isIntersecting) continue;
+      const img = entrada.target;
+      img.src = img.dataset.src;
+      observer.unobserve(img); // ya está cargada: dejo de vigilarla
+    }
+  },
+  { rootMargin: "200px" },
+);
+
+for (const img of document.querySelectorAll("img[data-src]")) observer.observe(img);
+```
+
+Fíjate en el `unobserve`: una imagen se carga **una vez**. Si no dejas de observarla, el callback
+sigue ejecutándose cada vez que entra y sale de la pantalla, haciendo el mismo trabajo. Más adelante
+lo vas a practicar con un observer inyectado.
+
+### Scroll infinito con un centinela
+
+El ticket #703 también se resuelve con el mismo observer, con una idea ingeniosa: en lugar de
+calcular a mano cuánto falta para el final, pones un elemento invisible, el **centinela**, justo
+después del último producto, y observas ese elemento.
+
+```html
+<ul id="lista"><!-- productos --></ul>
+<div id="centinela" aria-hidden="true" style="height:1px"></div>
+```
+
+```js
+let cargando = false;
+
+const observer = new IntersectionObserver(async (entradas) => {
+  if (cargando) return;
+  if (!entradas.some((entrada) => entrada.isIntersecting)) return;
+
+  cargando = true;
+  try {
+    const hayMas = await cargarSiguientePagina();
+    if (!hayMas) observer.disconnect();
+  } finally {
+    cargando = false;
+  }
+}, { rootMargin: "300px" });
+
+observer.observe(document.querySelector("#centinela"));
+```
+
+Hay dos cosas que merecen nombre propio. La primera es la **guarda** `cargando`: mientras una
+página está en camino, los avisos nuevos se ignoran, que es justo lo que faltaba en el ticket
+#703 (el escucha de `scroll` pedía otra página en cada evento). La segunda es el `finally`: la guarda
+se libera aunque la petición falle, así el usuario puede reintentar con otro scroll en lugar de
+quedarse con un listado que nunca vuelve a cargar.
+
+<AntesDeSeguir>
+
+Con este código, ¿qué pasa cuando `cargarSiguientePagina()` resuelve a `false` (no quedan páginas)?
+
+<Respuesta>
+
+Se llama a `observer.disconnect()`: el observer deja de vigilar el centinela y no volverá a
+avisar. Es el mismo `disconnect` de la baja de la suscripción. Si no lo hicieras, cada vez que
+el centinela entrara en pantalla se pediría una página inexistente.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Profundiza titulo="threshold, elementos enormes y por qué un centinela">
+
+- Con el `threshold` por defecto (`0`), el callback se ejecuta cuando el elemento **pasa de
+  no intersectar a intersectar** y al revés. Con una lista, se ejecuta además al cruzar cada
+  umbral. El callback **no** se llama mientras el valor se mantiene dentro de la misma franja.
+- Un elemento más alto que la ventana nunca llegará a verse "entero": con `threshold: 1` es
+  fácil que nunca se cumpla. Para elementos muy grandes, usa umbrales bajos.
+- Por eso el centinela es un elemento **pequeño y vacío**: tiene un tamaño fijo, no cambia al
+  cargar contenido y es fácil razonar sobre cuándo cruza el borde.
+- Los elementos de tamaño cero tienen reglas especiales en la especificación. Con una altura de
+  1 px el centinela te ahorra pensar en ellas.
+
+</Profundiza>
+
+---
+
+## ResizeObserver: ¿cambió de tamaño?
+
+El ticket #704 pedía algo que `window.resize` no puede dar: ese evento solo avisa de cambios en la
+**ventana**. Pero un elemento puede cambiar de tamaño sin que la ventana cambie: porque arrastras
+un panel, porque se abre un menú, porque cambia el contenido o porque se aplica una media query de
+contenedor. `ResizeObserver` avisa de eso, para **cada elemento** que le pidas.
+
+```js
+const observer = new ResizeObserver((entradas) => {
+  for (const entrada of entradas) {
+    const { width, height } = entrada.contentRect;
+    redibujarGrafico(entrada.target, width, height);
+  }
+});
+
+observer.observe(panel);
+```
+
+El campo principal es `contentRect`: un rectángulo con el tamaño de la **caja de contenido** del
+elemento, es decir, sin contar el `padding` ni el borde. Si necesitas otras cajas, existen
+`contentBoxSize`, `borderBoxSize` y `devicePixelContentBoxSize`; se obtienen con
+`entrada.borderBoxSize[0].inlineSize` y similares. También puedes pedir otra caja con
+`observer.observe(elemento, { box: "border-box" })`.
+
+Qué dispara y qué no, que es donde se equivoca la gente:
+
+- **Sí**: cambiar el ancho o el alto, cambiar el contenido de modo que el elemento crezca, cambiar el
+  `padding` si altera el área de contenido, pasar de `display: none` a visible.
+- **No**: una transformación como `transform: scale(2)`, que cambia cómo se dibuja el elemento
+  pero no su tamaño de layout.
+
+El aviso llega **después** de calcular el layout y **antes** de pintar, así que puedes reaccionar
+con el tamaño ya definitivo y sin parpadeos.
+
+<Pregunta id="observers-resize-transform" />
+
+### El aviso "ResizeObserver loop"
+
+Quizá hayas visto en la consola (o en tu herramienta de errores) el mensaje **"ResizeObserver loop
+completed with undelivered notifications"**. Ocurre cuando el callback de un `ResizeObserver`
+cambia el tamaño de algo que está observado, o de lo que depende de ello, y el navegador no puede
+entregar los avisos nuevos en el mismo fotograma. No es una excepción que rompa tu código y los
+cambios se acaban entregando después; es un aviso que se reporta como evento de error de `window`.
+En la mayoría de casos es inofensivo, y la cura habitual es aplazar el cambio de tamaño dentro del
+callback con `requestAnimationFrame`. Si lo ves a menudo, merece mirar si tu callback está
+provocando un bucle de redimensionados real.
+
+---
+
+## MutationObserver: ¿cambió el DOM?
+
+`MutationObserver` es el veterano de los tres y responde a una pregunta distinta: **¿alguien ha
+modificado el árbol?** Es útil cuando no eres dueño del código que cambia el DOM: un widget de
+terceros, una extensión, un script que inserta anuncios, o el contenido que cambia un editor.
+
+```js
+const observer = new MutationObserver((registros) => {
+  for (const registro of registros) {
+    if (registro.type === "childList") {
+      console.log("añadidos:", registro.addedNodes.length, "quitados:", registro.removedNodes.length);
+    } else if (registro.type === "attributes") {
+      console.log("cambió", registro.attributeName, "en", registro.target);
+    }
+  }
+});
+
+observer.observe(contenedor, {
+  childList: true,   // hijos añadidos o quitados
+  attributes: true,  // atributos modificados
+  subtree: true,     // también los descendientes, no solo contenedor
+});
+```
+
+Lo que debes tener presente:
+
+- `observe` **necesita** al menos una de `childList`, `attributes` o `characterData` activa (también la activan de forma implícita `attributeFilter`, `attributeOldValue` y `characterDataOldValue`); si no,
+  lanza un `TypeError`. No existe un "observar todo" por defecto.
+- Sin `subtree: true`, solo se vigila el nodo que le pasas (sus hijos directos, sus atributos). Es
+  la causa más frecuente de "no me avisa".
+- `attributeFilter: ["class", "aria-expanded"]` limita el aviso a esos atributos, y
+  `attributeOldValue: true` te da el valor anterior en `registro.oldValue`.
+- El callback se entrega en una **microtarea**, o sea, justo después del código que hizo el cambio y
+  antes de que el navegador pinte. Si modificas el DOM cien veces seguidas, recibes un solo callback
+  con cien registros.
+- Si dentro del callback modificas lo que observas, generas registros nuevos y puedes crear un
+  bucle. Desconecta antes de tocar o comprueba bien la condición.
+
+<Pregunta id="observers-mutation-subtree" />
+
+`takeRecords()` devuelve los registros pendientes y vacía la cola; `disconnect()` deja de observar
+y descarta lo que quedara sin entregar. Si no quieres perder nada al cerrar, el orden es **primero
+`takeRecords`, después `disconnect`**:
+
+```js
+const pendientes = observer.takeRecords();
+observer.disconnect();
+procesar(pendientes);
+```
+
+<Pregunta id="observers-disconnect" />
+
+<Callout type="nota">
+No uses `MutationObserver` para enterarte de cambios que provocas tú: si tu código añade el nodo,
+ya sabes que lo añadiste. Y en React, que es quien escribe el DOM, casi nunca lo necesitarás: tu
+estado ya dice qué hay en pantalla.
+</Callout>
+
+---
+
+## Tercera capa: darte de baja
+
+Hemos suscrito observers en toda la lección y no hemos cancelado ninguno. Esa es la mitad de la
+historia. La otra mitad: un observer **sigue vivo mientras tenga algo que observar** y mantiene
+referencias a tu callback y a lo que este capture. Si el componente que lo creó desaparece y el
+observer sigue observando, tienes:
+
+- avisos que llegan a código que ya no debería ejecutarse (y actualiza estado de algo desmontado),
+- un callback con su cierre de variables retenido en memoria (una **fuga**),
+- y, si el efecto se monta varias veces, **varios** observers sobre lo mismo, cada uno disparando
+  el aviso.
+
+Las herramientas de baja son tres:
+
+| Método | Qué hace |
+|---|---|
+| `unobserve(elemento)` | deja de vigilar **un** elemento; el observer sigue vivo para los demás |
+| `disconnect()` | deja de vigilar **todos** los elementos |
+| `takeRecords()` | (`MutationObserver` y `IntersectionObserver`) devuelve lo pendiente sin esperar al callback |
+
+La regla práctica es la misma del módulo de eventos: **quien suscribe, cancela**. Si creaste el
+observer, lo desconectas cuando ya no hace falta.
+
+### Es el cleanup de useEffect
+
+Esto es exactamente lo que React llama el *cleanup* de un efecto. Un efecto **sincroniza** tu
+componente con algo externo: crea la suscripción y devuelve la función que la deshace. React
+llama a ese cleanup antes de volver a ejecutar el efecto y al desmontar el componente.
+
+```jsx
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+export function Grafico({ datos }) {
+  const panelRef = useRef(null);
+  const [ancho, setAncho] = useState(0);
+
+  useEffect(() => {
+    const observer = new ResizeObserver((entradas) => {
+      setAncho(Math.round(entradas[entradas.length - 1].contentRect.width));
+    });
+    observer.observe(panelRef.current);
+    return () => observer.disconnect(); // cleanup
+  }, []);
+
+  return (
+    <div ref={panelRef}>
+      <Dibujo datos={datos} ancho={ancho} />
+    </div>
+  );
+}
+```
+
+Tres detalles que cierran el círculo:
+
+- El observer se **crea dentro del efecto**, no durante el render: el render debe ser puro y el
+  navegador no existe mientras Next renderiza en el servidor.
+- El efecto devuelve `() => observer.disconnect()`, **una función**. Escribir `return
+  observer.disconnect()` desconecta al instante y devuelve `undefined`.
+- En desarrollo, React con `StrictMode` monta el efecto, ejecuta el cleanup y lo monta otra vez
+  a propósito, para que veas enseguida si te falta la baja. Sin ella, tendrías dos observers vivos.
+
+<Pregunta id="observers-cleanup-efecto" />
+
+<Pregunta id="observers-react-cleanup" />
+
+<Profundiza titulo="Ref callbacks con cleanup y librerías">
+
+- Desde React 19, un *ref callback* puede devolver una función de limpieza, que se ejecuta cuando
+  el elemento se desmonta. Es una alternativa para observar un elemento concreto sin `useEffect`.
+- Casi nunca vas a escribir el efecto a mano en una aplicación grande: hay librerías y hooks que
+  envuelven `IntersectionObserver` o `ResizeObserver`. Aun así, ahora sabes qué hace por dentro
+  cualquiera de ellos y qué esperar si falla su limpieza.
+- Para escuchas de eventos, `addEventListener` admite `{ signal }` con un `AbortController`:
+  un `abort()` quita todos. Los observers no aceptan `signal`; los desconectas con `disconnect`.
+
+</Profundiza>
+
+---
+
+## El listado, resuelto
+
+**¿Por qué un escucha de `scroll` es caro y qué hace distinto un observer?** El escucha ejecuta tu
+código en cada fotograma de scroll, en el hilo principal, y lee geometría que obliga a recalcular
+el layout. Un observer te deja declarar qué te interesa y el navegador lo calcula a su manera,
+avisándote **solo cuando cambia** y **por lotes**.
+
+**¿Cómo se hace carga perezosa y scroll infinito sin `scroll`?** Con `IntersectionObserver`. La
+carga perezosa observa cada imagen (con `rootMargin` para anticiparse) y hace `unobserve` al
+cargar; para casos simples, `loading="lazy"` ya lo hace el navegador. El scroll infinito observa un
+**centinela** al final de la lista, con una guarda para no pedir páginas en paralelo y un
+`disconnect` cuando se acaban.
+
+**¿Qué observa cada uno?** `IntersectionObserver`, si un elemento se cruza con otra caja;
+`ResizeObserver`, si el **tamaño** de un elemento cambió (el gráfico del #704, por cada arrastre
+del panel); `MutationObserver`, si el **árbol del DOM** cambió (nodos o atributos).
+
+**¿Qué pasa si te olvidas del `disconnect`?** El observer sigue vivo: avisos a código obsoleto,
+memoria retenida y observers duplicados al remontar un efecto. En React se hace en el return del
+efecto, y es la misma disciplina que quitar un `addEventListener`.
+
+<Callout type="clave">
+Un observer es una **suscripción**: la creas, observas, recibes lotes y **te das de baja**. Si
+estás dentro de un efecto de React, la baja es el `return () => observer.disconnect()`.
+</Callout>
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Mirar solo `entradas[0]` en vez de recorrer el lote.
+- Olvidar `unobserve` tras cargar una imagen, o `disconnect` al desmontar.
+- Usar `MutationObserver.observe` sin `childList`, `attributes` o `characterData`: lanza un error.
+- Esperar que `childList` vea a los nietos sin `subtree: true`.
+- Cambiar el tamaño de lo observado dentro del callback de `ResizeObserver` y provocar un bucle.
+- Pedir páginas sin una guarda: dos avisos seguidos significan dos peticiones.
+- Crear el observer durante el render en lugar de dentro de un efecto.
+</Callout>
+
+---
+
+## Práctica: la página del catálogo
+
+Para que el código se pueda probar sin navegador, estas funciones reciben **el constructor del
+observer como parámetro**, con el observer del navegador como valor por defecto. En el navegador
+las llamas sin segundo argumento y usan el real; los tests le pasan un *fake* que guarda el callback
+y deja simular avisos con `disparar([...])`. Es la misma técnica de inyección de dependencias que
+verás en tests de componentes.
+
+Primero el ticket de las imágenes: observa solo las que tienen `data-src`, cárgalas al entrar en
+pantalla y deja de vigilarlas.
+
+<Ejercicio id="observers-carga-perezosa" />
+
+Ahora el centinela del #703: el scroll infinito con su guarda y su baja cuando no queden páginas.
+
+<Ejercicio id="observers-scroll-infinito" />
+
+Para el gráfico del #704: observa el ancho de un panel y, sobre todo, devuelve la limpieza. Es
+exactamente lo que escribirías dentro de un `useEffect`.
+
+<Ejercicio id="observers-observar-tamano" />
+
+Y por último un `MutationObserver` para enterarte de lo que otro código añade a una lista, con las
+opciones justas y la baja ordenada: `takeRecords` primero, `disconnect` después.
+
+<Ejercicio id="observers-vigilar-lista" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Cuando veas un escucha de `scroll` o `resize` que mide elementos en cada evento, sabrás qué
+preguntar: ¿de verdad hay que sondear, o basta con suscribirse y que el navegador avise? Sabes
+qué observa cada observer, que su callback recibe un **lote**, que se anticipa con `rootMargin`,
+que una imagen cargada se deja de vigilar y que cada suscripción termina en un `disconnect`, que
+en React es el cleanup del efecto.
+
+Con esto el módulo ya tiene casi todas sus piezas: leer el árbol, escuchar eventos, reaccionar a
+cambios que no son clics. Falta una pregunta incómoda, que es la que mueve a React: si cada cambio
+de estado te obliga a tocar el DOM a mano, ¿cómo evitas que el DOM y tus datos se desincronicen?
+Esa pregunta, y la idea de que la interfaz sea una **función del estado**, es lo que vas a construir
+a continuación.

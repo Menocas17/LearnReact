@@ -29,6 +29,34 @@ export type ProjectDef = {
   concepts: readonly string[];
 };
 
+/** Un criterio de la rúbrica de un proyecto. Los puntos de todos los criterios suman 100. */
+export type RubricCriterion = {
+  id: string;
+  title: string;
+  points: number;
+  /** Conceptos del grafo que evidencia este criterio. */
+  concepts: readonly string[];
+  /** Qué hay que mirar en el código para decidir. */
+  evidence: string;
+  /** Descripción de cada nivel: completo = todos los puntos, parcial = la mitad, sin = 0. */
+  levels: { full: string; partial: string; none: string };
+};
+
+/** Guía de un proyecto: lo que el alumno construye y la rúbrica con la que se evalúa. */
+export type ProjectGuide = {
+  projectId: string;
+  /** Contexto y objetivo, en prosa. */
+  brief: string;
+  requirements: readonly string[];
+  constraints: readonly string[];
+  /** Ruta sugerida, por orden. */
+  steps: readonly string[];
+  deliverable: string;
+  rubric: readonly RubricCriterion[];
+  /** Puntuación mínima para dar el proyecto por superado. */
+  passScore: number;
+};
+
 export type ModuleDef = {
   id: string;
   number: number;

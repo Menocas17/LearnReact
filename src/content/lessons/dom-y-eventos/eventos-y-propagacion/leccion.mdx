@@ -1,0 +1,400 @@
+## El modal que se cierra solo
+
+Tienes un modal con un overlay oscuro detrás: al hacer clic fuera de la ventana, se cierra. Lo
+escribiste hace meses y funcionaba:
+
+```js
+overlay.addEventListener("click", () => cerrarModal());
+```
+
+Esta semana llegan tres tickets sobre el mismo componente.
+
+> **#611 — "El modal se cierra al hacer clic dentro".** Si el usuario hace clic en un botón o en
+> el texto de la ventana, el modal desaparece. Solo debería cerrarse al hacer clic en el fondo.
+
+El arreglo rápido parece obvio: parar el clic en la ventana para que no llegue al overlay.
+
+```js
+ventana.addEventListener("click", (e) => e.stopPropagation());
+```
+
+Funciona. Dos semanas después:
+
+> **#612 — "El menú de usuario no se cierra".** El menú desplegable de la cabecera se cierra al
+> hacer clic en cualquier parte de la página, gracias a un listener en `document`. Pero si el clic
+> ocurre dentro del modal, el menú sigue abierto. Analítica también nota que "los clics dentro de
+> modales no se cuentan".
+
+Y un último ticket, de otro componente:
+
+> **#613 — "El botón Compartir abre también la ficha".** En una tarjeta clicable (abre la ficha
+> del producto) hay un enlace "Compartir". Alguien añadió `e.preventDefault()` al enlace para que
+> no navegara, pero al hacer clic en "Compartir" **sigue abriéndose la ficha**.
+
+Las tres historias son la misma: no se entiende **por dónde viaja un clic**. Al final vas a poder
+responder:
+
+1. ¿Por qué un clic en la ventana llega al overlay, que está "detrás"?
+2. ¿Por qué `stopPropagation` arregló el #611 pero rompió el #612?
+3. ¿Qué hace exactamente `preventDefault` y por qué no detuvo la tarjeta?
+
+---
+
+## Escuchar y reaccionar
+
+Un **evento** es un aviso que el navegador manda cuando algo ocurre: un clic, una tecla, el fin
+de una animación, una imagen que no cargó. Tu código no pregunta continuamente si pasó algo; deja
+**un escucha** (*listener*, o manejador) registrado y el navegador lo llama cuando toca.
+
+La historia de cómo se registra un escucha explica por qué hoy se hace de una sola manera:
+
+1. **Atributo en el HTML**: `<button onclick="guardar()">`. Mezcla marcado y comportamiento y es
+   la forma que usan los ataques XSS (el `onerror` del ticket de la lección anterior es uno).
+2. **Propiedad del elemento**: `boton.onclick = guardar`. Solo cabe **un** manejador por evento:
+   asignar otro **sustituye** al anterior, y dos librerías que quieran escuchar el mismo clic se
+   pisan sin avisar.
+3. **`addEventListener`** (DOM nivel 2): se pueden añadir tantos como se quiera, con opciones.
+   Es la forma que debes usar.
+
+```js
+function guardar(evento) {
+  console.log("guardado desde", evento.currentTarget);
+}
+
+boton.addEventListener("click", guardar);
+boton.removeEventListener("click", guardar); // la MISMA función
+```
+
+Dos reglas que se olvidan:
+
+- **Añadir dos veces la misma función con las mismas opciones no la duplica**: el navegador
+  ignora el segundo registro. Pero dos funciones *distintas* con el mismo código sí se registran
+  las dos.
+- **Para quitar un escucha necesitas la misma referencia de función**. `removeEventListener`
+  compara por identidad, igual que `===`. Una flecha escrita en el `remove` es otra función
+  distinta de la que añadiste, y no quita nada. (Es el mismo problema que viste con `bind` en la
+  lección de `this`.)
+
+Esta pregunta pone a prueba las dos reglas ejecutando código real (`EventTarget` existe también
+en Node, con la misma semántica de registro que el DOM):
+
+<Pregunta id="eventos-listener-duplicado" />
+
+<Pregunta id="eventos-remove-funcion-nueva" />
+
+### Opciones: once, signal, passive
+
+El tercer argumento de `addEventListener` admite un objeto de opciones. Las que más se usan:
+
+```js
+boton.addEventListener("click", enviar, { once: true });      // se ejecuta una vez y se quita solo
+boton.addEventListener("click", enviar, { signal: ctl.signal }); // ctl.abort() lo quita
+ventana.addEventListener("scroll", leer, { passive: true });  // promete no llamar a preventDefault
+```
+
+`once` es la más sencilla de comprobar:
+
+<Pregunta id="eventos-once" />
+
+`signal` es la forma moderna de **limpiar**: puedes pasar el mismo `AbortSignal` a muchos
+escuchas, y un único `abort()` los quita todos. Es el equivalente al `return () => ...` del
+cleanup de un efecto de React, y lo verás en acción cuando escribas ese cleanup.
+
+<Pregunta id="eventos-signal-abort" />
+
+### El objeto evento
+
+Cada vez que se dispara un escucha, recibe un objeto **evento** con los datos del suceso. Los
+campos comunes:
+
+| Campo | Qué es |
+|---|---|
+| `type` | `"click"`, `"keydown"`… |
+| `target` | el elemento **donde empezó** el evento (el más profundo que recibió el clic) |
+| `currentTarget` | el elemento **al que pertenece el escucha** que se está ejecutando |
+| `preventDefault()` | cancela la acción por defecto del navegador |
+| `stopPropagation()` | impide que el evento siga viajando |
+
+Los eventos de ratón añaden `clientX`, `clientY` o `button`; los de teclado, `key`, `code` o
+`ctrlKey`.
+
+Una cosa más sobre las funciones: dentro de un escucha escrito como `function () {}`, `this` es
+`currentTarget`. En una flecha, `this` es el del código que la rodea, igual que en cualquier otra
+flecha. Esa es la diferencia que viste en la lección de `this`:
+
+<Pregunta id="eventos-this-en-escucha" />
+
+---
+
+## Por dónde viaja un clic
+
+Aquí está lo que los tres tickets no habían tenido en cuenta. El DOM es un árbol, y al hacer
+clic en el botón de una ventana de un overlay de un `body`, estás haciendo clic en **todos
+a la vez**: el botón está dentro de la ventana, que está dentro del overlay, que está dentro del
+`body`. El navegador tiene que decidir a quién avisa y en qué orden.
+
+La imagen de esta lección es **la portería de un edificio**. El clic es un mensajero que quiere
+entregar un aviso en una puerta concreta (el botón). Para llegar tiene que cruzar el portal y
+cada piso, y a la vuelta vuelve a pasar por cada uno. En cada planta hay un **portero** (un
+escucha) que puede estar atento al paso del mensajero. El recorrido tiene **tres fases**:
+
+1. **Captura** (*capturing*): el mensajero entra por el portal (`window`, `document`…) y **baja**
+   por el árbol hasta el padre del elemento donde se hizo clic.
+2. **Objetivo** (*target*): llega a la puerta en cuestión, el `target`.
+3. **Burbujeo** (*bubbling*): **sube** de vuelta, planta a planta, hasta la raíz.
+
+Por defecto, `addEventListener` se registra para la fase de **burbujeo**. Para escuchar la
+captura, se pasa `{ capture: true }` (o simplemente `true`).
+
+<AntesDeSeguir>
+
+Con esta estructura, ¿en qué orden se ejecutan los escuchas al hacer clic en el botón?
+
+```js
+// overlay > ventana > boton
+overlay.addEventListener("click", () => log("overlay (captura)"), true);
+overlay.addEventListener("click", () => log("overlay"));
+ventana.addEventListener("click", () => log("ventana"));
+boton.addEventListener("click", () => log("boton"));
+```
+
+<Respuesta>
+
+```text
+overlay (captura)
+boton
+ventana
+overlay
+```
+
+Primero baja: el único escucha de captura está en el overlay. Después se ejecuta el del botón
+(el objetivo), y luego sube: la ventana y, por último, el overlay en su fase de burbujeo. Así
+es como el clic en el botón acaba en el overlay aunque "visualmente" el overlay esté detrás: no
+está detrás, **es un ancestro**, y el aviso sube por él.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta repasa el orden con otra estructura:
+
+<Pregunta id="eventos-orden-fases" />
+
+### Burbujeo: la fase que usarás casi siempre
+
+De las tres fases, la que casi siempre importa es el **burbujeo**. Es la razón de que un único
+`click` en el `<body>` pueda enterarse de un clic en cualquier parte de la página, y la base de
+la delegación de eventos, que verás en la siguiente lección.
+
+No todos los eventos burbujean. La regla que merece memorizarse: los que describen algo que
+ocurre **a un elemento concreto** y no tiene sentido para sus ancestros, como `focus`, `blur`,
+`mouseenter`, `mouseleave`, `load` o `error` (en imágenes), **no burbujean**. Para `focus` y `blur`
+existen las versiones `focusin` y `focusout`, que sí lo hacen. Los eventos de ratón como `click`,
+`mousedown`, `mouseover`, los de teclado (`keydown`, `keyup`) y `input` o `change` burbujean todos.
+
+<Pregunta id="eventos-no-burbujean" />
+
+### target y currentTarget
+
+Dos propiedades que parecen iguales y no lo son. Cuando haces clic en el botón y el escucha del
+overlay se ejecuta:
+
+- `evento.target` sigue siendo **el botón**: el sitio donde empezó el evento.
+- `evento.currentTarget` es **el overlay**: el elemento en el que se registró el escucha que se
+  está ejecutando ahora.
+
+Es la clave del #611. El overlay solo debe cerrarse cuando el clic fue **en el propio overlay**,
+es decir, cuando `target` y `currentTarget` son el mismo elemento:
+
+```js
+overlay.addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) cerrarModal();
+});
+```
+
+Si el clic empezó en la ventana o en un botón de dentro, `target` es otro elemento y se ignora.
+No hace falta detener nada.
+
+<Pregunta id="eventos-target-vs-currenttarget" />
+
+---
+
+## Cancelar: preventDefault frente a stopPropagation
+
+Hay dos maneras de "frenar" un evento, y son cosas distintas que solucionan problemas distintos.
+
+**`preventDefault()` cancela la acción por defecto del navegador**: seguir un enlace, enviar un
+formulario, marcar un checkbox, desplazarse con la rueda. El evento **sigue viajando**
+normalmente: los demás escuchas se ejecutan igual. Solo funciona si el evento es *cancelable*
+(la mayoría de los de usuario lo son) y, desde que existe `{ passive: true }`, solo si no se
+prometió lo contrario.
+
+**`stopPropagation()` detiene el viaje**: ningún escucha de las plantas siguientes recibirá el
+evento. Pero no cancela la acción por defecto, y los demás escuchas **del mismo elemento**
+siguen ejecutándose. Para parar también esos hay `stopImmediatePropagation()`.
+
+<AntesDeSeguir>
+
+Cada método tiene su efecto por separado. ¿Qué imprime?
+
+```js
+const t = new EventTarget();
+t.addEventListener("x", (e) => {
+  console.log("1");
+  e.stopPropagation();
+});
+t.addEventListener("x", () => console.log("2"));
+t.dispatchEvent(new Event("x"));
+```
+
+<Respuesta>
+
+```text
+1
+2
+```
+
+`stopPropagation` impide que el evento pase a **otros elementos**, pero el segundo escucha está en
+el mismo objeto y se ejecuta igual. Con `stopImmediatePropagation()` solo saldría `1`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="eventos-prevent-default-cancelable" />
+
+### Los tickets #612 y #613
+
+Con esto se ven los dos fallos que quedaban:
+
+**#612.** `stopPropagation` en la ventana impidió que **ningún** ancestro se enterara del clic. El
+escucha de `document` que cierra el menú de usuario y el de la analítica estaban en el camino de
+subida: cortarlo los dejó ciegos. Esa es la razón por la que `stopPropagation` es una herramienta
+de último recurso: no afecta solo a tu código, afecta a **todos** los que escuchan más arriba,
+incluidos los que añadirá otro equipo el año que viene. La solución de #611 (`target ===
+currentTarget`) no corta nada y no rompe a nadie.
+
+**#613.** `preventDefault` en el enlace cancela la navegación, pero el clic **seguía subiendo** a
+la tarjeta y su escucha abría la ficha. Para ese escucha, el evento era un clic en la tarjeta, sin
+más. Hay dos arreglos razonables: en el escucha de la tarjeta, ignorar los clics que nacieron en
+un elemento interactivo (`if (e.target.closest("a, button")) return;`), o parar la propagación en
+el botón **si no hay otra opción**. Es mejor la primera: decide el dueño de la tarjeta, que es
+quien conoce el diseño.
+
+<Pregunta id="eventos-analitica-stoppropagation" />
+
+<Profundiza titulo="composedPath, eventos fiables y listeners pasivos">
+
+- `evento.composedPath()` devuelve el camino completo (del `target` hasta `window`) como array.
+  Es la forma de saber por dónde ha pasado un evento, incluso a través de Shadow DOM.
+- `evento.isTrusted` es `true` si el evento lo generó el usuario o el navegador, y `false` si lo
+  creó un script con `dispatchEvent`.
+- Los escuchas de `touchstart`, `touchmove` y `wheel` registrados en `window`, `document` o `body`
+  son **pasivos por defecto** en la mayoría de navegadores: llamar a `preventDefault()` dentro no
+  tiene efecto (y escribe un aviso en la consola). Se hizo para que el scroll no tenga que esperar
+  a ver si tu código lo va a cancelar.
+- Puedes disparar eventos propios con `new CustomEvent("carrito:actualizado", { detail: { total },
+  bubbles: true })` y `elemento.dispatchEvent(...)`. Es una buena forma de comunicar partes de la
+  página sin acoplarlas.
+
+</Profundiza>
+
+---
+
+## Y en React
+
+React no registra un escucha por cada `onClick` que escribes. Desde la versión 17 registra los
+suyos **en el contenedor raíz** (el elemento donde llamas a `createRoot`) y, cuando llega un
+evento nativo, reconstruye el recorrido por **tu árbol de componentes** y llama a tus manejadores
+en el orden correcto. Por eso:
+
+- Se comporta como el DOM: `onClick` **burbujea** y existe `onClickCapture` para la fase de
+  captura.
+- `e.stopPropagation()` en un manejador de React corta la propagación **entre componentes** y,
+  como React escucha en el contenedor raíz, también impide que el evento nativo llegue a los
+  escuchas que estén en `document`, igual que en el ticket #612: el aviso sobre usarlo se mantiene.
+- `e.target` y `e.currentTarget` significan lo mismo que en el DOM.
+- `e.preventDefault()` cancela la acción por defecto del navegador: es lo que escribes en el
+  `onSubmit` de un formulario para que la página no se recargue.
+
+El modal de los tickets, en React:
+
+```jsx
+function Modal({ onClose, children }) {
+  return (
+    <div className="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="ventana">{children}</div>
+    </div>
+  );
+}
+```
+
+---
+
+## Los tres tickets, resueltos
+
+**¿Por qué el clic en la ventana llegaba al overlay?** Porque el overlay **es un ancestro** de la
+ventana. Un clic burbujea: sube por todos los ancestros y avisa a cada escucha del camino. Que
+visualmente el overlay esté "detrás" no importa; lo que cuenta es el árbol.
+
+**¿Por qué `stopPropagation` arregló el #611 pero rompió el #612?** Porque cortó el viaje para
+todos los ancestros, no solo para el overlay. El `document` y la analítica dejaron de recibir
+esos clics. La solución limpia es `e.target === e.currentTarget`: el overlay se ignora a sí mismo
+cuando el clic no es suyo, y nadie más se entera.
+
+**¿Qué hace `preventDefault` y por qué no detuvo la tarjeta?** Cancela la **acción por defecto**
+(aquí, navegar al enlace), no el viaje. El clic siguió subiendo y la tarjeta reaccionó. Para evitarlo
+hay que decidir en la tarjeta si el clic le corresponde.
+
+<Callout type="clave">
+Un evento **baja** (captura), **llega** (objetivo) y **sube** (burbujeo). `target` es de dónde
+nació, `currentTarget` es dónde estás escuchando. `preventDefault` cancela la acción del navegador;
+`stopPropagation` corta el viaje. Antes de cortar un viaje, comprueba si basta con **ignorar** el
+evento en tu escucha.
+</Callout>
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Usar `stopPropagation` para "arreglar" un clic que llega a un ancestro: rompe a los demás
+  escuchas.
+- Creer que `preventDefault` también detiene la propagación (o al revés).
+- Quitar un escucha con `removeEventListener("click", () => ...)`: es otra función, no quita nada.
+- Registrar un escucha con `capture: true` y quitarlo sin ella (o al revés): no coinciden y no se
+  quita.
+- Esperar que `focus` burbujee. Usa `focusin`.
+- Llamar a `preventDefault()` en un escucha pasivo.
+</Callout>
+
+---
+
+## Práctica: el modal, el menú y los atajos
+
+Primero el ticket #611 sin cortar nada, con una condición en el escucha. El test comprueba también
+que un escucha de un ancestro sigue enterándose del clic.
+
+<Ejercicio id="eventos-cerrar-modal" />
+
+Para el menú del #612 necesitas un escucha en la raíz que se ignore cuando el clic es dentro, y que
+**se pueda quitar** cuando el menú se cierra (si no, se acumulan):
+
+<Ejercicio id="eventos-clic-fuera" />
+
+Y por último, un patrón que ves en cualquier editor o app web: atajos de teclado que respetan
+cuándo estás escribiendo y que cancelan la acción por defecto del navegador solo cuando hace falta.
+
+<Ejercicio id="eventos-atajos-teclado" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si en una revisión de código ves `e.stopPropagation()` suelto, sabes qué preguntar: ¿a quién más le
+estás quitando el aviso? Sabes por qué un clic en un hijo dispara escuchas de sus ancestros, en qué
+orden, y cómo ignorar un evento en lugar de matarlo con `target` y `currentTarget`. También sabes
+que `preventDefault` y `stopPropagation` resuelven problemas distintos.
+
+Queda una pregunta. Si un clic ya sube por todos los ancestros, ¿hace falta poner un escucha en
+cada uno de los 500 elementos de una lista? No: basta **uno solo en el padre**, que mire
+`event.target` para saber quién fue. Esa técnica se llama **delegación de eventos** y es la
+siguiente lección.

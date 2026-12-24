@@ -12,6 +12,7 @@ ejercicio nuevo.
 | Preguntas del diagnóstico | `src/content/diagnostic/*.ts` |
 | Lección | `src/content/lessons/<slug-módulo>/<slug>/` con `leccion.mdx`, `leccion.ts`, `preguntas.ts`, `ejercicios.ts` |
 | Registro de lecciones | `src/content/lessons/index.ts` y `src/content/lessons/mdx.tsx` |
+| Guías de proyecto y rúbricas | `src/content/projects/` (ver `docs/proyectos.md`) |
 | Tipos | `src/content/types.ts` |
 
 ## Reglas
@@ -96,4 +97,5 @@ referencia. Modelo de referencia: `src/content/lessons/asincronia/event-loop/lec
 2. Escribir lecciones, preguntas y ejercicios siguiendo las reglas.
 3. `pnpm check` y `pnpm validate:content --videos`.
 4. Revisión independiente de las preguntas "opción" y del texto.
-5. Añadir el módulo a `publishedModules` cuando esté completo.
+5. Añadir la guía del proyecto del módulo en `src/content/projects/` (rúbrica que suma 100).
+6. Añadir el módulo a `publishedModules` cuando esté completo.
