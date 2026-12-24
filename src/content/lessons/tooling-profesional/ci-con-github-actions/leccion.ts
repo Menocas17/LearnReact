@@ -13,7 +13,15 @@ export const ciConGithubActions: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "BQrohJ3PT7I",
+      title: "How to use GitHub Actions | GitHub for Beginners",
+      channel: "GitHub",
+      lang: "en",
+      focus: "Introducción oficial a GitHub Actions; fíjate en la estructura de un workflow (on, jobs, steps).",
+    },
+  ],
   sources: [
     {
       title: "GitHub Docs: Entender GitHub Actions",

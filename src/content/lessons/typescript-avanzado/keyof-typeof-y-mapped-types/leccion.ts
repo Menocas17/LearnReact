@@ -13,7 +13,15 @@ export const keyofTypeofYMappedTypes: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "fTytLwTSVoM",
+      title: "DRY up your TS code with keyof",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Uso de keyof para evitar repetir claves de un objeto; fíjate en cómo se combina con typeof e indexed access.",
+    },
+  ],
   sources: [
     { title: "TypeScript Handbook: Keyof Type Operator", url: "https://www.typescriptlang.org/docs/handbook/2/keyof-types.html" },
     { title: "TypeScript Handbook: Typeof Type Operator", url: "https://www.typescriptlang.org/docs/handbook/2/typeof-types.html" },

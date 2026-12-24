@@ -13,7 +13,15 @@ export const dependenciasYVariablesDeEntorno: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "NaIIqJaF4hM",
+      title: "package-lock.json file explained",
+      channel: "Traversy Media",
+      lang: "en",
+      focus: "Qué es package-lock.json y por qué se versiona; fíjate en su relación con los rangos de versión de package.json.",
+    },
+  ],
   sources: [
     {
       title: "Next.js: Environment Variables (versión instalada, node_modules/next/dist/docs)",

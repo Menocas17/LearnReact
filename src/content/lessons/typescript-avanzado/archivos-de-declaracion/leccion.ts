@@ -13,7 +13,15 @@ export const archivosDeDeclaracion: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "zu-EgnbmcLY",
+      title: "Don't put your types in .d.ts files",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Cuándo usar (y cuándo no) archivos .d.ts; fíjate en por qué no conviene meter en ellos los tipos de tu propio código.",
+    },
+  ],
   sources: [
     {
       title: "TypeScript Handbook: Declaration Files (Introduction)",

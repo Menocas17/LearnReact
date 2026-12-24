@@ -13,7 +13,15 @@ export const viteEslintYPrettier: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "KCrXgy8qtjM",
+      title: "Vite in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Qué es Vite y por qué es rápido; fíjate en el servidor de desarrollo con módulos ES nativos frente al bundling.",
+    },
+  ],
   sources: [
     { title: "Vite: ¿Por qué Vite?", url: "https://vite.dev/guide/why" },
     { title: "Vite: Características (HMR, TypeScript, code splitting)", url: "https://vite.dev/guide/features" },

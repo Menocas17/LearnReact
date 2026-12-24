@@ -13,7 +13,15 @@ export const queEsTsYTiposBasicos: LessonDef = {
   minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "ahCwqrYpIuM",
+      title: "TypeScript - The Basics",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Visión rápida de qué añade TypeScript a JavaScript; fíjate en cómo se anotan los tipos básicos y qué errores atrapa el compilador.",
+    },
+  ],
   sources: [
     { title: "TypeScript Handbook: TypeScript for the New Programmer", url: "https://www.typescriptlang.org/docs/handbook/typescript-from-scratch.html" },
     { title: "TypeScript Handbook: The Basics", url: "https://www.typescriptlang.org/docs/handbook/2/basic-types.html" },

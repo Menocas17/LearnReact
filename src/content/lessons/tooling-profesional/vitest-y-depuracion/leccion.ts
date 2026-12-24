@@ -13,7 +13,15 @@ export const vitestYDepuracion: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "7f-71kYhK00",
+      title: "Why Vitest Is Better Than Jest",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Por qué Vitest encaja con proyectos Vite; fíjate en la sintaxis de tests y en la comparación con Jest.",
+    },
+  ],
   sources: [
     { title: "Vitest: Guía de mocking", url: "https://vitest.dev/guide/mocking" },
     { title: "Vitest: API vi (fn, spyOn, fake timers)", url: "https://vitest.dev/api/vi" },

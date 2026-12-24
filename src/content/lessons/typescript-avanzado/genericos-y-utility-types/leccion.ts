@@ -13,7 +13,22 @@ export const genericosYUtilityTypes: LessonDef = {
   minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "dLPgQRbVquo",
+      title: "Generics: The most intimidating TypeScript feature",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Introducción a los genéricos como parámetros de tipo; fíjate en cómo se infieren a partir de los argumentos.",
+    },
+    {
+      youtubeId: "EU0TB_8KHpY",
+      title: "TypeScript's Utility Types... Blazing fast",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Repaso rápido de Partial, Pick, Omit y otros utility types; fíjate en qué transforma cada uno.",
+    },
+  ],
   sources: [
     { title: "TypeScript Handbook: Generics", url: "https://www.typescriptlang.org/docs/handbook/2/generics.html" },
     {

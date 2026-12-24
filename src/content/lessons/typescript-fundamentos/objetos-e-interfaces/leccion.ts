@@ -13,7 +13,15 @@ export const objetosEInterfaces: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "e0AIkYrXAYE",
+      title: "Types vs Interfaces: What I Got Wrong In 2022",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Comparación entre type e interface; fíjate en las diferencias reales (extensión, fusión de declaraciones) y en el criterio para elegir.",
+    },
+  ],
   sources: [
     { title: "TypeScript Handbook: Everyday Types (type aliases e interfaces)", url: "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html" },
     { title: "TypeScript Handbook: Object Types", url: "https://www.typescriptlang.org/docs/handbook/2/objects.html" },

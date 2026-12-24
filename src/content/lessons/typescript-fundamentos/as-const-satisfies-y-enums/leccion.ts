@@ -13,7 +13,15 @@ export const asConstSatisfiesYEnums: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "6M9aZzm-kEc",
+      title: "as const: the most underrated TypeScript feature",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Qué hace as const sobre un objeto o array; fíjate en cómo se obtienen tipos literales y de unión a partir de valores, una alternativa a los enums.",
+    },
+  ],
   sources: [
     {
       title: "TypeScript Handbook: Everyday Types (Type Assertions, Literal Inference)",

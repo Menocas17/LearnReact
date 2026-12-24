@@ -13,7 +13,15 @@ export const inferenciaYFunciones: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "nwSe95uFN8E",
+      title: "Should you use return types?",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Debate sobre anotar o inferir el tipo de retorno de una función; fíjate en cuándo la inferencia basta y cuándo conviene explicitarlo.",
+    },
+  ],
   sources: [
     { title: "TypeScript Handbook: Type Inference", url: "https://www.typescriptlang.org/docs/handbook/type-inference.html" },
     { title: "TypeScript Handbook: Everyday Types", url: "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html" },

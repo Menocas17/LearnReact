@@ -13,7 +13,22 @@ export const condicionalesYTemplateLiteralTypes: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "hLZXJTm7TEk",
+      title: "Infer is easier than you think",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Tipos condicionales con infer; fíjate en cómo se extrae una parte de un tipo.",
+    },
+    {
+      youtubeId: "zOseJFD447U",
+      title: "Template literal types for error codes are awesome",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Ejemplo práctico de template literal types; fíjate en cómo se componen strings a nivel de tipos.",
+    },
+  ],
   sources: [
     {
       title: "TypeScript Handbook: Conditional Types",

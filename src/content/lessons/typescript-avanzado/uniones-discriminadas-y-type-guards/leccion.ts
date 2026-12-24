@@ -13,7 +13,22 @@ export const unionesDiscriminadasYTypeGuards: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "xsfdypZCLQ8",
+      title: "This Is One Of My Favorite TypeScript Features",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Uniones discriminadas con un campo común; fíjate en cómo el narrowing por ese campo da acceso seguro a cada variante.",
+    },
+    {
+      youtubeId: "Wksz1DnJ2VM",
+      title: "Type Predicates Solve This Common TypeScript Error",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Type predicates (is) para crear guards propios; fíjate en cuándo un filter o una función necesita decirle a TypeScript el tipo resultante.",
+    },
+  ],
   sources: [
     {
       title: "TypeScript Handbook: Narrowing (discriminated unions, exhaustiveness, type predicates, in)",

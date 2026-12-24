@@ -13,7 +13,15 @@ export const zodYDatosExternos: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "L6BE-U3oy80",
+      title: "Learn Zod In 30 Minutes",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Introducción práctica a Zod; fíjate en cómo un esquema valida datos en ejecución y deriva el tipo estático con z.infer.",
+    },
+  ],
   sources: [
     { title: "Zod: Introduction", url: "https://zod.dev/" },
     { title: "Zod: Basic usage (parse, safeParse, z.infer, z.input/z.output)", url: "https://zod.dev/basics" },

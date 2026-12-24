@@ -13,7 +13,15 @@ export const tsconfigYStrict: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "eJXVEju3XLM",
+      title: "The TSConfig Cheat Sheet",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Resumen de las opciones de tsconfig más importantes; fíjate en qué activa strict y qué opciones conviene fijar en un proyecto nuevo.",
+    },
+  ],
   sources: [
     { title: "TSConfig Reference: strict", url: "https://www.typescriptlang.org/tsconfig/strict.html" },
     {
