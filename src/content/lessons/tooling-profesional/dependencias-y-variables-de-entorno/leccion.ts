@@ -44,5 +44,5 @@ export const dependenciasYVariablesDeEntorno: LessonDef = {
     },
     { title: "Zod: documentación", url: "https://zod.dev" },
   ],
-  reviewed: { date: "2026-12-24", versions: { Node: "22", pnpm: "10.28", Next: "16", TypeScript: "5.9.3" } },
+  reviewed: { date: "2026-12-24", versions: { Node: "22", pnpm: "10.28", npm: "11 (documentación vigente)", Next: "16", Zod: "4", TypeScript: "5.9.3" } },
 };

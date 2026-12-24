@@ -219,6 +219,11 @@ describe("planJobs", () => {
     expect(conFallo.skipped).toEqual(["build", "e2e", "deploy"]);
   });
 
+  test("la profundidad es la mayor de sus needs (rombo)", () => {
+    const jobs: Job[] = [{ id: "a" }, { id: "b", needs: ["a"] }, { id: "c", needs: ["a", "b"] }];
+    expect(planJobs(jobs).waves).toEqual([["a"], ["b"], ["c"]]);
+  });
+
   test("un job sin needs y sin if siempre corre", () => {
     expect(planJobs([{ id: "a" }], ["a"])).toEqual({ waves: [["a"]], skipped: [], failed: ["a"] });
     expect(planJobs([])).toEqual({ waves: [], skipped: [], failed: [] });

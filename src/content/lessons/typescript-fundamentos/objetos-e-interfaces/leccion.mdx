@@ -136,7 +136,7 @@ El manual lo resume: son muy parecidos y en muchos casos puedes elegir librement
 | Extender | `interface B extends A { … }` | Intersección: `type B = A & { … }` |
 | Conflicto de propiedades al extender | Error al declarar (TS2430) | La intersección compila; la propiedad queda como `never` |
 | Qué puede nombrar | Solo formas de objeto | Cualquier tipo: primitivos, uniones, tuplas… |
-| Nombre en los errores | Siempre aparece su nombre, si se usa por nombre | Antes de TypeScript 4.2 podía aparecer en su lugar el tipo anónimo equivalente |
+| Nombre en los errores | Los mensajes de error siempre usan su nombre | Antes de TypeScript 4.2, el nombre del alias podía aparecer o no (a veces se mostraba el tipo anónimo equivalente) |
 
 El manual añade que `interface` con `extends` suele ser más rentable para el compilador que una
 intersección, y su heurística: **usa `interface` hasta que necesites algo de `type`**. Lo importante

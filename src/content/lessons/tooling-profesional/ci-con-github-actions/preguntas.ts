@@ -172,7 +172,7 @@ export const preguntas: readonly Question[] = [
     prompt:
       "El `ci.yml` de este proyecto tiene dos jobs paralelos: `check` y `videos`, este último con `continue-on-error: true` porque depende de YouTube. Si YouTube está caído y `videos` falla, ¿qué ocurre?",
     options: opts(
-      "La ejecución del workflow puede terminar correctamente: `continue-on-error` permite que pase aunque ese job falle, así avisa sin bloquear",
+      "La ejecución del workflow puede terminar correctamente: `continue-on-error` permite que pase aunque ese job falle, y por tanto no bloquea",
       "Se cancela también `check`, porque ambos son del mismo workflow",
       "La PR queda bloqueada hasta que `videos` pase",
       "GitHub reintenta `videos` hasta que YouTube responda",

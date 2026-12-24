@@ -23,11 +23,11 @@ Cuatro preguntas que esta lección va a responder:
 ## Para qué sirve un test
 
 Un test es un **experimento reproducible**: preparas una situación, ejecutas una parte del código y
-comprueban que el resultado es el esperado. Ejecutar la aplicación a mano y mirarla comprueba lo que
+compruebas que el resultado es el esperado. Ejecutar la aplicación a mano y mirarla comprueba lo que
 miras; un test comprueba lo mismo cada vez, en cada commit, sin que nadie se acuerde.
 
-**Vitest** es el ejecutor de tests de este proyecto (`pnpm test` ejecuta `vitest run`). Se apoya en la misma
-configuración que el resto del tooling del módulo: el `vitest.config.ts` del repo solo declara un alias
+**Vitest** es el ejecutor de tests de este proyecto (`pnpm test` ejecuta `vitest run`). Se apoya en Vite y en su
+configuración: el `vitest.config.ts` del repo solo declara un alias
 `@` y qué archivos son tests (`src/**/*.test.ts` y `scripts/**/*.test.ts`).
 
 ### Una película y su doble de acción

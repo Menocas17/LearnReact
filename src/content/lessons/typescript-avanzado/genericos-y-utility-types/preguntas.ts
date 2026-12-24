@@ -49,7 +49,7 @@ const z = masLargo(10, 100);
     ),
     correct: "a",
     explanation:
-      "La restricción `extends { length: number }` acepta cualquier tipo con una propiedad `length` numérica: arrays y strings sí, `number` no, así que `masLargo(10, 100)` da TS2345. Al ser `T` un parámetro de tipo restringido a algo que admite literales, los argumentos string conservan su tipo literal: `y` es `\"hola\" | \"adiós\"`, no `string`. Y `T` nunca se infiere como `any` por sí solo.",
+      "La restricción `extends { length: number }` acepta cualquier tipo con una propiedad `length` numérica: arrays y strings sí, `number` no, así que `masLargo(10, 100)` da TS2345. Como la función devuelve directamente `a` o `b`, es decir, `T`, el compilador conserva los literales de los argumentos: `y` es `\"hola\" | \"adiós\"`, no `string` (con un retorno como `T[]` se ensancharían a `string`; se comprobó con TypeScript 5.9.3). Y `T` nunca se infiere como `any` por sí solo.",
   },
   {
     id: "genericos-dos-apariciones",

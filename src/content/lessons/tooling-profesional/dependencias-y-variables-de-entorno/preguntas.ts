@@ -157,7 +157,7 @@ const dinamica = process.env[nombre];
     ),
     correct: "a",
     explanation:
-      "Un aviso es un dato, no una orden: hay que entender la ruta (`pnpm why`), el alcance (¿solo desarrollo? `pnpm audit --prod` audita solo `dependencies` y `optionalDependencies`), si hay versión corregida y quién puede actualizarla. Borrar el lockfile cambia versiones sin control; ignorarlo sin analizar o aplicar arreglos a ciegas puede romper o dejar el riesgo. La opción de ignorar existe (`--ignore` guarda el identificador GHSA en `audit.ignore`), pero se justifica y se revisa.",
+      "Un aviso es un dato, no una orden: hay que entender la ruta (`pnpm why`), el alcance (¿solo desarrollo? `pnpm audit --prod` audita solo `dependencies` y `optionalDependencies`), si hay versión corregida y quién puede actualizarla. Borrar el lockfile cambia versiones sin control; ignorarlo sin analizar o aplicar arreglos a ciegas puede romper o dejar el riesgo. La opción de ignorar existe (`pnpm audit --ignore <id>` guarda el identificador en `pnpm-workspace.yaml`), pero se justifica y se revisa.",
   },
   {
     id: "dep-dos-react",
@@ -191,6 +191,6 @@ const dinamica = process.env[nombre];
     ),
     correct: "c",
     explanation:
-      "La documentación de pnpm 10 indica que, desde esa versión, no ejecuta los scripts de ciclo de vida de las dependencias salvo los de los paquetes listados en `onlyBuiltDependencies`; `ignoredBuiltDependencies` los bloquea sin avisar. (En versiones posteriores esos ajustes se sustituyen por `allowBuilds`.) Es una defensa frente a paquetes maliciosos, porque instalar es, además, ejecutar código; con npm, en cambio, los scripts de instalación se ejecutan por defecto.",
+      "La documentación de pnpm 10 indica que, desde esa versión, no ejecuta los scripts de ciclo de vida de las dependencias salvo los de los paquetes listados en `onlyBuiltDependencies`; `ignoredBuiltDependencies` los bloquea sin avisar. (Desde pnpm 10.26 existe además `allowBuilds`, que los reúne.) Es una defensa frente a paquetes maliciosos, porque instalar es, además, ejecutar código; con npm, en cambio, los scripts de instalación se ejecutan por defecto.",
   },
 ];

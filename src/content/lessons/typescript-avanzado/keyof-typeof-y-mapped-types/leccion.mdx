@@ -329,8 +329,8 @@ const titulos: { [N in NombreRuta]: string } = {
 };
 ```
 
-`{ [N in NombreRuta]: string }` y `Record<NombreRuta, string>` son equivalentes en cuanto a las claves; esta
-última es la forma corta. La diferencia aparece solo con los modificadores, que ya has visto.
+`{ [N in NombreRuta]: string }` y `Record<NombreRuta, string>` son equivalentes aquí: `NombreRuta` ya es una
+unión de literales, no hay propiedades de las que copiar modificadores, y la segunda es la forma corta.
 
 ---
 

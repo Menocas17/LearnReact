@@ -119,7 +119,7 @@ test("sin prefijo devuelve los nombres tal cual", () => {
 
 test("no usa ! ni as", () => {
   const src = studentFiles()["/prefijo.ts"].replace(/\\/\\/.*$/gm, "");
-  expect(src).not.toMatch(/prefijo\\s*!/);
+  expect(src).not.toMatch(/prefijo\\s*!(?!=)/);
   expect(src).not.toMatch(/\\bas\\b/);
 });
 `,

@@ -125,7 +125,7 @@ masLargo(10, 100);           // error TS2345: number no tiene length
 `extends` aquí no es herencia de clases: significa «`T` debe ser asignable a este tipo». Es el perfil del
 hueco: encajan strings y arrays porque ambos tienen una propiedad `length` numérica. Fíjate además en lo
 que **no** pierdes: la función devuelve `T`, no `{ length: number }`. Para `"hola"` y `"adiós"`, `T` se
-infiere como el tipo literal de cada uno y el resultado es `"hola" | "adiós"`.
+infiere como el tipo literal de cada uno (la función devuelve `T` directamente, y por eso no se ensancha a `string`) y el resultado es `"hola" | "adiós"`.
 
 <Pregunta id="genericos-restriccion-extends" />
 

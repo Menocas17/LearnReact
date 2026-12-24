@@ -153,8 +153,8 @@ test("leer una ruta inexistente da error (TS2339)", async () => {
 
 test("un valor sin barra inicial no cumple el tipo (TS1360 o TS2322)", async () => {
   const src = studentFiles()["/rutas.ts"];
-  expect(src).toMatch(/inicio\\s*:/);
-  const roto = src.replace(/inicio\\s*:/, 'malo: "sin-barra",\\n  inicio:');
+  expect(src).toMatch(/["']?inicio["']?\\s*:/);
+  const roto = src.replace(/["']?inicio["']?\\s*:/, (m) => 'malo: "sin-barra",\\n  ' + m);
   const d = await diagnostics({ ...studentFiles(), "/rutas.ts": roto });
   expect(d.some((x) => x.code === 1360 || x.code === 2322)).toBe(true);
 });
@@ -186,7 +186,7 @@ const leerConfig: ExerciseDef = {
   language: "ts",
   concepts: ["ts.as-const-satisfies"],
   instructions:
-    "El parche del ticket #1187 afirma el tipo con `as Config`. Reescribe `leerConfig(texto)` para que valide de verdad, sin `as` (solo se permite `as const`) y sin `any`: el texto debe ser JSON de un objeto (no `null`, no un array) o lanza `Error(\"Configuración inválida\")`; `host` es obligatorio y debe ser una cadena (si no, lanza el mismo error); `retries` es opcional (por defecto `3`) y si viene debe ser un entero mayor o igual que 0; `debug` es opcional (por defecto `false`) y si viene debe ser booleano. Cualquier otro caso lanza `Error(\"Configuración inválida\")`. Devuelve un `Config` completo.",
+    "El parche del ticket #1187 afirma el tipo con `as Config`. Reescribe `leerConfig(texto)` para que valide de verdad, sin `as` (solo se permite `as const`) y sin `any`: el texto debe ser JSON de un objeto (no `null`, no un array) o lanza `Error(\"Configuración inválida\")` (también si el texto no es JSON válido); `host` es obligatorio y debe ser una cadena (si no, lanza el mismo error); `retries` es opcional (por defecto `3`) y si viene debe ser un entero mayor o igual que 0; `debug` es opcional (por defecto `false`) y si viene debe ser booleano. Cualquier otro caso lanza `Error(\"Configuración inválida\")`. Devuelve un `Config` completo.",
   starter: {
     "/config.ts": `export interface Config {
   host: string;
@@ -215,6 +215,11 @@ test("rechaza lo que no es un objeto", () => {
   for (const t of ["null", "[]", "42", '"texto"']) {
     expect(() => leerConfig(t)).toThrow("Configuración inválida");
   }
+});
+
+test("rechaza un texto que no es JSON válido", () => {
+  expect(() => leerConfig("{no es json")).toThrow("Configuración inválida");
+  expect(() => leerConfig("")).toThrow("Configuración inválida");
 });
 
 test("rechaza host ausente o de otro tipo", () => {
@@ -250,7 +255,12 @@ test("compila con strict", async () => {
 const invalida = () => new Error("Configuración inválida");
 
 export function leerConfig(texto: string): Config {
-  const dato: unknown = JSON.parse(texto);
+  let dato: unknown;
+  try {
+    dato = JSON.parse(texto);
+  } catch {
+    throw invalida();
+  }
   if (typeof dato !== "object" || dato === null || Array.isArray(dato)) throw invalida();
 
   const host = "host" in dato ? dato.host : undefined;
@@ -267,7 +277,7 @@ export function leerConfig(texto: string): Config {
 `,
   },
   hints: [
-    "Empieza con `const dato: unknown = JSON.parse(texto)` y estrecha con `typeof` y `in`.",
+    "Guarda `JSON.parse(texto)` en una variable `unknown` (dentro de un `try`/`catch`, para el JSON mal formado) y estrecha con `typeof` y `in`.",
     "`\"host\" in dato` estrecha `dato` a un objeto con esa propiedad (de tipo `unknown`).",
   ],
 };

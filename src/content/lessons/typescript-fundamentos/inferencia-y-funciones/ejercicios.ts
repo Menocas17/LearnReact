@@ -155,10 +155,10 @@ test("Metodo, Opciones y pedir siguen igual", () => {
   expect(texto).toContain("export function pedir(url: string, opciones: Opciones): string {");
 });
 
-test("opcionesPorDefecto conserva el tipo literal de method", async () => {
+test("opcionesPorDefecto.method ya no es un string cualquiera", async () => {
   await expectNoTypeErrors({
     "/http.ts": studentFiles()["/http.ts"],
-    "/uso.ts": 'import { opcionesPorDefecto } from "' + "." + '/http";\\nexport const m: "GET" = opcionesPorDefecto.method;',
+    "/uso.ts": 'import { opcionesPorDefecto, type Metodo } from "' + "." + '/http";\\nexport const m: Metodo = opcionesPorDefecto.method;',
   });
 });
 

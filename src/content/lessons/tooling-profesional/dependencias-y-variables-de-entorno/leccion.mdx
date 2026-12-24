@@ -118,8 +118,9 @@ overrides:
   "ui-kit>react": "19.3.0"
 ```
 
-Este proyecto, hoy, no usa `overrides`: su `pnpm-workspace.yaml` solo declara los paquetes del workspace y
-qué dependencias pueden ejecutar scripts de instalación. Pero es el sitio exacto donde irían.
+En este proyecto, el `pnpm-workspace.yaml` ya declara los paquetes del workspace y qué dependencias pueden
+ejecutar scripts de instalación; ábrelo para ver si además tiene una sección `overrides`. Es el sitio exacto
+donde irían.
 
 <Callout type="cuidado">
 Un override **no comprueba** que la versión forzada cumpla el rango que declara quien depende del paquete.
@@ -139,9 +140,10 @@ Para ver la lógica sin instalar nada, modelaremos las reglas en el siguiente ej
 
 `npm audit` envía al registro una descripción de tus dependencias y devuelve las vulnerabilidades
 **conocidas**; `pnpm audit` hace lo mismo con el registro, identifica los avisos con su ID de GitHub
-(GHSA) y termina con código 1 si queda alguno por encima del nivel configurado. Dos ajustes útiles:
-`--audit-level` marca el umbral para fallar (en npm, no filtra el informe, solo cambia cuándo falla) y
-`--prod` audita solo `dependencies` y `optionalDependencies`.
+(GHSA) y termina con código 1 si encuentra vulnerabilidades (se comprobó con pnpm 10.28). Dos ajustes útiles:
+`--audit-level` fija el nivel mínimo de severidad (en pnpm limita lo que se muestra; en npm no filtra el informe,
+solo cambia cuándo falla el comando) y `--prod` audita solo las dependencias de producción (`dependencies` y
+`optionalDependencies`).
 
 Un informe de audit no es una orden, es un **dato para decidir**. Un triaje razonable hace siempre las
 mismas preguntas:
@@ -153,10 +155,10 @@ mismas preguntas:
    llamas. No lo supongas: léelo en el aviso.
 4. **¿Hay versión corregida?** Si la hay, ¿actualizar al padre la trae? Si no, ¿un override es seguro?
 5. **Decidir y dejar constancia**: actualizar, forzar con un override (con fecha de revisión), sustituir la
-   dependencia, o ignorar el aviso con una justificación (`pnpm audit --ignore` guarda el GHSA en
-   `audit.ignore` del `pnpm-workspace.yaml`).
+   dependencia, o ignorar el aviso con una justificación (`pnpm audit --ignore <id>` registra el identificador en
+   `pnpm-workspace.yaml`; el nombre exacto del ajuste cambia entre versiones, en pnpm 10.28 es `auditConfig`).
 
-`pnpm audit --fix` añade overrides a `pnpm-workspace.yaml` que fuerzan versiones sin vulnerabilidad;
+`pnpm audit --fix` añade overrides (en pnpm 10.28, a `pnpm-workspace.yaml`) que fuerzan versiones sin vulnerabilidad;
 cómodo, pero es exactamente el parche de la sección anterior y se revisa como tal. Y recuerda el límite:
 el audit solo encuentra lo ya reportado.
 
@@ -167,7 +169,7 @@ el audit solo encuentra lo ya reportado.
 ## Mantener el árbol al día
 
 Si el árbol nunca se actualiza, los avisos se acumulan y cuando por fin hay que subir de versión, el salto es
-enorme. Si se actualiza sin control, el lunes aparece el ticket #1226 de la lección anterior. El equilibrio
+enorme. Si se actualiza sin control, el lunes aparece el ticket #1226 de la lección de Node y npm. El equilibrio
 habitual: **cambios pequeños y frecuentes, con una red de seguridad**.
 
 - Herramientas como **Dependabot** (GitHub) o **Renovate** abren **pull requests** automáticas cuando hay
@@ -204,10 +206,10 @@ La lección anterior terminó con la idea de que instalar es confiar. Un paso m�
   dependencias se ejecutan al instalar. **pnpm 10** cambió el valor por defecto: no ejecuta los scripts de las
   dependencias salvo que se permitan expresamente. Este proyecto lo hace en `pnpm-workspace.yaml`:
   `onlyBuiltDependencies` permite `esbuild` e `ignoredBuiltDependencies` bloquea sin avisar `sharp` y
-  `unrs-resolver`. (Las versiones posteriores de pnpm reúnen ambos ajustes en `allowBuilds`.)
+  `unrs-resolver`. (Desde pnpm 10.26 existe además `allowBuilds`, que reúne ambos ajustes.)
 - **Proveniencia**: `npm audit signatures` verifica las firmas del registro de los paquetes descargados y
   las atestaciones de proveniencia de los que las publican.
-- **Antigüedad mínima**: la documentación actual de pnpm describe `minimumReleaseAge`, que impide instalar
+- **Antigüedad mínima**: pnpm describe `minimumReleaseAge` (disponible desde pnpm 10.16), que impide instalar
   versiones demasiado recientes (muchos paquetes maliciosos se detectan en las primeras horas). Comprueba que tu
   versión de pnpm lo admite.
 - **Versiones fijadas**: poner `"1.2.3"` en lugar de `"^1.2.3"` evita que un rango admita una versión nueva,

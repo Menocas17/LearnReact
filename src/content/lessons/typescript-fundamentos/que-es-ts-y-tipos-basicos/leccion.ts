@@ -8,7 +8,7 @@ export const queEsTsYTiposBasicos: LessonDef = {
   slug: "que-es-ts-y-tipos-basicos",
   title: "Qué es TypeScript y los tipos básicos",
   summary:
-    "Un carrito que muestra \"NaN\" aunque \"el tipo dice number\": qué comprueba TypeScript (y cuándo), qué se borra al compilar, y los tipos de todos los días: primitivos, arrays, tuplas, unknown, any, never, void y null.",
+    "Un carrito que se rompe en producción aunque \"el tipo dice number\": qué comprueba TypeScript (y cuándo), qué se borra al compilar, y los tipos de todos los días: primitivos, arrays, tuplas, unknown, any, never, void y null.",
   concepts: ["ts.por-que", "ts.tipos-basicos"],
   minutes: 55,
   questions: preguntas,

@@ -81,7 +81,8 @@ jobs:
 
 ## El CI real de este proyecto
 
-Este es el `ci.yml` de LearnReact. Léelo antes del comentario:
+Este es el `ci.yml` de LearnReact tal como estaba al escribir esta lección (el archivo real puede haber
+evolucionado desde entonces: compáralo con el tuyo). Léelo antes del comentario:
 
 ```yaml
 name: CI
@@ -134,14 +135,15 @@ jobs:
 - Es el mismo `pnpm check` (lint, tipos, tests y validación de contenido) que se ejecuta en local antes de
   cada commit, con el build y los E2E añadidos: lo que el CI exige es lo que tú puedes probar antes.
 - El job `videos` depende de YouTube. Con **`continue-on-error: true`** a nivel de job, su fallo no hace
-  fallar la ejecución: **avisa sin bloquear**. Y como no tiene `needs`, corre en paralelo a `check`.
+  fallar la ejecución del workflow: **no bloquea**. Y como no tiene `needs`, corre en paralelo a `check`.
 
 <Pregunta id="ci-continue-on-error-videos" />
 
 **Lo que mejoraría** (y volveremos al final):
 
-1. **No declara `permissions`.** El `GITHUB_TOKEN` parte entonces del valor por defecto del repositorio u
-   organización, que puede ser más amplio de lo que un CI necesita.
+1. **`permissions` explícitos.** Un workflow que no los declara deja el `GITHUB_TOKEN` con el valor por
+   defecto del repositorio u organización, que puede ser más amplio de lo que un CI necesita. Declarar
+   `contents: read` lo deja por escrito (comprueba si tu `ci.yml` ya lo hace).
 2. Usa acciones por **etiqueta** (`@v4`), que es un puntero que se puede mover.
 3. **Sin `concurrency`**: dos pushes seguidos a una PR corren las dos ejecuciones completas.
 4. **Sin `timeout-minutes`**: el valor por defecto de un job es 360 minutos; un E2E colgado ocuparía seis horas.
@@ -279,7 +281,7 @@ jobs:
 ### Secretos y forks
 
 Los **secretos** (`${{ secrets.NOMBRE }}`) se configuran en GitHub, no en el repositorio. En una PR desde un
-**fork**, el trigger `pull_request` es deliberadamente restrictivo: el `GITHUB_TOKEN` es de solo lectura y
+**fork**, el trigger `pull_request` es deliberadamente restrictivo: por defecto el `GITHUB_TOKEN` es de solo lectura y
 **no se pasan secretos** (salvo el propio token). Por eso un buen CI debe poder ejecutar lint, tipos y tests
 **sin secretos**: el nuestro no los usa.
 
@@ -416,7 +418,8 @@ privilegios, siempre con permisos mínimos. Mientras tanto, `pull_request` con p
 resultado en la propia pestaña de checks.
 
 El `ci.yml` del proyecto, tras las mejoras que hemos ido nombrando, quedaría así (los SHA están como
-marcadores: se obtienen del repositorio de cada acción):
+marcadores: se obtienen del repositorio de cada acción, y las versiones mayores `v4` son las del workflow
+actual; consulta la vigente de cada acción antes de fijarla):
 
 ```yaml
 name: CI

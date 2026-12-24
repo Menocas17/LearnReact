@@ -31,6 +31,6 @@ export const viteEslintYPrettier: LessonDef = {
   ],
   reviewed: {
     date: "2026-12-24",
-    versions: { Node: "22", ESLint: "9.39", "eslint-config-next": "16.4", Next: "16", Vitest: "5.0", TypeScript: "5.9.3" },
+    versions: { Node: "22", Vite: "8.3 (guía vigente; Rolldown en producción)", Prettier: "3.x (documentación vigente)", ESLint: "9.39", "eslint-config-next": "16.4", Next: "16", Vitest: "5.0", TypeScript: "5.9.3" },
   },
 };

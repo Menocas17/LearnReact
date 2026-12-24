@@ -237,8 +237,9 @@ Esta es la configuración de este repositorio, línea a línea:
 No todas las opciones las eliges tú. El código de Next.js (`writeConfigurationDefaults`, en
 `node_modules/next/dist/lib/typescript/`) ajusta el `tsconfig.json` al arrancar: **sugiere** valores que añade
 solo si faltan (`target: ES2017`, `lib`, `allowJs`, `skipLibCheck`, `strict: false`, `noEmit`, `incremental`) y
-**requiere** otros (`module` compatible, `esModuleInterop`, `moduleResolution`, `resolveJsonModule`,
-`isolatedModules` salvo que uses `verbatimModuleSyntax`, y `jsx: react-jsx`). Fíjate en el detalle: si el archivo
+**requiere** otros (`module` compatible, `esModuleInterop`, `moduleResolution` y `resolveJsonModule`
+(estos tres, salvo que uses `module: preserve`), `isolatedModules` salvo que uses `verbatimModuleSyntax`, y
+`jsx: react-jsx`). Fíjate en el detalle: si el archivo
 no declara `strict`, Next lo escribe como **`false`**. Este proyecto lo declara a `true` expresamente.
 
 <Callout type="clave">
@@ -270,8 +271,9 @@ equipo. Hay una vía más amable:
 
 La documentación actual de TypeScript indica que, **desde la 6.0**, `strict` está activado por defecto; en la
 5.9.3 de este curso es `false`. Tampoco podemos dar por universal el resto de valores por defecto: por ejemplo,
-la página de `target` de la documentación actual habla de un valor por defecto y de objetivos antiguos retirados
-que no corresponden a la 5.9.3, donde `target` por defecto es ES5. La moraleja práctica es declarar explícitamente
+la página de `target` de la documentación actual (que ya describe TypeScript 7.x) dice que por defecto se apunta a la
+última versión estable de ECMAScript y que desde la 7.0 ya no se admiten `ES3` ni `ES5`; nada de eso corresponde a la
+5.9.3, donde `target` por defecto es ES5. La moraleja práctica es declarar explícitamente
 lo que te importa (`strict`, `target`, `module`, `moduleResolution`) para que el comportamiento no cambie con
 la versión instalada.
 

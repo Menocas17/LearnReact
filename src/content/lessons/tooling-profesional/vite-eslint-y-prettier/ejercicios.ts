@@ -459,6 +459,11 @@ describe("ordenarImports", () => {
     expect(ordenarImports(fuente)).toBe(['import { y } from "k";', 'import { z } from "m";', 'import { a } from "m";', "", "z(a, y);", ""].join("\\n"));
   });
 
+  test("compara con < (unidades de código): las mayúsculas van antes que las minúsculas", () => {
+    const fuente = ['import a from "alfa";', 'import z from "Zeta";', "", "a(z);", ""].join("\\n");
+    expect(ordenarImports(fuente)).toBe(['import z from "Zeta";', 'import a from "alfa";', "", "a(z);", ""].join("\\n"));
+  });
+
   test("un comentario o código corta el bloque: lo que va después no se toca", () => {
     const fuente = ['import b from "b";', 'import a from "a";', "// aquí cambia", 'import z from "z";', 'import c from "c";', ""].join("\\n");
     expect(ordenarImports(fuente)).toBe(

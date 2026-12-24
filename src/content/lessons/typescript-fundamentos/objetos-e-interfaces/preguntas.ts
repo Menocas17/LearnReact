@@ -175,7 +175,7 @@ const g: Gato = new Perro();
       "Sí: `Perro` tiene todos los miembros públicos que `Gato` exige; no hace falta que se declaren relacionadas",
       "No: TS2322, `Perro` no es una subclase de `Gato`",
       "No: TS2741, falta una propiedad",
-      "Sí, pero solo porque ambas tienen una propiedad de tipo `string`",
+      "Sí, pero solo si las dos clases están declaradas en el mismo archivo",
     ),
     correct: "a",
     explanation:

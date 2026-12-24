@@ -60,5 +60,5 @@ export const ciConGithubActions: LessonDef = {
     { title: "Playwright: CI en GitHub Actions", url: "https://playwright.dev/docs/ci-intro" },
     { title: "Playwright: TestConfig (outputDir)", url: "https://playwright.dev/docs/api/class-testconfig" },
   ],
-  reviewed: { date: "2026-12-24", versions: { Node: "22", pnpm: "10.28", TypeScript: "5.9.3" } },
+  reviewed: { date: "2026-12-24", versions: { Node: "22", pnpm: "10.28", "GitHub Actions": "documentación vigente a 2026-12", TypeScript: "5.9.3" } },
 };

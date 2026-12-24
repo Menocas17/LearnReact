@@ -192,6 +192,11 @@ describe("why", () => {
     expect(why(arbol, "once")).toEqual(["app > solo@1.0.0 > once@1.4.0", "app > solo@1.0.0 > once@1.4.0"]);
   });
 
+  test("un paquete anidado dentro de otro con el mismo nombre: primero el padre (profundidad primero)", () => {
+    const t: Dep = { name: "app", version: "1.0.0", dependencies: [{ name: "x", version: "1.0.0", dependencies: [{ name: "x", version: "2.0.0" }] }, { name: "x", version: "3.0.0" }] };
+    expect(why(t, "x")).toEqual(["app > x@1.0.0", "app > x@1.0.0 > x@2.0.0", "app > x@3.0.0"]);
+  });
+
   test("sin apariciones devuelve un array vacío", () => {
     expect(why(arbol, "lodash")).toEqual([]);
   });

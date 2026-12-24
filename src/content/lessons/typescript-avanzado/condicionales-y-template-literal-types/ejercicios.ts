@@ -28,7 +28,7 @@ async function comprueba(cuerpo: string) {
 test("no usas any ni los utility types que se piden reimplementar", () => {
   const src = studentFiles()["/tipos.ts"];
   expect(src).not.toMatch(/\\bany\\b/);
-  expect(src).not.toMatch(/\\b(Awaited|ReturnType|Exclude|Extract)\\b/);
+  expect(src).not.toMatch(/\\b(Awaited|ReturnType|Exclude)\\b/);
 });
 
 test("ElementType: elementos de arrays, readonly y tuplas; never si no es array", async () => {

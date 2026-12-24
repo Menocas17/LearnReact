@@ -78,8 +78,9 @@ cambio, `"42" as number` da TS2352 porque `string` y `number` no se parecen en n
 
 Dos consecuencias que explican el ticket #1187:
 
-- `as` **no avisa de propiedades que faltan** ni de las sobrantes: `{ host: "x", otro: 1 } as Config` también
-  compila, mientras que una anotación daría error por la propiedad desconocida.
+- `as` **no avisa de propiedades que faltan** ni de las sobrantes: `{ host: "x", retries: 1, otro: 1 } as Config`
+  también compila, mientras que una anotación daría error por la propiedad desconocida. (Ojo: si a la vez falta
+  `retries` y sobra `otro`, los tipos ya no se solapan y sí da TS2352.)
 - La aserción **se borra al emitir**. No convierte, no valida, no rellena. Si te equivocas, el error aparece
   en ejecución, lejos de la línea que mintió.
 
@@ -140,9 +141,9 @@ console.log(config.modo, Object.isFrozen(config));
 
 Imprime **`prod false`**. El `readonly` que pone `as const` solo existe en el tipo: en TypeScript,
 `config.modo = "prod"` daría el error TS2540, pero el JavaScript emitido no congela nada. Si necesitas
-inmutabilidad en ejecución, hay que usar `Object.freeze` (y aun así es superficial). Y como dice el manual,
-`as const` tampoco es profundo: un array mutable que metas dentro de un objeto `as const` sigue permitiendo
-`push`.
+inmutabilidad en ejecución, hay que usar `Object.freeze` (y aun así es superficial). Y, como
+advierten las notas de la versión 3.4, `as const` no vuelve inmutable todo lo que toca: si metes en el objeto
+una referencia a un array mutable ya existente, ese array sigue permitiendo `push`.
 
 </Respuesta>
 
@@ -257,9 +258,10 @@ valor `number` cualquiera sí se acepta (por eso el enum no garantiza nada sobre
 
 ### `const enum`, `isolatedModules` y los transpiladores
 
-Un `const enum` promete evitar el objeto en ejecución: `tsc` sustituye cada uso por su valor. El manual avisa de
-los problemas (valores en línea que pueden diferir de la dependencia cargada, incompatibilidad con
-`isolatedModules` en enums ambientales) y llega a recomendar no usarlos. El motivo de fondo es que un proyecto
+Un `const enum` promete evitar el objeto en ejecución: `tsc` sustituye cada uso por su valor. El manual
+enumera sus problemas (valores en línea que pueden diferir de la dependencia cargada, incompatibilidad con
+`isolatedModules`, sobre todo en enums ambientales de archivos `.d.ts`) y ofrece como una de las dos salidas
+no usar `const enum` en absoluto. El motivo de fondo es que un proyecto
 Next.js, Vite o esbuild transpila **cada archivo por separado**, y un transpilador así no puede sustituir un
 valor que está definido en otro archivo.
 
@@ -267,7 +269,8 @@ valor que está definido en otro archivo.
 
 ### La alternativa: un objeto `as const` y un tipo derivado
 
-El manual propone un reemplazo que "se acerca más a JavaScript": un objeto `as const` y un tipo que se extrae
+El manual señala que en TypeScript moderno a menudo basta un objeto `as const` en lugar de un enum, y da como
+ventaja principal que mantiene el código alineado con JavaScript. Es un objeto `as const` y un tipo que se extrae
 de él.
 
 ```ts
@@ -319,7 +322,7 @@ funcionar.
 
 Además de los enums, la documentación de la opción (y las notas de la versión 5.8) lista los `namespace` y
 `module` con código en ejecución, las propiedades de parámetro de las clases (`constructor(public x: number)`) y
-las asignaciones `import x = require()` y `export =`. La documentación recomienda combinarla con
+las asignaciones `import x = require()` y `export =` y las aserciones con corchetes angulares (`<number>valor`). La documentación recomienda combinarla con
 `verbatimModuleSyntax`, un tema que verás en la lección de `tsconfig`.
 
 </Profundiza>

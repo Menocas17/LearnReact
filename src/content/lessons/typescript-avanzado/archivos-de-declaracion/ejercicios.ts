@@ -144,7 +144,8 @@ test("una propiedad mal escrita sigue siendo un error (TS2339)", async () => {
 
 test("la ampliación usa declare global y reutiliza el tipo Analytics", () => {
   const d = sinComentarios(studentFiles()["/global.d.ts"]);
-  expect(d).toMatch(/declare\\s+global/);
+  // Dos formas válidas: declare global con import, o un script con import("./analytics").
+  expect(d).toMatch(/declare\\s+global|import\\(/);
   expect(d).toMatch(/\\bAnalytics\\b/);
   expect(d).not.toMatch(/\\bany\\b/);
 });
@@ -350,7 +351,10 @@ test("el comodín no abarca todo: otros archivos siguen sin módulo (TS2307)", a
 test("sin any, y sin import/export de primer nivel", () => {
   const d = sinComentarios(studentFiles()["/assets.d.ts"]);
   expect(d).not.toMatch(/\\bany\\b/);
-  expect(d).not.toMatch(/^(?:import|export)\\s/m);
+  // Sin import/export de primer nivel (los de dentro de las llaves de declare module sí valen).
+  let plano = d;
+  while (/\\{[^{}]*\\}/.test(plano)) plano = plano.replace(/\\{[^{}]*\\}/g, "");
+  expect(plano).not.toMatch(/\\b(?:import|export)\\b/);
   expect(d).toMatch(/declare\\s+module\\s+["']\\*\\.svg["']/);
   expect(d).toMatch(/declare\\s+module\\s+["']\\*\\.module\\.css["']/);
 });
