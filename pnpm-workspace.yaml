@@ -5,3 +5,7 @@ ignoredBuiltDependencies:
   - unrs-resolver
 onlyBuiltDependencies:
   - esbuild
+overrides:
+  # Avisos de seguridad en herramientas de desarrollo (solo dev/CI); parches menores.
+  vite: "^8.4.6"
+  cross-spawn: ">=7.1.1"
