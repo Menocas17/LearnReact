@@ -1,0 +1,57 @@
+# Seguridad
+
+Estado actual: plataforma personal (un usuario, login GitHub restringido a `ALLOWED_EMAILS`).
+Este documento resume el modelo de amenazas y qué falta antes de abrir el registro.
+
+## Modelo de amenazas
+
+- Hoy: un único usuario autorizado ejecuta su propio código en su navegador. Los riesgos son bajos.
+- Con registro abierto: cada alumno es un actor no confiable. Lo que cambia: código pegado de
+  terceros en el runner, abuso de Server Actions (coste de BD) y falseo del propio progreso.
+
+## Qué está cubierto
+
+- Autorización: todas las acciones usan `getCurrentUser()`; las escrituras usan el `user.id` de la
+  sesión, nunca un id enviado por el cliente. Entrada validada con Zod.
+- Las respuestas correctas y las soluciones no viajan al navegador hasta que se piden (`gradeAnswer`, `revealSolution`).
+- Auth: `AUTH_MODE=local` solo fuera de producción (o en producción sin `DATABASE_URL`) y nunca
+  en Vercel (`VERCEL` fuerza `github`). Solo entran emails verificados y permitidos.
+  `BETTER_AUTH_URL` fija `baseURL` y `trustedOrigins`.
+- Cabeceras (`next.config.ts`): `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`,
+  `Permissions-Policy` restrictiva y HSTS (solo producción).
+- CSP publicada como `Content-Security-Policy-Report-Only` (ver abajo).
+- Tope de 500 respuestas de lección por usuario y día (`answerLessonQuestion`); el marcador es un
+  upsert y el diagnóstico ya deduplica por run.
+- CI con `permissions: contents: read`. Dependencias: `better-auth` >= 1.7.32; overrides de `vite`
+  y `cross-spawn` (solo dev).
+
+## Limitación conocida: el runner de tests (M1)
+
+El código del alumno se ejecuta en un Web Worker del **mismo origen**. Un worker no ve DOM ni
+cookies HttpOnly, pero `fetch("/api/auth/get-session")` desde él sí envía la cookie de sesión.
+`connect-src 'self'` no lo impide (permite `/api/auth`) pero sí corta la exfiltración a terceros
+cuando la CSP pase a enforcing. La solución real es ejecutar el runner con origen opaco (iframe
+`sandbox="allow-scripts"` sin `allow-same-origin`) o en otro dominio. No se hizo todavía porque
+un origen opaco no puede crear un Worker desde un script del origen de la app (habría que
+inyectar el código del worker por `srcdoc`/blob) y mantener el timeout duro; es un cambio mayor.
+
+## CSP: de Report-Only a enforcing
+
+La política es estática (`script-src 'unsafe-inline'`) porque el esquema con nonce obliga a
+renderizar todo dinámicamente, incompatible con Cache Components. Verificada con `next build` +
+`next start` (inicio, lecciones con ejercicio ejecutable y vídeos, un bug, diagnóstico): cero
+violaciones. Para pasar a enforcing: renombrar la cabecera a `Content-Security-Policy`, desplegar a
+preview, revisar la consola en las rutas con vídeo, Sandpack/CodeMirror y login con GitHub (el
+avatar viene de `avatars.githubusercontent.com`) y retirar `blob:` de `script-src` cuando el runner
+esté aislado.
+
+## Antes de abrir el registro
+
+1. Runner aislado (origen opaco o dominio aparte) y CSP enforcing.
+2. Rate limit real (Vercel WAF o Upstash); el de Better Auth es en memoria por instancia.
+3. Verificar el progreso en servidor: `recordExercisePassed`, `revealSolution` y `completeLesson`
+   confían en el cliente (integridad, no seguridad; relevante si hay ranking o funciones de pago).
+4. Fijar a SHA las acciones de GitHub Actions (no se pudo resolver sin acceso a la API) y activar Dependabot.
+5. Política de privacidad y borrado de datos (la sesión guarda IP y user-agent).
+6. Dev tooling con avisos moderados pendientes (esbuild/minimatch/semver transitivos de
+   `drizzle-kit` y `eslint-config-next`): requieren saltos mayores.
