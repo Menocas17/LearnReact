@@ -1,3 +1,4 @@
+import { findImports } from "./imports";
 import { externalModules, needsTranspile, type LanguageEnv } from "./lang";
 import type { Diagnostic, DiagnoseOptions } from "./typecheck";
 
@@ -233,7 +234,11 @@ function externalShim(registryKey: string, name: string, module: Record<string, 
   ].join("\n");
 }
 
+let runCounter = 0;
+const nextRunId = () => `${Date.now().toString(36)}-${(runCounter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 function linkModules(
+  runId: string,
   files: Files,
   code: Readonly<Record<string, string>>,
   makeUrl: (code: string) => string,
@@ -253,24 +258,27 @@ function linkModules(
     const cached = urls.get(path);
     if (cached) return cached;
     if (stack.includes(path)) throw new Error(`Import circular: ${[...stack, path].join(" → ")}`);
-    const linked = code[path].replace(
-      /(\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\2/g,
-      (m, pre: string, quote: string, spec: string) => {
-        if (/^\.{1,2}\//.test(spec)) {
-          // Si no existe se deja tal cual: puede ser texto dentro de una cadena (p. ej. código
-          // que se pasa a `diagnostics`). Si era un import real, fallará al cargar y se explica.
-          const target = resolve(path, spec);
-          if (!target) {
-            missing.push(`${path}: no existe el archivo importado "${spec}"`);
-            return m;
-          }
-          return `${pre}${quote}${link(target, [...stack, path])}${quote}`;
-        }
-        const ext = externalUrls.get(spec);
-        return ext ? `${pre}${quote}${ext}${quote}` : m;
-      },
-    );
-    const url = makeUrl(isTestFile(path) ? `${prelude}\n${linked}` : linked);
+    // Solo se reescriben los imports reales: el texto dentro de cadenas, plantillas y comentarios
+    // (p. ej. código que se pasa a `diagnostics`) se deja intacto.
+    let linked = "";
+    let last = 0;
+    for (const { spec, start, end } of findImports(code[path])) {
+      let replacement: string | undefined;
+      if (/^\.{1,2}\//.test(spec)) {
+        const target = resolve(path, spec);
+        if (target) replacement = link(target, [...stack, path]);
+        else missing.push(`${path}: no existe el archivo importado "${spec}"`);
+      } else replacement = externalUrls.get(spec);
+      if (replacement === undefined) continue;
+      const quote = code[path][start];
+      linked += `${code[path].slice(last, start)}${quote}${replacement}${quote}`;
+      last = end;
+    }
+    linked += code[path].slice(last);
+    // El comentario final es único por ejecución: evita que Node reutilice un módulo `data:` ya
+    // evaluado (y con él sus tests registrados y su estado) cuando el texto coincide.
+    const body = isTestFile(path) ? `${prelude}\n${linked}` : linked;
+    const url = makeUrl(`${body}\n//# run=${runId}`);
     urls.set(path, url);
     return url;
   };
@@ -373,8 +381,7 @@ export async function runTestFiles(files: Files, options: RunOptions): Promise<R
     const externalUrls = new Map<string, string>();
     const wanted = new Set<string>();
     for (const c of Object.values(code))
-      for (const m of c.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\1/g))
-        if ((externalModules as readonly string[]).includes(m[2])) wanted.add(m[2]);
+      for (const { spec } of findImports(c)) if ((externalModules as readonly string[]).includes(spec)) wanted.add(spec);
     if (wanted.size > 0) {
       if (!env) throw new Error("Este ejercicio importa React y el entorno no lo admite");
       const registry: Record<string, Record<string, unknown>> = {};
@@ -387,7 +394,7 @@ export async function runTestFiles(files: Files, options: RunOptions): Promise<R
     // 3. El compilador es pesado: se carga antes de medir el tiempo de cada test.
     if (env && Object.entries(files).some(([p, c]) => isTestFile(p) && usesTypeChecker(c))) await env.loadTypeChecker();
 
-    const urlOf = linkModules(files, code, makeUrl, prelude, externalUrls, missing);
+    const urlOf = linkModules(nextRunId(), files, code, makeUrl, prelude, externalUrls, missing);
     for (const path of paths.filter(isTestFile)) await importModule(urlOf(path));
   } catch (error) {
     const detail = missing.length > 0 ? `${missing.join("; ")} (${message(error)})` : message(error);

@@ -22,7 +22,11 @@ function closure(entries: readonly string[]): Record<string, string> {
   return out;
 }
 
+import { ES_TARGETS } from "./typecheck";
+
+const esSets = Object.fromEntries(ES_TARGETS.map((name) => [name, () => closure([`lib.${name}.d.ts`])])) as Record<(typeof ES_TARGETS)[number], () => Record<string, string>>;
+
 export const libSets = {
-  es2022: () => closure(["lib.es2022.d.ts"]),
+  ...esSets,
   dom: () => closure(["lib.dom.d.ts", "lib.dom.iterable.d.ts"]),
 } as const;
