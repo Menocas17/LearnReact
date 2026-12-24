@@ -98,6 +98,11 @@ export type FileMap = Readonly<Record<string, string>>;
 export type ExerciseDef = {
   id: string;
   title: string;
+  /**
+   * Lenguaje de los archivos del alumno (por defecto "js"). Es informativo: lo que decide cómo
+   * se ejecuta cada archivo es su extensión (.ts/.tsx/.jsx se transpilan; .js se ejecuta tal cual).
+   */
+  language?: "js" | "ts" | "tsx";
   concepts: readonly string[];
   instructions: string;
   /** Archivos que edita el alumno. */
