@@ -13,7 +13,15 @@ export const elDom: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "H-KQeuz0ahc",
+      title: "¿textContent o innerHTML? 🤔",
+      channel: "plusTech",
+      lang: "es",
+      focus: "Comparación de textContent e innerHTML en español; relaciónala con el ticket del comentario que ejecuta código.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Introducción al DOM",

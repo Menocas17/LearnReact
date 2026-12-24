@@ -13,7 +13,29 @@ export const observers: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "2IbRtjez6ag",
+      title: "Learn Intersection Observer In 15 Minutes",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "IntersectionObserver con ejemplos de visibilidad y scroll infinito.",
+    },
+    {
+      youtubeId: "M2c37drnnOA",
+      title: "Learn Resize Observer In 5 Minutes",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "ResizeObserver en un recorrido corto.",
+    },
+    {
+      youtubeId: "Vn4gqGXACFE",
+      title: "JavaScript - Detecting DOM Changes with MutationObserver",
+      channel: "Azul Coding",
+      lang: "en",
+      focus: "Detectar cambios del DOM con MutationObserver.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Intersection Observer API",

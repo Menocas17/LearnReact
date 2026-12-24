@@ -13,7 +13,22 @@ export const uiDesdeElEstado: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "v4Af6r2Ne7U",
+      title: "Reactivity in Vanilla JavaScript – You Might Not Need a Framework course by Max Firtman",
+      channel: "MasterDotDev",
+      lang: "en",
+      focus: "Reactividad sin framework; compara su enfoque con el estado y el render de la lección.",
+    },
+    {
+      youtubeId: "4W9rrlfdL5U",
+      title: "How To Make Vanilla JavaScript Reactive Like a Framework",
+      channel: "Levi Omagbemi",
+      lang: "en",
+      focus: "Cómo hacer reactivo JavaScript puro con un estado y una función de render.",
+    },
+  ],
   sources: [
     {
       title: "react.dev: Reaccionar a la entrada con estado",

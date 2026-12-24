@@ -13,7 +13,15 @@ export const eventosYPropagacion: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "SZhifL_Gi1E",
+      title: "JavaScript Event Bubbling and Capturing MADE SIMPLE!",
+      channel: "The Code Creative",
+      lang: "en",
+      focus: "Burbujeo y captura en ejemplos; contrasta lo que ves con las tres fases de la lección.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Introducción a eventos",

@@ -13,7 +13,22 @@ export const delegacionDeEventos: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "aZ3JWv0ofuA",
+      title: "Event Delegation in JavaScript, Simplified",
+      channel: "Deeecode",
+      lang: "en",
+      focus: "La idea de un único escucha en el padre.",
+    },
+    {
+      youtubeId: "mXTEVCg60zM",
+      title: "Event Delegation in JavaScript Explained in 5 Minutes",
+      channel: "5-Minute Web Dev",
+      lang: "en",
+      focus: "Repaso corto de la delegación; fíjate en cómo identifica el elemento y compáralo con closest.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Flujo de eventos (captura y burbujeo)",

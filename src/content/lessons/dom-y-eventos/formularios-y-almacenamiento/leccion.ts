@@ -13,7 +13,22 @@ export const formulariosYAlmacenamiento: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "956lh1QMQgo",
+      title: "Lenguajes de marcas: Javascript - Formularios con objetos y localStorage",
+      channel: "Urko Dorronsoro",
+      lang: "es",
+      focus: "Formularios y localStorage en español; la lección añade lo que un demo suele omitir: JSON corrupto, validar la forma y versionar.",
+    },
+    {
+      youtubeId: "e75MkM3WJqw",
+      title: "How to Use Local Storage to Persist Form Data in JavaScript",
+      channel: "CheatCode",
+      lang: "en",
+      focus: "Persistir los datos de un formulario en localStorage.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Enviar y recuperar datos de formularios",
