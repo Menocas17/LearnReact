@@ -13,7 +13,15 @@ export const httpYElNavegador: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "iYM2zFP3Zn0",
+      title: "HTTP Crash Course & Exploration",
+      channel: "Traversy Media",
+      lang: "en",
+      focus: "Recorrido práctico por peticiones, respuestas, cabeceras y códigos de estado; fíjate en cómo se inspecciona cada parte.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Información general sobre HTTP",

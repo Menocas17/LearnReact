@@ -13,7 +13,22 @@ export const observerYFactory: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "3PUVr8jFMGg",
+      title: "Observer Design Pattern - Beau teaches JavaScript",
+      channel: "freeCodeCamp.org",
+      lang: "en",
+      focus: "Introducción al patrón Observer; relaciónalo con la suscripción a eventos de la lección.",
+    },
+    {
+      youtubeId: "T-xfEbDORng",
+      title: "Observer Design Pattern in Javascript | Design Patterns Tutorial",
+      channel: "dcode",
+      lang: "en",
+      focus: "Otra explicación del patrón Observer; compara cómo se suscriben y notifican los observadores.",
+    },
+  ],
   sources: [
     {
       title: "MDN: EventTarget.addEventListener() (once, signal, duplicados)",

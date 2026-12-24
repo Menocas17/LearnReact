@@ -13,7 +13,22 @@ export const htmlSemantico: LessonDef = {
   minutes: 50,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "kX3TfdUqpuU",
+      title: "Semantic HTML Tags | HTML5 Semantic Elements Tutorial",
+      channel: "Dave Gray",
+      lang: "en",
+      focus: "Introducción a las etiquetas semánticas de HTML; relaciónalas con los landmarks de la lección.",
+    },
+    {
+      youtubeId: "cTTth6Tr7q0",
+      title: "Creating accessible websites with semantic HTML",
+      channel: "LogRocket",
+      lang: "en",
+      focus: "HTML semántico aplicado a la accesibilidad; fíjate en cómo se relaciona la estructura con los lectores de pantalla.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Referencia de elementos HTML",

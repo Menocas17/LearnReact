@@ -13,7 +13,22 @@ export const formulariosYAccesibilidad: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "fNcJuPIZ2WE",
+      title: "Learn HTML Forms In 25 Minutes",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Introducción a los formularios HTML (etiquetas, tipos de input, validación); contrasta con la parte de accesibilidad de la lección.",
+    },
+    {
+      youtubeId: "hc_mWh4T2bE",
+      title: "Structuring Accessible Forms - axe-con 2023",
+      channel: "Deque Systems",
+      lang: "en",
+      focus: "Charla sobre cómo estructurar formularios accesibles; fíjate en el etiquetado de los controles.",
+    },
+  ],
   sources: [
     {
       title: "MDN: <label>",

@@ -13,7 +13,29 @@ export const flexboxYGrid: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "u044iM9xsWU",
+      title: "Learn flexbox the easy way",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Introducción visual a flexbox; mira cómo cambia el layout al variar cada propiedad.",
+    },
+    {
+      youtubeId: "_lEkD8IGkwo",
+      title: "The EASIEST way to get started with CSS GRID",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Primeros pasos con CSS Grid; fíjate en cómo se colocan los elementos en la rejilla.",
+    },
+    {
+      youtubeId: "aKFB5Bjk6KM",
+      title: "Flexbox or Grid challenge // which would you use to solve these?",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Retos para decidir entre flexbox y grid; intenta decidir antes de ver la respuesta.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Basic concepts of flexbox",

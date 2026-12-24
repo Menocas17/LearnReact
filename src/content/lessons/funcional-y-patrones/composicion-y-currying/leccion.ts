@@ -13,7 +13,15 @@ export const composicionYCurrying: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "-60lO2xVsFw",
+      title: "Introduction to Currying and Partial Application - Functional Programming - Free Code Camp",
+      channel: "Useful Programmer",
+      lang: "en",
+      focus: "Introducción al currying y la aplicación parcial; contrasta sus ejemplos con los de la lección.",
+    },
+  ],
   sources: [
     {
       title: "MDN: First-class Function",

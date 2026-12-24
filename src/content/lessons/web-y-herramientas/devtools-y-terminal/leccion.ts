@@ -13,7 +13,22 @@ export const devtoolsYTerminal: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "kuliHlLk9wQ",
+      title: "Advanced Network Analysis with Chrome DevTools #DevToolsTips",
+      channel: "Chrome for Developers",
+      lang: "en",
+      focus: "Demostración del panel Network de DevTools; fíjate en cómo se inspeccionan las peticiones.",
+    },
+    {
+      youtubeId: "7BZif-QXKkg",
+      title: "Chrome DevTools Tutorial 4: A Tour of the Developer Tools",
+      channel: "Fog City Learning",
+      lang: "en",
+      focus: "Recorrido visual por las pestañas de DevTools; úsalo para reconocer cada panel.",
+    },
+  ],
   sources: [
     {
       title: "Chrome DevTools: Overview",

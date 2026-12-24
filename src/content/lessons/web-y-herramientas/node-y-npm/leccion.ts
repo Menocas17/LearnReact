@@ -13,7 +13,22 @@ export const nodeYNpm: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "UYz-9UaUp2E",
+      title: "npm for absolute beginners",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Introducción a npm para principiantes; fíjate en cómo se instalan y declaran las dependencias.",
+    },
+    {
+      youtubeId: "_eRwjuIDJ2Y",
+      title: "Node JS Tutorial for Beginners #21 - The package.json File",
+      channel: "Net Ninja",
+      lang: "en",
+      focus: "El archivo package.json explicado en un capítulo de una serie de Node.js.",
+    },
+  ],
   sources: [
     { title: "Node.js: Acerca de Node.js (en inglés)", url: "https://nodejs.org/en/about" },
     { title: "Node.js v22: Módulos ECMAScript (en inglés)", url: "https://nodejs.org/docs/latest-v22.x/api/esm.html" },

@@ -13,7 +13,22 @@ export const funcionesPurasYOrdenSuperior: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "vNKxWqMbNpY",
+      title: "Pure and Higher Order Functions",
+      channel: "Steve Griffith - Prof3ssorSt3v3",
+      lang: "en",
+      focus: "Introducción en inglés a funciones puras y de orden superior; compáralo con los ejemplos de la lección.",
+    },
+    {
+      youtubeId: "8EW_AZRPxXM",
+      title: "JavaScript HIGHER ORDER FUNCTIONS Simplified",
+      channel: "Deeecode",
+      lang: "en",
+      focus: "Funciones de orden superior en JavaScript; fíjate en cómo se pasan funciones como argumentos.",
+    },
+  ],
   sources: [
     {
       title: "react.dev: Mantener los componentes puros",

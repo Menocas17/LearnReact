@@ -13,7 +13,22 @@ export const responsiveYVariables: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "j1AhSWFcZpg",
+      title: "CSS Media Queries Tutorial for Responsive Design",
+      channel: "Adrian Twarog",
+      lang: "en",
+      focus: "Media queries para diseño responsive; fíjate en cómo cambia el layout al variar el ancho.",
+    },
+    {
+      youtubeId: "PHO6TBq_auI",
+      title: "CSS Variables - An introduction to CSS custom properties",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Introducción a las variables CSS (custom properties); relaciónala con los temas de la lección.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Viewport meta element",

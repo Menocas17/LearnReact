@@ -13,7 +13,22 @@ export const memoizacionYComplejidad: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "_1drYP7Zm_Q",
+      title: "What is Memoization?",
+      channel: "Steve Griffith - Prof3ssorSt3v3",
+      lang: "en",
+      focus: "Introducción a la memoización como caché de resultados; relaciónala con las funciones puras.",
+    },
+    {
+      youtubeId: "dO9LQsIpavM",
+      title: "JavaScript Memoization Made Simple!",
+      channel: "The Code Creative",
+      lang: "en",
+      focus: "Memoización explicada paso a paso; fíjate en cómo se construye la caché.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Map (claves, SameValueZero y acceso sublineal)",

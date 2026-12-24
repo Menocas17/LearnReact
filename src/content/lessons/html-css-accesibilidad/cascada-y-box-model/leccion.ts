@@ -13,7 +13,22 @@ export const cascadaYBoxModel: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "jhjVKZB9yc0",
+      title: "These CSS features give us more control on the cascade and specificity",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Herramientas modernas de CSS para controlar la cascada y la especificidad.",
+    },
+    {
+      youtubeId: "A6IpZ2GlMM4",
+      title: "The reason why many people struggle with CSS",
+      channel: "Kevin Powell",
+      lang: "en",
+      focus: "Reflexión sobre por qué cuesta CSS; úsala para repasar fundamentos como la cascada y el box model.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Specificity",

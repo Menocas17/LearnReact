@@ -13,7 +13,22 @@ export const gitYGithub: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "3GymExBkKjE",
+      title: "Curso COMPLETO de GIT y GITHUB desde CERO para PRINCIPIANTES",
+      channel: "MoureDev by Brais Moure",
+      lang: "es",
+      focus: "Curso largo en español desde cero; no hace falta verlo entero, usa los capítulos que cubren lo que más te cueste.",
+    },
+    {
+      youtubeId: "vA5TTz6BXhY",
+      title: "Git & GitHub Crash Course 2025",
+      channel: "Traversy Media",
+      lang: "en",
+      focus: "Curso intensivo de Git y GitHub; fíjate en el flujo de trabajo con ramas y repositorios remotos.",
+    },
+  ],
   sources: [
     { title: "Pro Git: ¿Qué es Git? (en inglés)", url: "https://git-scm.com/book/en/v2/Getting-Started-What-is-Git%3F" },
     { title: "Pro Git: Branches in a Nutshell (en inglés)", url: "https://git-scm.com/book/en/v2/Git-Branching-Branches-in-a-Nutshell" },
