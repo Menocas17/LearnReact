@@ -1,0 +1,347 @@
+## Una ficha que llega vacía
+
+Otro ticket de DevBoard, esta vez del equipo de marketing:
+
+> **#1203 — "La ficha de proyecto se ve vacía al compartirla y carga a trompicones".** Si pego el
+> enlace en Slack, la vista previa no muestra ni el nombre del proyecto. Al abrirla, primero sale un
+> spinner, después el título, luego otro spinner para las tareas y otro más para los comentarios.
+> Y cuando por fin se ve todo, la lista de tareas parpadea como si se volviera a cargar.
+
+Abres el código. La ficha es un componente cliente con tres niveles, y cada uno carga lo suyo al
+montarse:
+
+```tsx
+function Proyecto({ id }: { id: number }) {
+  const { data } = useSuspenseQuery(proyectoOptions(id));
+  return (
+    <section>
+      <h1>{data.nombre}</h1>
+      <Suspense fallback={<p>Cargando tareas…</p>}>
+        <Tareas id={id} />
+      </Suspense>
+    </section>
+  );
+}
+// Tareas hace lo mismo con tareasOptions(id) y monta <Comentarios id={id} />
+```
+
+La página la pinta el servidor (Next.js), pero el HTML que sale solo trae el `fallback`. Cuatro
+preguntas que esta lección va a responder:
+
+1. ¿Qué significa **precargar** datos y desde dónde puede hacerse?
+2. ¿Qué cambia con `useSuspenseQuery`, y cómo se tratan la carga y el error?
+3. ¿Por qué los spinners salen **uno tras otro** y cómo se evita esa cascada?
+4. ¿Cómo viaja la caché del servidor al navegador, y por qué la lista se vuelve a pedir?
+
+---
+
+## Por qué existe todo esto
+
+Hasta aquí los datos se pedían **después** de montar el componente: se pinta un esqueleto, se lanza
+la petición, llegan los datos y se vuelve a pintar. En el navegador eso es aceptable; en el
+servidor es un problema, porque el HTML se genera antes de que nada se monte en un navegador y
+una petición que empieza dentro de un efecto nunca llega a tiempo (React lo dice explícitamente:
+Suspense no detecta datos que se piden dentro de un efecto o de un manejador de eventos).
+
+Hay tres ideas que se encadenan:
+
+- **Prefetch**: pedir los datos *antes* de que el componente los necesite (al pasar el ratón, en el
+  cargador de una ruta, en el servidor).
+- **Suspense**: en vez de que cada componente gestione `isPending`, el componente se
+  **suspende** mientras no hay datos y React muestra el `fallback` del `<Suspense>` más cercano.
+  `useSuspenseQuery` es el hook de TanStack Query para esto. Por dentro, mientras la query está
+  pendiente, **lanza una promesa durante el render** (lo comprobamos en el código de la librería),
+  que es lo que React entiende como "no estoy listo todavía".
+- **SSR con hidratación**: el servidor hace el prefetch, genera el HTML con los datos y envía
+  también la caché; el navegador la recibe y la usa como punto de partida.
+
+## La cocina que envía el plato liofilizado
+
+Seguimos con la imagen del módulo: la **cocina** es el servidor de datos y la **pizarra de la
+sala** es la caché. Ahora hay un segundo restaurante en la historia:
+
+- El **prefetch** es el *mise en place*: preparar los ingredientes antes de que llegue la comanda,
+  en lugar de empezar a cortar cuando el cliente ya está sentado.
+- **Suspense** es el camarero que dice "un momento, enseguida estoy con usted" (el `fallback`) en
+  vez de dejarle mirando una mesa vacía; el **error boundary** es el gerente al que se avisa cuando
+  la cocina dice "se nos ha acabado".
+- **dehydrate / hydrate** son literalmente lo que dice el nombre: el servidor **deshidrata** la
+  caché (la deja ligera y transportable, en JSON) y el navegador la **rehidrata** en su pizarra.
+
+La imagen tiene un límite que importa: al deshidratar solo viajan **datos**, no funciones. La
+`queryFn` no se envía; la aporta el componente del cliente.
+
+---
+
+## Capa 1: prefetch
+
+La forma de precargar es pedir la query a mano. En la versión que comprobamos (5.108), la
+documentación usa `queryClient.query(...)`; `prefetchQuery` y `fetchQuery` siguen existiendo pero
+los tipos de la librería los marcan como obsoletos, y verás `prefetchQuery` en muchos tutoriales.
+
+```ts
+await queryClient.query({ queryKey: ["detalle", id], queryFn: () => getDetalle(id) }).catch(noop);
+```
+
+Tres detalles que hemos comprobado ejecutándolo:
+
+- `query()` **rechaza** si la petición falla; en un prefetch no crítico se descarta el error con
+  `.catch(noop)` (y se evita `await` si no quieres bloquear).
+- Respeta `staleTime`: si hay datos frescos no vuelve a pedir. Dos llamadas con
+  `staleTime: 60_000` hicieron **una** petición; con el valor por defecto (0), dos.
+- Eso es lo que hace útil el **prefetch al pasar el ratón** sobre un enlace: se lanza antes del clic
+  y, si el usuario vuelve a pasar, no se repite.
+
+<Pregunta id="prefetch-query-con-stale-time" />
+
+El otro sitio natural para precargar es el **cargador de una ruta**: se declaran los datos que
+necesita la pantalla y se esperan los críticos (`await`) mientras los secundarios se lanzan sin
+esperar. Con Next.js, ese sitio es un Server Component, que veremos en la capa 4.
+
+## Capa 2: `useSuspenseQuery`
+
+`useSuspenseQuery` se usa casi igual que `useQuery`, pero cambia el contrato:
+
+- **No hay `isPending` que comprobar**: mientras no hay datos, el componente se suspende (React
+  enseña el `fallback`) y cuando se ejecuta de verdad, **`data` es siempre del tipo `T`**, nunca
+  `undefined`.
+- **No admite `enabled` ni `placeholderData`**. Comprobado con el compilador: son un error TS2353.
+- Los errores no se leen de `error`: se lanzan y los recoge un **error boundary**.
+
+<Pregunta id="suspense-tipo-de-data" />
+
+<Pregunta id="suspense-sin-enabled" />
+
+### Cambiar la key: el fallback vuelve
+
+Sin `placeholderData`, ¿cómo se evita que la pantalla se vacíe al cambiar de `id`? React tiene su
+propia respuesta, documentada en react.dev: si Suspense ya mostraba contenido y vuelve a
+suspenderse, se muestra otra vez el `fallback` **a menos que** la actualización venga de
+`startTransition` o `useDeferredValue`. TanStack Query lo recomienda así: envolver el cambio en
+`startTransition`.
+
+<AntesDeSeguir>
+
+El usuario 1 está en pantalla y se hace `setId(2)`; el usuario 2 tarda en llegar. Si el `setId` va
+en un `startTransition`, ¿qué ve el usuario durante la espera? ¿Y si no?
+
+<Respuesta>
+
+Con `startTransition`, sigue viendo el perfil del usuario 1 hasta que el 2 está listo. Sin él, el
+`fallback` del `<Suspense>` sustituye al perfil. Lo comprobamos con React 19 y la librería: la
+secuencia con transición fue `user1 → user1 → user2`; sin ella, apareció el contenido de
+carga entre medias.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="suspense-cambio-de-key-con-transicion" />
+
+### Cuando falla: error boundary y reinicio
+
+Si la query no tiene datos en caché y falla, el error se lanza hacia el error boundary más
+cercano. Si la caché ya tiene datos (aunque estén obsoletos), esos datos se siguen mostrando: por
+defecto el error solo llega al boundary cuando no hay nada que enseñar.
+
+El botón «Reintentar» tiene una trampa. Limpiar el error boundary re-renderiza el hijo, pero la
+query **sigue en estado de error**: lo comprobamos y el componente lanzó el mismo error sin
+hacer ninguna petición. La librería ofrece `QueryErrorResetBoundary` y el hook
+`useQueryErrorResetBoundary`: su `reset` avisa a las queries de que al volver a renderizar deben
+intentarlo otra vez, y se conecta al `onReset` del boundary.
+
+<Pregunta id="suspense-reset-del-error-boundary" />
+
+<Callout type="cuidado">
+
+Una `<Suspense>` sin error boundary encima deja un error de red convertido en pantalla en blanco o
+en un error de React. Con `useSuspenseQuery`, el error boundary no es opcional.
+
+</Callout>
+
+---
+
+## Capa 3: la cascada
+
+Vuelve al ticket. `Proyecto` se suspende hasta tener el proyecto. **Mientras se suspende, no monta
+a sus hijos**, y por eso `Tareas` ni siquiera existe todavía: su `useSuspenseQuery` no se ejecuta,
+y la petición no sale. Cuando llega el proyecto, `Tareas` se monta, se suspende y pide las tareas;
+y solo cuando llegan, aparece `Comentarios`. Cada nivel espera al anterior aunque no lo necesite:
+una **cascada** (*waterfall*).
+
+El modelo de la cascada cabe en JavaScript puro, y se ve a ojo:
+
+<Pregunta id="prefetch-cascada-frente-a-paralelo" />
+
+En React, las salidas son iniciar las peticiones **antes de que el padre se suspenda**:
+
+- `useSuspenseQueries` pide varias queries a la vez dentro de un mismo componente.
+- `usePrefetchQuery` (o `usePrefetchInfiniteQuery`) **por encima** del límite de `<Suspense>` lanza
+  la petición mientras el padre aún no se ha suspendido; después, el hijo usa `useSuspenseQuery`
+  con la misma clave y encuentra los datos ya en camino. La doc avisa de que no sirve un
+  `useQuery` para esto: empieza demasiado tarde.
+
+```tsx
+function Ficha({ id }: { id: number }) {
+  usePrefetchQuery(tareasOptions(id)); // empieza ya, sin esperar al proyecto
+  return (
+    <Suspense fallback={<p>Cargando…</p>}>
+      <Proyecto id={id} />
+    </Suspense>
+  );
+}
+```
+
+Lo ejecutamos de verdad: con la estructura original, la petición del hijo empezó **después** de
+terminar la del padre; con `useSuspenseQueries` y con `usePrefetchQuery`, ambas empezaron a la vez.
+
+<Pregunta id="prefetch-evitar-cascada-con-suspense" />
+
+<Profundiza titulo="cómo diagnosticar una cascada">
+
+No fies el diagnóstico a "se ve lento": mira el **orden de inicio** de las peticiones en la pestaña Network. Una cascada es que la petición del hijo empieza **después de que termine** la del padre; dos peticiones que empiezan a la vez y tardan distinto no son una cascada. Y ten en cuenta que react.dev documenta que React revela contenido suspendido como máximo una vez cada 300 ms (paráfrasis de la página de `<Suspense>`), así que lo que ves en pantalla puede ir por detrás de lo que ha llegado por la red.
+
+</Profundiza>
+
+---
+
+## Capa 4: del servidor al navegador
+
+Ahora el HTML vacío. En el servidor, el flujo con TanStack Query tiene cuatro pasos:
+
+1. Crear un `QueryClient` **nuevo en cada petición** (nunca a nivel de módulo).
+2. Precargar con `await queryClient.query(...)` (con `.catch(noop)` si no es crítico).
+3. **Deshidratar**: `dehydrate(queryClient)` produce un objeto serializable.
+4. Envolver el árbol del cliente en `<HydrationBoundary state={...}>`.
+
+```tsx
+// app/proyectos/[id]/page.tsx (Server Component)
+import { Suspense } from "react";
+import { dehydrate, HydrationBoundary, QueryClient } from "@tanstack/react-query";
+
+export default function Page({ params }: PageProps<"/proyectos/[id]">) {
+  return (
+    <Suspense fallback={<p>Cargando…</p>}>
+      <Precarga params={params} />
+    </Suspense>
+  );
+}
+
+async function Precarga({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params; // en Next 16 los params son una promesa; se leen en un hijo bajo <Suspense>
+  const queryClient = new QueryClient();
+  await queryClient.query(proyectoOptions(Number(id))).catch(() => {});
+  return (
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <Proyecto id={Number(id)} />
+    </HydrationBoundary>
+  );
+}
+```
+
+El componente cliente `Proyecto` (el del ticket, marcado con `"use client"`) usa `useSuspenseQuery(proyectoOptions(id))` con la **misma clave**, así
+que en el servidor encuentra el dato ya en la caché y el HTML sale completo. Lo comprobamos:
+`renderToString` con una caché precargada generó la lista completa y no hizo ninguna petición más;
+sin precargar, solo salió el `fallback`. Por eso, en un comentario de su guía de SSR avanzado, la
+doc usa `useQuery` para datos ya precargados y avisa de que olvidar el prefetch con `useSuspenseQuery`
+"tendría peores efectos secundarios" (traducción nuestra; no los detalla).
+
+Dos reglas de seguridad y de coste:
+
+- **Un `QueryClient` por petición**. Uno a nivel de módulo se comparte entre usuarios y puede
+  filtrar datos de uno a otro.
+- **Solo viaja JSON**. Fechas, `Map` o `undefined` no sobreviven a `JSON.stringify` tal cual. Si
+  un dato no es seguro para JSON, la doc recomienda un serializador propio.
+
+<Pregunta id="ssr-cliente-compartido-entre-peticiones" />
+
+<Pregunta id="ssr-solo-json-viaja" />
+
+### Qué entra en el estado, y por qué la lista se vuelve a pedir
+
+`dehydrate` por defecto solo incluye las queries **con éxito**. Las que fallaron se reintentan en
+el cliente. Las pendientes pueden enviarse (streaming, desde la 5.40) si configuras
+`shouldDehydrateQuery`, y entonces el cliente las espera con `useSuspenseQuery`. Lo hemos
+comprobado: con `posts` bien, `comentarios` fallida y `lento` pendiente, el estado por defecto
+contenía solo `posts`; admitiendo `pending`, `posts` y `lento` (y la fallida seguía fuera).
+
+<Pregunta id="ssr-que-entra-en-dehydrate" />
+
+El parpadeo del final del ticket tiene otra causa. El estado hidratado conserva la hora a la que
+el servidor obtuvo cada dato, y el cliente decide si está obsoleto con su propio `staleTime`, que
+**por defecto es 0**: todo dato es obsoleto al instante. Resultado comprobado: el primer render ya
+muestra los datos (sin parpadeo de carga), pero se lanza una petición inmediata. La solución de la
+doc es un `staleTime` mayor que 0 al crear el `QueryClient` del cliente (por ejemplo, 60 segundos).
+
+<Pregunta id="ssr-stale-time-tras-hidratar" />
+
+<Profundiza titulo="el mínimo de 1 segundo de las queries con Suspense">
+
+En el código instalado de la librería, cuando una query se usa con suspense, el `staleTime` (y el
+`gcTime` si es numérico) se eleva a **al menos 1000 ms**. Es un detalle de implementación que
+explica por qué `useSuspenseQuery` con `staleTime: 0` no repite la petición nada más montar,
+mientras que `useQuery` sí lo hizo en nuestra prueba. No lo uses como sustituto de un `staleTime`
+decidido: es un mínimo técnico, no una política.
+
+</Profundiza>
+
+<Profundiza titulo="streaming y datos que llegan después del HTML">
+
+La doc avanzada de SSR explica que, si admites `pending` en `shouldDehydrateQuery`, puedes **no
+esperar** al prefetch: la promesa pendiente se envía al cliente y un `useSuspenseQuery` se suspende
+sobre ella (con `useQuery` no se suspendería, así que el contenido no se renderizaría en el
+servidor). También advierte de no renderizar el resultado de `queryClient.query` en un Server
+Component y a la vez en un componente cliente (se desincronizan al revalidar): el Server Component
+precarga, el componente cliente es el dueño del dato.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Vuelve a #1203 con las cuatro preguntas.
+
+**¿Por qué la vista previa estaba vacía?** Los datos se pedían al montar en el navegador; el HTML del
+servidor solo llevaba el `fallback`. Con un Server Component que precarga y envuelve el cliente en
+`HydrationBoundary`, el `useSuspenseQuery` encuentra los datos en la caché y el HTML sale completo.
+
+**¿Por qué los spinners en fila?** Cascada: `Proyecto` no monta a `Tareas` hasta tener sus datos, y
+`Tareas` no monta a `Comentarios`. Iniciar las tres peticiones antes (prefetch en el servidor,
+`usePrefetchQuery` por encima del `Suspense` o `useSuspenseQueries`) las paraleliza; solo las que de
+verdad dependen de otra (como el perfil del responsable, que necesita el proyecto) esperan.
+
+**¿Y el parpadeo?** `staleTime` 0 en el cliente: los datos hidratados nacen obsoletos y se piden
+otra vez. Un `staleTime` de, por ejemplo, 60 s lo evita, y con `startTransition` el cambio de ficha
+conserva la pantalla anterior.
+
+**¿Y si falla algo?** Error boundary encima del `Suspense` y `useQueryErrorResetBoundary` conectado
+a su `onReset` para que «Reintentar» vuelva a pedir.
+
+## Práctica
+
+Los ejercicios modelan estas piezas con **mini equivalentes propios** (no TanStack Query: el sandbox
+no la incluye); cada enunciado lo declara. Empiezas por el viaje de la caché del servidor al
+cliente, y sigues con los tipos de `useSuspenseQuery`.
+
+<Ejercicio id="deshidratar-e-hidratar-una-cache" />
+
+<Ejercicio id="tipos-de-usequery-y-usesuspensequery" />
+
+Después, la cascada del ticket y el protocolo que hace posible Suspense.
+
+<Ejercicio id="cargar-la-ficha-sin-cascada" />
+
+<Ejercicio id="recurso-que-se-suspende" />
+
+## Lo que ahora puedes explicar
+
+Sabes que precargar es pedir la query antes de que alguien la lea y que, con `staleTime`, no se repite;
+que `useSuspenseQuery` cambia el contrato (`data` siempre definido, sin `enabled` ni
+`placeholderData`, errores a un boundary que además hay que reiniciar con `reset`), y por qué una
+cascada se genera cuando cada nivel espera al anterior. Y sabes explicar el viaje: un `QueryClient` por
+petición, `dehydrate` solo con éxitos y solo en JSON, `HydrationBoundary` y un `staleTime` mayor
+que 0 para no volver a pedir lo que acaba de llegar.
+
+Con esto el módulo de estado del servidor ya tiene la caché, las mutaciones, las páginas y el
+servidor. Lo que queda es decidir **cómo habla** el cliente con la API: REST, GraphQL o tRPC.

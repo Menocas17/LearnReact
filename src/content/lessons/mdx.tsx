@@ -88,6 +88,27 @@ import RoutingSpaYReactRouter from "./routing/routing-spa-y-react-router/leccion
 import LoadersActionsYRutasProtegidas from "./routing/loaders-actions-y-rutas-protegidas/leccion.mdx";
 import SearchParamsYTanstackRouter from "./routing/search-params-y-tanstack-router/leccion.mdx";
 import CodeSplittingPorRuta from "./routing/code-splitting-por-ruta/leccion.mdx";
+import EstadoDelServidorYQueries from "./estado-del-servidor/estado-del-servidor-y-queries/leccion.mdx";
+import CacheYMutaciones from "./estado-del-servidor/cache-y-mutaciones/leccion.mdx";
+import UpdatesOptimistasYPaginacion from "./estado-del-servidor/updates-optimistas-y-paginacion/leccion.mdx";
+import PrefetchSuspenseYSsr from "./estado-del-servidor/prefetch-suspense-y-ssr/leccion.mdx";
+import RestGraphqlYTrpc from "./estado-del-servidor/rest-graphql-y-trpc/leccion.mdx";
+import CuandoUsarUnaLibreriaYZustand from "./estado-del-cliente/cuando-usar-una-libreria-y-zustand/leccion.mdx";
+import ReduxToolkitYRtkQuery from "./estado-del-cliente/redux-toolkit-y-rtk-query/leccion.mdx";
+import JotaiYEstadoEnLaUrl from "./estado-del-cliente/jotai-y-estado-en-la-url/leccion.mdx";
+import MaquinasDeEstado from "./estado-del-cliente/maquinas-de-estado/leccion.mdx";
+import ReactHookFormYZod from "./formularios/react-hook-form-y-zod/leccion.mdx";
+import CamposDinamicosYTanstackForm from "./formularios/campos-dinamicos-y-tanstack-form/leccion.mdx";
+import FormulariosConActionsYUploads from "./formularios/formularios-con-actions-y-uploads/leccion.mdx";
+import UxYAccesibilidadDeFormularios from "./formularios/ux-y-accesibilidad-de-formularios/leccion.mdx";
+import EstrategiaYTestsUnitarios from "./testing/estrategia-y-tests-unitarios/leccion.mdx";
+import TestingLibraryYTestsAsincronos from "./testing/testing-library-y-tests-asincronos/leccion.mdx";
+import MswYE2eConPlaywright from "./testing/msw-y-e2e-con-playwright/leccion.mdx";
+import TestsDeAccesibilidadYTdd from "./testing/tests-de-accesibilidad-y-tdd/leccion.mdx";
+import MedirYEvitarRenders from "./performance/medir-y-evitar-renders/leccion.mdx";
+import CoreWebVitalsYRecursos from "./performance/core-web-vitals-y-recursos/leccion.mdx";
+import BundleYVirtualizacion from "./performance/bundle-y-virtualizacion/leccion.mdx";
+import TablasComplejasYResponsividad from "./performance/tablas-complejas-y-responsividad/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -170,6 +191,27 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "routing/loaders-actions-y-rutas-protegidas": () => <LoadersActionsYRutasProtegidas />,
   "routing/search-params-y-tanstack-router": () => <SearchParamsYTanstackRouter />,
   "routing/code-splitting-por-ruta": () => <CodeSplittingPorRuta />,
+  "estado-del-servidor/estado-del-servidor-y-queries": () => <EstadoDelServidorYQueries />,
+  "estado-del-servidor/cache-y-mutaciones": () => <CacheYMutaciones />,
+  "estado-del-servidor/updates-optimistas-y-paginacion": () => <UpdatesOptimistasYPaginacion />,
+  "estado-del-servidor/prefetch-suspense-y-ssr": () => <PrefetchSuspenseYSsr />,
+  "estado-del-servidor/rest-graphql-y-trpc": () => <RestGraphqlYTrpc />,
+  "estado-del-cliente/cuando-usar-una-libreria-y-zustand": () => <CuandoUsarUnaLibreriaYZustand />,
+  "estado-del-cliente/redux-toolkit-y-rtk-query": () => <ReduxToolkitYRtkQuery />,
+  "estado-del-cliente/jotai-y-estado-en-la-url": () => <JotaiYEstadoEnLaUrl />,
+  "estado-del-cliente/maquinas-de-estado": () => <MaquinasDeEstado />,
+  "formularios/react-hook-form-y-zod": () => <ReactHookFormYZod />,
+  "formularios/campos-dinamicos-y-tanstack-form": () => <CamposDinamicosYTanstackForm />,
+  "formularios/formularios-con-actions-y-uploads": () => <FormulariosConActionsYUploads />,
+  "formularios/ux-y-accesibilidad-de-formularios": () => <UxYAccesibilidadDeFormularios />,
+  "testing/estrategia-y-tests-unitarios": () => <EstrategiaYTestsUnitarios />,
+  "testing/testing-library-y-tests-asincronos": () => <TestingLibraryYTestsAsincronos />,
+  "testing/msw-y-e2e-con-playwright": () => <MswYE2eConPlaywright />,
+  "testing/tests-de-accesibilidad-y-tdd": () => <TestsDeAccesibilidadYTdd />,
+  "performance/medir-y-evitar-renders": () => <MedirYEvitarRenders />,
+  "performance/core-web-vitals-y-recursos": () => <CoreWebVitalsYRecursos />,
+  "performance/bundle-y-virtualizacion": () => <BundleYVirtualizacion />,
+  "performance/tablas-complejas-y-responsividad": () => <TablasComplejasYResponsividad />,
   "web-y-herramientas/http-y-el-navegador": () => <HttpYElNavegador />,
   "web-y-herramientas/devtools-y-terminal": () => <DevtoolsYTerminal />,
   "web-y-herramientas/git-y-github": () => <GitYGithub />,

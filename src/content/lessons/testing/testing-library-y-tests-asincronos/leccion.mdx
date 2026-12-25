@@ -1,0 +1,360 @@
+## Un test en verde que no detectó nada
+
+El miércoles te asignan este ticket:
+
+> **#1207 — "No se puede invitar a nadie con el teclado".** Desde el último refactor, el botón
+> «Invitar» del panel de equipo no responde al tabulador ni a la tecla Enter. Con el ratón
+> funciona. Además, el test que cubre la invitación **falla de vez en cuando en CI** sin que nadie
+> haya tocado nada. Y lo peor: cuando el botón estaba roto del todo, **el test estaba en verde**.
+
+Abres la prueba y encuentras algo que has visto cien veces:
+
+```jsx
+test("invita a un correo", () => {
+  const { container } = render(<InviteForm />);
+  fireEvent.change(container.querySelector(".email-input"), { target: { value: "ana@dev.test" } });
+  fireEvent.click(container.querySelector("[data-testid='invitar']"));
+  expect(container.querySelector(".msg").textContent).toBe("Invitación enviada");
+});
+```
+
+Y el componente, tras el refactor:
+
+```jsx
+<div className="btn" data-testid="invitar" onClick={invitar}>Invitar</div>
+```
+
+Un `div` con `onClick` no recibe el foco con el tabulador ni se activa con Enter. La prueba no se
+inmuta: `fireEvent.click` lo pulsa igual. Y el mensaje «Invitación enviada» llega tras una
+petición, de ahí que a veces la comprobación llegue antes que él.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué tiene que hacer un test para fallar cuando un usuario **no** puede usar el control?
+2. ¿Qué consulta eliges y por qué `getByRole` va primero y `getByTestId` el último?
+3. ¿Qué diferencia hay entre `getBy`, `queryBy` y `findBy`, y por qué un test puede pasar siempre?
+4. ¿Cómo pruebas un hook que no tiene pantalla?
+
+---
+
+## Por qué «testear como un usuario»
+
+Durante años, una forma habitual de probar componentes era mirar dentro: instancias, estado
+interno, nombres de clases. Esas pruebas se rompen al refactorizar aunque el comportamiento no
+cambie, y siguen en verde cuando el comportamiento se rompe pero la estructura interna no. El
+principio rector de **Testing Library** va en dirección contraria y es una sola frase:
+
+> «Cuanto más se parezcan tus pruebas a la forma en que se usa tu software, más confianza pueden
+> darte.»
+
+(Es la traducción de la frase de su documentación oficial, *guiding principles*.) De ahí salen sus
+reglas: trabajar con nodos del DOM en vez de instancias de componentes, y buscar los elementos
+**como los encontraría una persona** o una tecnología de asistencia: por su rol, su etiqueta, su
+texto.
+
+Para situarlo: **DOM Testing Library** aporta las consultas y las utilidades asíncronas;
+**React Testing Library** añade `render`, `renderHook` y `act` de React; **user-event** simula
+interacciones humanas; y **jest-dom** añade aserciones como `toBeInTheDocument`. Todo corre sobre
+un test runner (aquí, Vitest) en un entorno que emula el navegador, como **jsdom** o happy-dom.
+
+<Callout type="nota">
+
+jsdom es, según su README, una implementación en JavaScript pura de muchos estándares web que
+pretende emular lo bastante de un navegador para probar código: **no hace layout ni renderizado**. Por eso un test de
+componentes no puede decirte si un botón está tapado por otro ni cuánto mide. Esa es la zona de
+los tests E2E en un navegador real, de la siguiente lección.
+
+</Callout>
+
+## El cliente misterioso
+
+Para toda la lección usarás una imagen: tu test es un **cliente misterioso** que entra en tu
+tienda. Tiene dos reglas.
+
+- **Solo puede usar lo que hay en el escaparate:** lo que se ve y lo que anuncia un lector de
+  pantalla (roles, etiquetas, textos). No puede mirar la trastienda (clases CSS, estado interno).
+- **Se comporta como un cliente:** pulsa, teclea, espera. Y tiene **paciencia limitada**: si lo
+  que busca no aparece en un tiempo razonable, se queja.
+
+Si el test es un buen cliente misterioso, un botón que no se puede usar es un botón que no encuentra.
+
+## Capa 1: consultas por rol
+
+Cada elemento accesible tiene un **rol** (`button`, `link`, `textbox`, `heading`…) y un **nombre
+accesible** (su texto, su `aria-label`, su etiqueta). `getByRole` busca por esos dos datos.
+
+```jsx
+import { render, screen } from "@testing-library/react";
+
+render(<InviteForm />);
+
+screen.getByRole("button", { name: "Invitar" });    // <button>Invitar</button>
+screen.getByRole("textbox", { name: "Correo" });    // <label>Correo<input /></label>
+screen.getByRole("heading", { level: 2 });           // <h2>…</h2>
+```
+
+Un `<button>` tiene rol `button` sin que lo escribas; un `<div onClick>` no tiene ninguno. En el
+ticket, tras el refactor, esta consulta fallaría con un mensaje como *«Unable to find an
+accessible element with the role "button"»*, seguido de la lista de roles que sí existen en la
+página. **Ese fallo es la prueba haciendo su trabajo**.
+
+<AntesDeSeguir>
+
+Con el `<div className="btn" data-testid="invitar">Invitar</div>` del ticket: ¿qué hace
+`getByTestId("invitar")` y qué hace `getByRole("button", { name: "Invitar" })`?
+
+<Respuesta>
+
+`getByTestId` encuentra el `div` (busca el atributo `data-testid`) y el test sigue en verde. 
+`getByRole("button", …)` lanza un error porque el `div` no tiene rol de botón.
+
+La guía de consultas de Testing Library las ordena a propósito: primero las que ven lo que ve el
+usuario (`getByRole`, `getByLabelText`, `getByPlaceholderText`, `getByText`, `getByDisplayValue`),
+luego las semánticas (`getByAltText`, `getByTitle`) y **al final** `getByTestId`, que no se parece
+nada a cómo usa la página una persona. La documentación dice que `getByRole` «debería ser tu
+primera opción para casi todo».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtl-div-onclick-no-es-boton" />
+
+### Tres consultas con tres comportamientos
+
+Toda consulta viene en tres sabores, y confundirlos es la causa de muchos tests inútiles:
+
+| Variante | Si hay 1 | Si hay 0 | Si hay más de 1 | ¿Espera? |
+| --- | --- | --- | --- | --- |
+| `getBy…` | lo devuelve | **lanza** | lanza | no |
+| `queryBy…` | lo devuelve | devuelve **`null`** | lanza | no |
+| `findBy…` | lo devuelve (promesa) | rechaza tras el tiempo límite | rechaza | **sí** |
+
+(Con `All` en el nombre, `getAllBy…`/`queryAllBy…`/`findAllBy…` devuelven listas y no se quejan
+de los múltiples.) Usa `getBy` cuando el elemento **debe** estar, `queryBy` solo para comprobar que
+**no** está, y `findBy` cuando va a **aparecer**.
+
+Un detalle de `getByText` y compañía: con un string, el texto debe coincidir **completo**.
+
+<Pregunta id="rtl-gettext-coincidencia-exacta" />
+
+<Pregunta id="rtl-contrato-consultas" />
+
+## Capa 2: interactuar como un cliente
+
+`fireEvent` dispara **un** evento del DOM sobre un nodo. `user-event` simula la interacción
+completa: al teclear, por cada carácter emite los eventos de teclado y de entrada que haría un
+navegador; al pulsar, comprueba antes que el elemento sea interactuable (visible, no deshabilitado,
+con `pointer-events` permitidos).
+
+```jsx
+import userEvent from "@testing-library/user-event";
+
+test("invita a un correo", async () => {
+  const user = userEvent.setup();       // antes de renderizar
+  render(<InviteForm />);
+
+  await user.type(screen.getByRole("textbox", { name: "Correo" }), "ana@dev.test");
+  await user.click(screen.getByRole("button", { name: "Invitar" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Invitación enviada");
+});
+```
+
+Dos cosas a no olvidar: la documentación recomienda llamar a `userEvent.setup()` **antes** de
+renderizar, y los métodos de la instancia devuelven promesas, así que **se esperan con `await`**.
+Si no, la acción se ejecuta después de tu siguiente línea (lo comprobé: un `user.click` sin `await`
+no ha llamado todavía al manejador cuando se ejecuta el `expect` siguiente).
+
+<Pregunta id="rtl-type-vs-fireevent" />
+
+<Pregunta id="rtl-pointer-events-none" />
+
+<Callout type="cuidado">
+
+Un test que usa `fireEvent` sobre un botón con `pointer-events: none` pasa; un usuario no puede
+pulsarlo. No hace falta prohibir `fireEvent`, pero para flujos de usuario prefiere `user-event`:
+se acerca a lo que hace la persona y avisa cuando esa persona no podría hacerlo.
+
+</Callout>
+
+### Montar y limpiar
+
+`render` monta tu componente en un `div` que añade a `document.body` y devuelve consultas, aunque lo
+normal es usar `screen`, que consulta todo el `body`. Los árboles se desmontan solos tras cada
+prueba **si el framework ofrece un `afterEach` global**. En Vitest eso significa activar
+`globals: true` en la configuración, o llamar a `cleanup` desde un `afterEach` tuyo.
+
+```ts
+// vitest.config.ts
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    environment: "jsdom",       // emula el navegador
+    globals: true,              // activa la limpieza automática
+    setupFiles: ["./vitest.setup.ts"],  // import "@testing-library/jest-dom/vitest";
+  },
+});
+```
+
+<Pregunta id="rtl-cleanup-sin-globals" />
+
+Con esto ya puedes escribir la primera parte del arreglo del ticket: un formulario que se pueda
+probar «como un cliente». Pero antes, un ejercicio con las consultas.
+
+<Ejercicio id="rtl-consultas-por-rol" />
+
+<Ejercicio id="rtl-formulario-accesible" />
+
+## Capa 3: la paciencia del cliente
+
+El mensaje «Invitación enviada» aparece tras una petición. Un cliente que consulta el escaparate
+**una sola vez** y se marcha no lo ve; uno que espera un poco, sí. `waitFor` y `findBy` son la
+paciencia del cliente misterioso.
+
+```jsx
+// getBy mira una vez: falla si todavía no hay datos
+screen.getByRole("listitem");
+
+// findBy espera: getBy + waitFor
+expect(await screen.findByRole("listitem")).toHaveTextContent("Ana");
+
+// waitFor: espera a que una aserción deje de lanzar
+await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+```
+
+Según la documentación oficial, `waitFor` ejecuta el callback de inmediato y, mientras lance,
+lo repite con un intervalo de **50 ms** y un tiempo límite de **1000 ms** por defecto (se pueden
+cambiar), y además se reevalúa cuando el DOM cambia gracias a un `MutationObserver`. `findBy*` es
+`getBy*` envuelto en `waitFor`. Y la regla central, que trae más sorpresas de las que parece:
+
+> `waitFor` reintenta cuando el callback **lanza**. Si devuelve algo (incluso `false`), se cumple.
+
+<AntesDeSeguir>
+
+¿Qué hace `await waitFor(() => false)`: espera hasta agotar el tiempo, o se cumple de inmediato?
+
+<Respuesta>
+
+Se cumple de inmediato (lo comprobé con la versión instalada: tardó menos de 40 ms). El callback no
+lanzó, así que no hay nada que reintentar. Para esperar a una condición, conviértela en una
+aserción: `await waitFor(() => expect(valor).toBe(true))`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="async-findby-vs-getby" />
+
+<Pregunta id="async-waitfor-solo-reintenta-si-lanza" />
+
+### Reglas para no escribir tests tramposos
+
+- **La acción, fuera; la aserción, dentro.** El callback puede ejecutarse muchas veces. Un clic o
+  una escritura dentro se repite en cada intento.
+- **Una aserción que no espera no prueba lo asíncrono.** `expect(queryByText("X")).not.toBeInTheDocument()`
+  pasa en el instante cero sin importar qué ocurra 30 ms después.
+- **Si algo asíncrono ocurre, hay que esperar a que ocurra** (con `findBy*` o `waitFor`) antes de
+  asegurar nada sobre el resultado.
+- **Si el aviso dice «not wrapped in act(...)»**, un estado de React cambió fuera del control de la
+  prueba (lo reproduje con un `setState` lanzado a mano fuera de `act`): espera a ese cambio con
+  `findBy`/`waitFor`, que sí lo envuelven.
+
+<Pregunta id="async-falso-positivo-ausencia" />
+
+<Pregunta id="async-waitfor-sin-efectos" />
+
+Con esto puedes escribir el segundo arreglo: esperar de verdad al mensaje. Para entender cómo se
+reintenta, construye tu propio `waitFor`.
+
+<Ejercicio id="async-wait-for" />
+
+## Capa 4: probar un hook sin pantalla
+
+El hook que carga la lista de invitados no tiene interfaz. Hay dos formas de probarlo:
+**a través de un componente que lo use** (lo más parecido a cómo se usa) o con **`renderHook`**, que
+monta un componente de prueba que lo ejecuta y te da `result.current`: el último valor que ha
+devuelto el hook. Además, `initialProps` da los props de la primera llamada, `rerender(props)` lo vuelve a ejecutar con otros
+props y `act` envuelve los cambios de estado.
+
+```jsx
+import { renderHook, act } from "@testing-library/react";
+
+test("incrementa", () => {
+  const { result } = renderHook(() => useCounter(0));
+  act(() => result.current.inc());
+  expect(result.current.c).toBe(1);
+});
+```
+
+`result.current` es una referencia que se actualiza en cada render: **léela después de actuar**,
+no la desestructures antes.
+
+<Pregunta id="async-renderhook-result-current" />
+
+Y un hook con una petición se prueba con las mismas ideas: controlas cuándo se resuelve la
+promesa y compruebas cada estado intermedio.
+
+<Ejercicio id="async-render-hook" />
+
+<Profundiza titulo="¿Y happy-dom en vez de jsdom?">
+
+Vitest incluye varios entornos: `node` (por defecto), `jsdom`, `happy-dom` y `edge-runtime`. Según
+su documentación, `happy-dom` es más rápido pero le faltan algunas APIs. Se elige por proyecto con
+la opción `environment`, o por archivo con un comentario `// @vitest-environment jsdom` al
+principio. Ninguno de los dos calcula layout, así que la elección no cambia lo que ninguna de las
+dos puede probar.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvamos al #1207 con las cuatro preguntas.
+
+**1. ¿Cuándo falla un test si el usuario no puede usar el control?** Cuando lo busca por lo que el
+usuario percibe: `getByRole("button", { name: "Invitar" })`. El `div` no tenía rol de botón, así que
+la prueba habría fallado en el momento del refactor. Y se corrige el componente a un `<button
+type="submit">` dentro de un `<form>`, que además recibe el foco y responde a Enter sin código extra.
+
+**2. ¿Qué consulta elegir?** `getByRole` con nombre cuando el elemento tiene rol; `getByLabelText`
+para campos de formulario; `getByText` para contenido; `getByTestId` solo cuando nada de lo
+anterior sirve.
+
+**3. ¿`getBy`, `queryBy` o `findBy`?** El mensaje aparece tras una petición, así que se espera con
+`await screen.findByRole("status")`; `queryBy` queda para afirmar ausencias una vez que ya has
+esperado a algo que sí ocurre. Y la intermitencia en CI era una aserción que no esperaba.
+
+**4. ¿Cómo se prueba un hook?** Con `renderHook`, leyendo `result.current` después de cada `act`.
+
+Así queda la prueba arreglada:
+
+```jsx
+test("invita a un correo", async () => {
+  const user = userEvent.setup();
+  render(<InviteForm />);
+
+  await user.type(screen.getByLabelText("Correo"), "ana@dev.test");
+  await user.click(screen.getByRole("button", { name: "Invitar" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Invitación enviada");
+});
+```
+
+---
+
+## Lo que ahora puedes explicar
+
+Si mañana alguien dice «el test está en verde, así que funciona», sabrás preguntar cuánto se parece
+ese test a un usuario: si busca por rol o por clase, si pulsa con `user-event` o dispara eventos
+sueltos, si espera a lo asíncrono o consulta una vez. Sabes qué diferencia hay entre `getBy`,
+`queryBy` y `findBy`, por qué `waitFor` solo reintenta cuando lanza, y por qué las acciones no
+pertenecen a su callback.
+
+Pero fíjate en lo que el test del ticket sigue haciendo mal: depende de una petición **real**
+que en CI es lenta, a veces falla y no controlas. Las pruebas de componentes no deberían hablar con
+la red de verdad ni sustituir `fetch` a mano en cada archivo. En la siguiente lección verás **MSW**,
+que simula el servidor a nivel de petición, y **Playwright**, que prueba el flujo completo en un
+navegador real, ahí donde jsdom no llega.

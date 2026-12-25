@@ -1,0 +1,521 @@
+## Verde en tu portátil, rojo para tus usuarios
+
+Es jueves y entra un ticket del equipo de marketing:
+
+> **#2210 — "La landing de Cursos va lenta y el botón se mueve".** En PageSpeed Insights, la pestaña
+> de usuarios reales sale en rojo o ámbar en las tres métricas de Web Vitals. Y hay quejas de que el
+> botón «Comprar» salta justo cuando lo tocan. Nosotros la abrimos en local y va bien.
+
+Abres el componente de la cabecera de la landing:
+
+```tsx
+export function Hero() {
+  const [banner, setBanner] = useState<Banner | null>(null);
+
+  useEffect(() => {
+    fetch("/api/banner").then((r) => r.json()).then(setBanner);
+  }, []);
+
+  return (
+    <section>
+      <h1>Aprende React</h1>
+      {banner && <img src={banner.src} alt={banner.alt} loading="lazy" />}
+      <a href="/comprar">Comprar</a>
+    </section>
+  );
+}
+```
+
+Y en el CSS global, una fuente de pago que se descarga en cuanto el navegador se entera de que existe:
+
+```css
+@font-face {
+  font-family: "Marca";
+  src: url("/fuentes/marca.woff2") format("woff2");
+}
+body { font-family: "Marca", sans-serif; }
+```
+
+Nada de esto «falla». Y aun así, cuatro preguntas que esta lección va a contestar:
+
+1. ¿Qué miden exactamente **LCP**, **INP** y **CLS**, y qué número separa «bueno» de «malo»?
+2. ¿Por qué Lighthouse en tu máquina sale verde y los usuarios dicen otra cosa? ¿Qué es **laboratorio** y qué es **campo**?
+3. ¿Por qué salta el botón «Comprar»?
+4. ¿Qué haces con la **imagen** y la **fuente** para adelantar el LCP sin romper el CLS?
+
+---
+
+## De dónde vienen estas métricas
+
+Durante años se midió «el tiempo de carga» con un único evento, `load`, que dice poco: una página puede
+disparar `load` muy pronto y seguir en blanco, o tardar y mostrar lo importante enseguida. Las
+**Web Vitals** son un conjunto de métricas que intentan medir lo que percibe la persona, y web.dev
+las agrupa en tres preguntas: ¿cuándo se ve lo principal (**LCP**, Largest Contentful Paint)?, ¿responde
+cuando interactúo (**INP**, Interaction to Next Paint)? y ¿se queda quieto lo que veo (**CLS**,
+Cumulative Layout Shift)?
+
+Las métricas han cambiado con el tiempo. web.dev describe INP como el sucesor de First Input Delay (FID),
+y CLS se recalcula desde 2021 por «ventanas de sesión» (lo verás en la capa 2) para ser más justo con las
+páginas que permanecen abiertas mucho rato. Las definiciones y los umbrales de esta lección son los que
+publica web.dev al revisarla; si un día cambian, los números de esta lección tendrán que cambiar.
+
+## Una mesa en un restaurante
+
+Para recordar qué mide cada una, piensa en una comida:
+
+- **LCP** es cuándo llega **el plato principal**. Da igual que el pan llegue antes: lo que miras es cuánto
+  esperas por lo que has venido a comer.
+- **INP** es cuánto tarda **el camarero en reaccionar** cuando levantas la mano: desde el gesto hasta que
+  ves que ha pasado algo.
+- **CLS** es que **no te cambien la mesa de sitio** mientras comes: los platos no deben moverse bajo tus
+  manos justo cuando ibas a cogerlos.
+
+La imagen tiene un límite: en un restaurante el plato principal es uno; en una página, el «elemento más
+grande» puede cambiar mientras carga, como verás. Úsala para recordar qué mide cada métrica, no su
+algoritmo.
+
+---
+
+## Capa 1: LCP, el plato principal
+
+web.dev define LCP como el tiempo de renderizado de la imagen, el bloque de texto o el vídeo **más grande
+visible en el viewport**, contado desde que el usuario empezó a navegar a la página. Cuentan los `<img>`, los
+`<image>` de un SVG, los `<video>`, los elementos con una imagen de
+fondo cargada con `url()` (no un degradado) y los bloques con texto. Solo cuenta lo visible: lo que queda
+fuera del viewport o recortado por `overflow` no suma al tamaño.
+
+Umbrales de web.dev, evaluados en el **percentil 75** de las cargas y por separado en móvil y escritorio:
+
+| LCP | Valoración |
+| --- | --- |
+| 2,5 s o menos | bueno |
+| entre 2,5 s y 4 s | necesita mejorar |
+| más de 4 s | malo |
+
+Lo que más confunde es que **el LCP cambia mientras la página carga**. Registré las entradas de un
+`PerformanceObserver` de tipo `largest-contentful-paint` en Chromium con una imagen servida con retraso:
+llegaron dos entradas, primero el `<h1>` y después la imagen. Cada vez que aparece un
+elemento mayor, el navegador emite una entrada nueva y web.dev dice que hay que quedarse con la **más
+reciente**; el navegador deja de emitir cuando el usuario interactúa (toca, hace scroll, pulsa una tecla).
+
+<Pregunta id="wv-lcp-candidatos" />
+
+### Las cuatro partes del LCP
+
+Cuando un LCP es lento, la pregunta útil es **dónde** se pierde el tiempo. web.dev lo parte en cuatro
+subpartes y da una distribución orientativa: unos **40 %** de tiempo hasta el primer byte (TTFB), menos del
+**10 %** de retraso de carga del recurso, unos **40 %** de duración de la carga y menos del **10 %** de
+retraso de renderizado del elemento. Son proporciones, no milisegundos: el propio artículo avisa de que las
+subpartes solo tienen sentido relativas entre sí.
+
+Para una imagen, eso apunta a cuatro palancas: un servidor que responda pronto, que el navegador **descubra**
+la imagen cuanto antes (retraso de carga), que **pese poco** (duración) y que nada bloquee pintarla (retraso
+de renderizado). Tu `Hero` falla en la segunda: la imagen solo se descubre después de descargar el JavaScript,
+hidratar, ejecutar el `useEffect` y recibir la respuesta de `/api/banner`.
+
+<Callout type="clave">
+
+El navegador no puede pedir lo que no ve. Si el elemento LCP no está en el HTML inicial, la descarga empieza
+después de todo el trabajo previo. web.dev lo resume: el recurso LCP debe ser **descubrible desde el HTML**.
+
+</Callout>
+
+---
+
+## Capa 2: CLS, que no te muevan la mesa
+
+Un **desplazamiento de diseño** (*layout shift*) ocurre cuando un elemento visible cambia de posición entre
+dos fotogramas. Su puntuación es:
+
+```
+puntuación = fracción de impacto × fracción de distancia
+```
+
+- **Fracción de impacto**: el área visible conjunta que ocupan los elementos inestables en el fotograma
+  anterior y en el actual, entre el área del viewport.
+- **Fracción de distancia**: la mayor distancia (horizontal o vertical) que se movió un elemento inestable,
+  entre la dimensión **mayor** del viewport.
+
+Predice antes de ver el resultado:
+
+<AntesDeSeguir>
+
+Un bloque de 400 × 200 px empieza a 100 px del borde superior de un viewport de 400 × 800 px y un banner insertado
+arriba lo empuja 120 px. ¿Cuánto vale el desplazamiento?
+
+<Respuesta>
+
+La unión de las dos posiciones cubre de la fila 100 a la 420 (320 px de alto) y 400 de ancho: 128 000 px² entre
+320 000 de viewport, **0,4**. La distancia es 120 / 800 = **0,15**. El producto es **0,06**.
+
+Lo comprobé en Chromium: un bloque con esa geometría produjo una entrada `layout-shift` con `value` 0,06, y
+otro de 200 × 100 empujado 50 px, 0,005859375 (que sale de 0,09375 × 0,0625).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="wv-formula-cls" />
+
+### Ventanas de sesión y entradas del usuario
+
+El CLS de una página no es la suma de todos los desplazamientos de su vida. Según web.dev, es **el mayor
+estallido** de puntuaciones: los desplazamientos se agrupan en *ventanas de sesión* que siguen abiertas
+mientras haya **menos de 1 s** entre un desplazamiento y el siguiente, con un máximo de **5 s** por ventana, y el CLS
+es la ventana mayor. Este cambio llegó en 2021 y se hizo para no castigar a las páginas que se quedan abiertas
+horas (una suma sin límite solo podría crecer).
+
+Un desplazamiento tras una entrada del usuario no se cuenta como «inesperado»: los que ocurren en los 500 ms
+siguientes a un toque, un clic o una tecla llevan `hadRecentInput` y se excluyen. Esto vale para entradas
+discretas, no para scroll, arrastres o zoom con pellizco.
+
+<Pregunta id="wv-cls-ventanas" />
+
+### Qué mueve el CLS
+
+web.dev apunta tres causas habituales: **imágenes o vídeos sin dimensiones**, **fuentes** que se pintan más
+grandes o más pequeñas que la fuente de reserva y **anuncios o widgets de terceros** que se redimensionan al
+cargar. Y su receta para imágenes es una frase: incluye siempre `width` y `height` (o reserva el hueco con
+`aspect-ratio`).
+
+Tu `Hero` combina dos de las tres: una imagen sin dimensiones que aparece tras un `fetch`, justo encima del
+botón «Comprar». Lo reproduje: una página con una imagen de 800 × 400 que llega 600 ms tarde, sin `width` ni `height`,
+y un párrafo debajo. En Chromium el observador de `layout-shift` registró un desplazamiento de **0,0195**.
+Con `width="800" height="400"`: ningún desplazamiento y CLS 0.
+
+<Pregunta id="wv-img-dimensiones" />
+
+<Callout type="nota">
+
+`width` y `height` no fijan el tamaño con el que se pinta (eso lo decide el CSS), solo dan la **proporción** con
+la que el navegador reserva el hueco. La documentación de `next/image` lo expresa igual: sirven para inferir
+la relación de aspecto y evitar el desplazamiento durante la carga. Si el CSS hace la imagen fluida, añade
+`max-width: 100%; height: auto`.
+
+</Callout>
+
+---
+
+## Capa 3: INP, el camarero atento
+
+INP evalúa la capacidad de respuesta **de toda la visita**: registra la latencia de las interacciones y
+devuelve un único valor. Cuentan los **clics**, los **toques** y las **pulsaciones de tecla**; no cuentan el
+hover, el zoom ni el scroll. Umbrales (percentil 75 de campo):
+
+| INP | Valoración |
+| --- | --- |
+| 200 ms o menos | bueno |
+| entre 200 ms y 500 ms | necesita mejorar |
+| más de 500 ms | malo |
+
+Cada interacción tiene tres fases: el **retraso de entrada** (hasta que se atiende algún callback), la **duración
+del procesamiento** (todos los callbacks) y el **retraso de presentación** (hasta que se muestra el fotograma). La
+latencia es la suma, y por eso un handler rapidísimo puede dar un INP malo si el hilo estaba ocupado antes o si
+el render posterior es enorme. Es el mismo modelo del event loop que viste en la lección de asincronía: una tarea
+larga bloquea clics y pintado.
+
+<Pregunta id="wv-inp-fases" />
+
+### De muchas interacciones, un número
+
+Una visita puede tener decenas de interacciones y el INP es una sola cifra. Normalmente es **la peor**, pero en
+páginas con muchas se ignora una de las más lentas por cada 50 interacciones. La librería `web-vitals`
+(6.2.3) lo implementa guardando las 10 más largas y eligiendo el índice
+`min(longitud - 1, floor(interacciones / 50))`. Compruébalo con números:
+
+<Pregunta id="wv-inp-valor" />
+
+<Callout type="cuidado">
+
+Ninguna medida de laboratorio produce un INP real: depende de **qué hace el usuario y cuándo**. Para mejorarlo
+verás en el módulo las transiciones de React y el trabajo diferido (la lección de UI responsiva); aquí lo
+importante es saber leerlo.
+
+</Callout>
+
+---
+
+## Capa 4: laboratorio y campo
+
+web.dev distingue dos tipos de datos. Los de **laboratorio** salen de cargar la página en un entorno controlado
+(Lighthouse es la herramienta habitual): un dispositivo, una red, una ubicación, repetibles. Los de **campo**
+vienen de usuarios reales: CrUX, el informe de Chrome, los agrega en una ventana de 28 días y es una
+distribución, de la que se usa el percentil 75. web.dev recomienda priorizar el campo, porque refleja lo que
+viven las personas, y usar el laboratorio para **depurar**.
+
+Por qué difieren: el laboratorio elige un solo elemento LCP y un caché frío, mientras que los usuarios ven
+distintos elementos (pantallas, personalización, pruebas A/B), vuelven con caché o desde la caché adelante-atrás
+y siguen interactuando y haciendo scroll, de modo que el CLS sigue acumulándose. Y el INP es el caso extremo:
+el laboratorio no sabe cuándo interactuará un usuario. El TBT (*Total Blocking Time*) es un sustituto de
+laboratorio para el bloqueo del hilo durante la carga, y una página puede tener buen TBT y mal INP.
+
+Ejecuté **Lighthouse 13.9.1** (perfil móvil por defecto, el que simula una conexión lenta) contra dos páginas
+locales que solo se diferencian en `width`/`height` de la imagen. Sin ellas, el CLS salió 0,004; con ellas, 0.
+Tres lecciones: **(1)** el CLS de la misma página fue 0,004 en Lighthouse y 0,0195 con mi observador sin
+simulación de red: el laboratorio depende de cómo lo configures. **(2)** Las demás cifras (puntuación, TBT) variaron
+entre dos páginas **sin diferencias de JavaScript**: es ruido, y por eso un solo run no demuestra nada, y por eso aquí
+no las damos. **(3)** El informe de Lighthouse no incluye ninguna auditoría de INP.
+
+<Callout type="cuidado">
+
+Qué se midió aquí y qué no. Todo se ejecutó en el sandbox del curso: Chromium headless contra un servidor
+local, sin red real ni hardware de usuario. Sirve para comprobar **presencia o ausencia** (hay desplazamiento o
+no), **orden** (qué petición va antes) y **recuentos** (cuántas peticiones). Los milisegundos absolutos no son
+representativos de ningún usuario, y esta lección **no** da cifras de rendimiento: solo reglas de la
+documentación y lo que se pudo ejecutar.
+
+</Callout>
+
+<Pregunta id="wv-lab-vs-campo" />
+
+<Pregunta id="wv-umbrales-p75" />
+
+<Profundiza titulo="¿por qué el percentil 75?">
+
+web.dev explica que evalúa cada métrica en el percentil 75 de las cargas de página: un sitio es «bueno» para una
+métrica cuando al menos el 75 % de las cargas cumplen el umbral. Es un equilibrio entre ignorar los extremos y no
+esconder a una cuarta parte de los usuarios. Fíjate en lo que implica para tu `Hero`: una media de 2 s no
+significa que el LCP sea bueno si la cola larga de móviles lentos hace que el percentil 75 supere 2,5 s. Por eso
+el ejercicio calcula percentiles y no medias.
+
+</Profundiza>
+
+---
+
+## Capa 5: imágenes
+
+Si el elemento LCP suele ser una imagen y las imágenes mueven el CLS, hay que tratarlas con cuidado.
+
+### Formato y tamaño
+
+Según web.dev, para fotos y capturas se usa **JPEG, WebP con pérdida o AVIF**: WebP y AVIF suelen comprimir
+mejor que los formatos antiguos y funcionan en todos los navegadores modernos (con un JPEG o PNG de reserva para
+los demás). Los **SVG** son para logos, iconos y texto (nítidos a cualquier resolución, pero inadecuados para
+fotos), **PNG** para detalle sin pérdida (con un peso muy superior) y, en lugar de un GIF animado, un
+`<video>`. El artículo no da porcentajes de ahorro, así que aquí tampoco los damos: se mide con **tus**
+imágenes.
+
+El peso también depende de **cuántos píxeles envías**. `srcset` con descriptores `w` indica los archivos
+disponibles y sus anchuras reales, y `sizes` dice cuánto ocupará la imagen en la página según condiciones de
+medios; con eso el navegador elige. La regla de MDN: se toma la primera condición de `sizes` que se cumple, y se
+carga el candidato del `srcset` con ese tamaño o, si no hay exacto, el **primero mayor**. Los huecos en `sizes`
+no admiten porcentajes. Se midió en Chromium con tres candidatos (480w, 800w y 1600w) y
+`sizes="(width <= 600px) 480px, 800px"`:
+
+| Pantalla (ancho CSS × densidad) | Archivo elegido |
+| --- | --- |
+| 480 × 1 | 480w |
+| 480 × 2 | 1600w |
+| 1000 × 1 | 800w |
+| 1000 × 2 | 1600w |
+
+La segunda fila es la sorpresa: el hueco es de 480 px, pero con densidad 2 el navegador necesita 960 píxeles
+reales y el primer archivo que los alcanza es el de 1600. La elección final, además, es del navegador: el
+`srcset` le ofrece opciones, no le da órdenes.
+
+<Pregunta id="wv-srcset-sizes" />
+
+`<picture>` sirve para dirección de arte (otra imagen según el medio, con una `<img>` obligatoria al final como
+valor por defecto); MDN pide no mezclar `media` en `<picture>` con condiciones en `sizes`.
+
+### Carga perezosa, prioridad y descubrimiento
+
+`loading="lazy"` difiere la carga de lo que está fuera de pantalla hasta que el usuario se acerca (MDN). Funciona
+en `<img>` e `<iframe>` y también en vídeo y audio. Predice lo que ocurre con una página de 40 imágenes en un
+viewport de 700 px de alto:
+
+<AntesDeSeguir>
+
+¿Cuántas imágenes se descargan al cargar una página con 40 `<img width height>` apiladas, con `loading="eager"`
+frente a `loading="lazy"`?
+
+<Respuesta>
+
+Con `eager`, las **40**. Con `lazy`, **9** en mi medición (Chromium, viewport de 700 px, localhost): las
+visibles y las próximas, no las 40. El número exacto depende de la distancia a la que el navegador decide
+empezar a cargar (la documentación de Next habla de «una distancia calculada»), así que no lo tomes como regla:
+la regla es que lo lejano no se pide. Las imágenes llevaban `width` y `height`; sin ellas, al llegar cambiarían
+de tamaño y moverían la página.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Dos consecuencias. **Primera:** la perezosa es para lo que está **debajo del pliegue**. web.dev es tajante con
+la imagen LCP: «Never lazy-load your LCP image» (nunca cargues en diferido tu imagen LCP). En mi laboratorio
+local, una imagen visible con `lazy` llegó casi al mismo tiempo que con `eager`; no lo uses como excusa, porque
+sin red real no se nota lo que la documentación advierte. **Segunda:** al contrario, a la imagen que probablemente
+sea el LCP se le puede subir la prioridad con `fetchpriority="high"`. web.dev explica que las imágenes empiezan
+con prioridad baja y se suben a alta en el layout si están en el viewport; con el atributo, empiezan alto. En
+su ejemplo de Google Flights, el LCP pasó de 2,6 s a 1,9 s: un caso de ese sitio, no una promesa.
+
+Y recuerda lo que dijimos antes: nada de esto sirve si la imagen no está en el HTML. En el laboratorio, la misma
+imagen con la misma espera tuvo un LCP claramente más tardío cuando la insertaba un script que cuando estaba en el
+HTML: el segundo descubre la imagen tras descargar y ejecutar el JavaScript. (Sin cifras: los milisegundos del
+sandbox no son representativos.)
+
+<Pregunta id="wv-lcp-descubrimiento" />
+
+### En React y Next
+
+React 19 renderiza `fetchPriority` (en camelCase) y `loading` como atributos del `<img>`. Para adelantar la
+petición hay una API, `preload` de `react-dom`: la llamas al renderizar o en un manejador de eventos y el
+navegador recibe una pista de que debe descargar el recurso. Predice qué sale del servidor:
+
+<AntesDeSeguir>
+
+¿Dónde acaba la etiqueta de precarga cuando llamas a `preload()` dentro de un componente que renderiza `<img>` en
+el `<body>`?
+
+```js
+import React from "react";
+import { renderToString } from "react-dom/server";
+import { preload } from "react-dom";
+
+function Hero() {
+  preload("/hero.avif", { as: "image", fetchPriority: "high" });
+  preload("/f.woff2", { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
+  return React.createElement("img", { src: "/hero.avif", width: 800, height: 400, alt: "", fetchPriority: "high" });
+}
+
+const html = renderToString(
+  React.createElement("html", null,
+    React.createElement("head", null, React.createElement("title", null, "x")),
+    React.createElement("body", null, React.createElement(Hero))),
+);
+console.log(html);
+```
+
+<Respuesta>
+
+React la saca al `<head>`:
+
+```html
+<html><head><link rel="preload" href="/f.woff2" as="font" crossorigin="" type="font/woff2"/><link rel="preload" href="/hero.avif" as="image" fetchPriority="high"/><title>x</title></head><body><img src="/hero.avif" width="800" height="400" alt="" fetchPriority="high"/></body></html>
+```
+
+(Lo ejecuté con `react-dom/server` y un `<head><title>` dentro de `<html>`.) El navegador descubre la imagen y la
+fuente en el `<head>`, antes de llegar al `<img>`. En el servidor, la documentación de React avisa de que `preload`
+solo tiene efecto si se llama al renderizar un componente (o en un contexto asíncrono que viene de ello). Y los
+frameworks suelen encargarse: react.dev invita a consultar la documentación del tuyo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+En `next/image` (Next 16), `width` y `height` son obligatorios salvo que uses `fill` o importes la imagen
+estáticamente; sirven para reservar el hueco. `loading` es `lazy` por defecto, y `preload` inserta un `<link>` en
+el `<head>`. La documentación aclara cuándo: para el elemento LCP y las imágenes sobre el pliegue, pero **no**
+cuando hay varias candidatas a LCP según el viewport, ni si ya usas `loading` o `fetchPriority`. En Next 16
+`priority` está **deprecated** en favor de `preload`, y la guía dice que en la mayoría de los casos basta
+`loading="eager"` o `fetchPriority="high"`.
+
+---
+
+## Capa 6: fuentes
+
+Una fuente web puede mover tanto el LCP (el texto es un elemento LCP posible) como el CLS. Dos problemas distintos:
+**que llegue tarde** y **que, al llegar, cambie las medidas del texto**.
+
+**Que llegue tarde.** El navegador no sabe que necesita `marca.woff2` hasta que el CSS declara el `@font-face` y
+algún texto lo usa. Se adelanta con `<link rel="preload" as="font">`. MDN avisa de un detalle que se pasa por alto:
+las fuentes se piden con CORS en modo anónimo, así que el preload **debe llevar `crossorigin`**, aunque la fuente
+sea del mismo origen, para que coincida con el modo de la petición real. MDN no detalla qué pasa si no coincide;
+en mi medición el navegador pidió el archivo dos veces.
+
+<Pregunta id="wv-fuente-preload" />
+
+En Chromium (servidor local, sin caché), el preload sin `crossorigin` generó **2 peticiones** al archivo y con
+`crossorigin`, **1**.
+
+**Que, al llegar, mueva el texto.** `font-display` decide qué se ve mientras llega la fuente. Según web.dev,
+cualquiera de sus valores puede provocar un nuevo layout: o bien se cambia una fuente de reserva por la web, o bien
+hay texto invisible hasta que llega. `font-display: optional` evita el nuevo layout, porque la fuente web solo se usa
+si está lista en la primera maquetación, y web.dev señala que combinarlo con `preload` es la forma más efectiva de
+evitar el salto. Si prefieres `swap`, conviene que la fuente de reserva se parezca a la web: el descriptor
+`size-adjust` de `@font-face` escala los glifos y las métricas, y MDN cita justo ese uso, ajustar una fuente de
+reserva a la métrica de la principal. En Next, `next/font` descarga la fuente en el build, la **autoaloja** (el
+navegador no hace peticiones a Google) y ajusta una fuente de reserva para reducir el CLS (`adjustFontFallback`, con
+valor por defecto `true` para Google Fonts); su `display` por defecto es `swap`.
+
+<Callout type="clave">
+
+Imágenes y fuentes tienen la misma regla de oro, una por cada vez que importa: **que el navegador las descubra
+pronto** (LCP) y **que reserve su hueco** (CLS). Todo lo demás (formato, `srcset`, `lazy`, `fetchpriority`,
+`font-display`) son ajustes de esas dos ideas.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+Volvemos a #2210 con las cuatro respuestas:
+
+1. **Qué miden.** LCP, cuándo se pinta lo más grande visible (bueno ≤ 2,5 s); INP, la latencia de las
+   interacciones de la visita, descontando alguna lenta si hay muchas (bueno ≤ 200 ms); CLS, la mayor ventana de
+   desplazamientos inesperados (bueno ≤ 0,1). Se valoran en el percentil 75 de campo; «malo» empieza en 4 s, 500 ms y 0,25.
+2. **Laboratorio frente a campo.** Lighthouse en tu portátil es una carga, con un dispositivo, sin usuario. No puede ver el INP ni el CLS que ocurre
+   al hacer scroll. Lo que dicen los usuarios es campo, y el campo manda.
+3. **Por qué salta el botón.** La imagen del banner llega tras un `fetch` y no reserva espacio: el botón «Comprar»
+   se desplaza cuando la imagen aparece. `width` y `height` (o `aspect-ratio`) reservan el hueco.
+4. **Imagen y fuente.** La imagen va en el HTML del servidor, sin `loading="lazy"` y con `fetchpriority="high"` (o
+   `preload` si el framework lo pide), con `srcset`/`sizes` y un formato moderno; la fuente se precarga con
+   `crossorigin` y se gestiona con `font-display` y una fuente de reserva ajustada (o `next/font`).
+
+El `Hero` queda así:
+
+```tsx
+export function Hero({ banner }: { banner: Banner }) {
+  return (
+    <section>
+      <h1>Aprende React</h1>
+      <img
+        src={banner.src}
+        srcSet={banner.srcSet}
+        sizes="(width <= 600px) 100vw, 800px"
+        width={800}
+        height={400}
+        alt={banner.alt}
+        fetchPriority="high"
+      />
+      <a href="/comprar">Comprar</a>
+    </section>
+  );
+}
+```
+
+El `banner` viene del servidor (por ejemplo, de un Server Component), no de un `useEffect`.
+
+---
+
+## Práctica
+
+#2210 queda en tus manos. Cuatro ejercicios: los dos primeros modelan cómo se calculan las métricas; los dos
+siguientes, las reglas de imagen que tu equipo quiere que el compilador y los tests hagan cumplir.
+
+Primero, el informe de campo: clasifica cada métrica con los umbrales y calcula el percentil 75 de las muestras.
+
+<Ejercicio id="wv-clasificar-vitales" />
+
+Segundo, el CLS por ventanas de sesión. Lo contrasté con el algoritmo de `web-vitals` 6.2.3 con miles de
+secuencias aleatorias.
+
+<Ejercicio id="wv-cls-ventanas" />
+
+Tercero, de tipos: un `ImgProps` que haga imposible una hero perezosa o una imagen sin dimensiones.
+
+<Ejercicio id="wv-img-props-tipos" />
+
+Cuarto, la galería con React: la primera con prioridad alta, las demás perezosas, todas con su hueco.
+
+<Ejercicio id="wv-galeria-react" />
+
+## Lo que ahora puedes explicar
+
+Sabes qué mide cada vital y dónde está su frontera: LCP la imagen o el texto más grande visible, INP la
+latencia completa de una interacción (entrada, procesamiento y presentación) y CLS la mayor ráfaga de
+desplazamientos inesperados. Sabes por qué un Lighthouse verde no contradice a los usuarios, y que casi todo lo que
+mueve el LCP y el CLS de una página se decide en dos recursos: la imagen y la fuente. Lo que viene es la otra mitad
+del tiempo de carga: el JavaScript. En la siguiente lección verás cómo se mide el bundle, cómo se divide, y qué hacer
+cuando el problema no es cuánto código llega, sino cuántos nodos pinta una lista.

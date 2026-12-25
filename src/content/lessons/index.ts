@@ -92,6 +92,27 @@ import { routingSpaYReactRouter } from "./routing/routing-spa-y-react-router/lec
 import { loadersActionsYRutasProtegidas } from "./routing/loaders-actions-y-rutas-protegidas/leccion";
 import { searchParamsYTanstackRouter } from "./routing/search-params-y-tanstack-router/leccion";
 import { codeSplittingPorRuta } from "./routing/code-splitting-por-ruta/leccion";
+import { estadoDelServidorYQueries } from "./estado-del-servidor/estado-del-servidor-y-queries/leccion";
+import { cacheYMutaciones } from "./estado-del-servidor/cache-y-mutaciones/leccion";
+import { updatesOptimistasYPaginacion } from "./estado-del-servidor/updates-optimistas-y-paginacion/leccion";
+import { prefetchSuspenseYSsr } from "./estado-del-servidor/prefetch-suspense-y-ssr/leccion";
+import { restGraphqlYTrpc } from "./estado-del-servidor/rest-graphql-y-trpc/leccion";
+import { cuandoUsarUnaLibreriaYZustand } from "./estado-del-cliente/cuando-usar-una-libreria-y-zustand/leccion";
+import { reduxToolkitYRtkQuery } from "./estado-del-cliente/redux-toolkit-y-rtk-query/leccion";
+import { jotaiYEstadoEnLaUrl } from "./estado-del-cliente/jotai-y-estado-en-la-url/leccion";
+import { maquinasDeEstado } from "./estado-del-cliente/maquinas-de-estado/leccion";
+import { reactHookFormYZod } from "./formularios/react-hook-form-y-zod/leccion";
+import { camposDinamicosYTanstackForm } from "./formularios/campos-dinamicos-y-tanstack-form/leccion";
+import { formulariosConActionsYUploads } from "./formularios/formularios-con-actions-y-uploads/leccion";
+import { uxYAccesibilidadDeFormularios } from "./formularios/ux-y-accesibilidad-de-formularios/leccion";
+import { estrategiaYTestsUnitarios } from "./testing/estrategia-y-tests-unitarios/leccion";
+import { testingLibraryYTestsAsincronos } from "./testing/testing-library-y-tests-asincronos/leccion";
+import { mswYE2eConPlaywright } from "./testing/msw-y-e2e-con-playwright/leccion";
+import { testsDeAccesibilidadYTdd } from "./testing/tests-de-accesibilidad-y-tdd/leccion";
+import { medirYEvitarRenders } from "./performance/medir-y-evitar-renders/leccion";
+import { coreWebVitalsYRecursos } from "./performance/core-web-vitals-y-recursos/leccion";
+import { bundleYVirtualizacion } from "./performance/bundle-y-virtualizacion/leccion";
+import { tablasComplejasYResponsividad } from "./performance/tablas-complejas-y-responsividad/leccion";
 
 export const lessons: readonly LessonDef[] = [
   tiposYCoercion,
@@ -183,6 +204,27 @@ export const lessons: readonly LessonDef[] = [
   loadersActionsYRutasProtegidas,
   searchParamsYTanstackRouter,
   codeSplittingPorRuta,
+  estadoDelServidorYQueries,
+  cacheYMutaciones,
+  updatesOptimistasYPaginacion,
+  prefetchSuspenseYSsr,
+  restGraphqlYTrpc,
+  cuandoUsarUnaLibreriaYZustand,
+  reduxToolkitYRtkQuery,
+  jotaiYEstadoEnLaUrl,
+  maquinasDeEstado,
+  reactHookFormYZod,
+  camposDinamicosYTanstackForm,
+  formulariosConActionsYUploads,
+  uxYAccesibilidadDeFormularios,
+  estrategiaYTestsUnitarios,
+  testingLibraryYTestsAsincronos,
+  mswYE2eConPlaywright,
+  testsDeAccesibilidadYTdd,
+  medirYEvitarRenders,
+  coreWebVitalsYRecursos,
+  bundleYVirtualizacion,
+  tablasComplejasYResponsividad,
 ];
 
 /**
@@ -190,7 +232,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12", "m13", "m14", "m15"];
+export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "m18", "m19", "m20"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);

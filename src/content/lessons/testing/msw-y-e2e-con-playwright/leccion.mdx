@@ -1,0 +1,338 @@
+## Un E2E que falla uno de cada cinco
+
+Dos tickets llegan el mismo día al tablero del DevBoard:
+
+> **#1311 — "CI en rojo sin motivo".** Los tests de componentes de la lista de tareas fallan cuando
+> el entorno de staging está caído o lento, porque llaman a su API de verdad. Y el test E2E «crear
+> tarea» falla más o menos **una de cada cinco** ejecuciones con *«element is not enabled»*. Alguien
+> le puso un `waitForTimeout(1000)` y ahora falla una de cada diez, pero tarda un segundo más.
+
+El test de componentes hace esto:
+
+```jsx
+test("muestra las tareas", async () => {
+  render(<TaskList />);                       // el componente llama a https://staging.devboard.test/api/tasks
+  expect(await screen.findByText("Escribir tests")).toBeInTheDocument();
+});
+```
+
+Y el E2E:
+
+```js
+test("crear tarea", async ({ page }) => {
+  await page.goto("/tareas");
+  await page.waitForTimeout(1000);
+  expect(await page.getByRole("listitem").isVisible()).toBe(true);
+  await page.getByRole("button", { name: "Nueva tarea" }).click();
+});
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo haces que los tests de componentes dejen de depender de un servidor real **sin tocar el
+   código de la aplicación**?
+2. ¿Qué demuestra y qué no demuestra un servidor simulado?
+3. ¿Por qué falla uno de cada cinco el E2E, y por qué una espera fija no lo arregla?
+4. ¿Qué solo puede detectar una prueba en un navegador real?
+
+---
+
+## De dónde vienen estas herramientas
+
+Las pruebas de la lección anterior corren en Node con un DOM emulado. Eso las hace rápidas, pero
+deja dos huecos:
+
+- **La red.** Tu código llama a `fetch` y algo tiene que contestar. Sustituir `fetch` a mano en cada
+  prueba funciona, pero cada equipo inventa su propio objeto de respuesta y el código que rodea a la
+  llamada (cabeceras, `response.ok`, `json()`) deja de ejercitarse. **MSW** (*Mock Service Worker*)
+  propone otra idea: dejar que la aplicación haga la petición real y **contestar a nivel de red**.
+  Su documentación lo describe como una biblioteca de simulación de APIs que, según ella, funciona
+  con cualquier cliente de peticiones, sea `fetch` nativo o una librería como Axios. En el navegador usa
+  un Service Worker; en Node, que no lo tiene, usa otro mecanismo de interceptación.
+- **El navegador.** jsdom no calcula el layout ni pinta nada. Playwright controla navegadores reales
+  y por eso sirve para flujos de punta a punta (*end-to-end*, E2E).
+
+Para la lección continuamos la imagen del **cliente misterioso**: antes revisaba tu tienda con las
+gafas de un usuario. Ahora hay dos escenas nuevas. En la primera, el **proveedor** que reparte a tu
+tienda es un suplente que contesta en el muelle de carga: la tienda hace su pedido de siempre, sin
+saber que no es el proveedor real. En la segunda, el cliente misterioso sale de las pruebas de
+laboratorio y entra a **una tienda de verdad, en una calle de verdad**, y tiene un hábito: antes de
+empujar una puerta mira que esté abierta.
+
+> **Versiones.** Aquí se usa MSW 3 (probado con 3.0.13), que exige Node 22 o superior, y
+> `@playwright/test` 1.66. Si has visto MSW 2: en la versión 3 las utilidades se importan desde
+> subrutas (`msw/http`, `msw/node`) y la opción `onUnhandledRequest` pasó a llamarse
+> `onUnhandledFrame`. Lo explican las guías de migración oficiales.
+
+## Capa 1: el proveedor suplente (MSW)
+
+Un manejador (*request handler*) dice qué responder a qué petición. Un servidor de Node agrupa los
+manejadores y se activa en las pruebas:
+
+```ts
+// src/mocks/node.ts
+import { http, HttpResponse } from "msw/http";
+import { setupServer } from "msw/node";
+
+export const handlers = [
+  http.get("https://api.test/tasks", () =>
+    HttpResponse.json([{ id: 1, title: "Escribir tests" }]),
+  ),
+];
+
+export const server = setupServer(...handlers);
+```
+
+```ts
+// vitest.setup.ts
+import { afterAll, afterEach, beforeAll } from "vitest";
+import { server } from "./src/mocks/node";
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+```
+
+Es el ciclo que recomienda la documentación: activar antes de todas las pruebas, **reiniciar los
+manejadores entre pruebas** y cerrar al final. El componente no cambia: sigue llamando a `fetch`.
+
+<Pregunta id="msw-fetch-a-mano-vs-red" />
+
+### Un caso por prueba
+
+Los manejadores base describen el «día normal». Para un caso concreto, la prueba **antepone** uno:
+
+```tsx
+test("muestra el error si el servidor falla", async () => {
+  server.use(http.get("https://api.test/tasks", () => new HttpResponse(null, { status: 500 })));
+  render(<TaskList />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("No se pudo cargar");
+});
+```
+
+`server.use` pone el manejador **delante** de los existentes (por eso gana) y se queda en la
+instancia hasta que lo borras con `resetHandlers()`. Si olvidas ese `afterEach`, el caso se contagia
+a las pruebas siguientes y su resultado pasa a depender del orden (lo comprobé ejecutándolo). El
+manejador admite la opción `{ once: true }` para responder solo la primera vez: sirve para simular
+un fallo puntual.
+
+<Pregunta id="msw-reset-handlers" />
+
+<Pregunta id="msw-orden-y-once" />
+
+<AntesDeSeguir>
+
+Un componente pide `/api/nada`, que ningún manejador cubre, y el servidor se activó con
+`server.listen()` sin opciones. ¿Qué crees que ocurre?
+
+<Respuesta>
+
+Por defecto, MSW 3 muestra un aviso y **deja que la petición siga a la red real**: `onUnhandledFrame`
+vale `"warn"`. En una prueba eso puede significar una llamada a un servidor de verdad o, en el
+sandbox donde lo ejecuté, un error de DNS. Con `"error"` el mensaje es un error y `fetch` rechaza.
+Con `"bypass"` la petición pasa sin aviso.
+
+Una configuración sana para tests es `"error"`: una petición que nadie esperaba es casi siempre un
+fallo de la prueba, no algo que deba escaparse.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="msw-sin-manejador-por-defecto" />
+
+### Dos formas de fallar
+
+Un 500 y una caída de red son fallos distintos para `fetch`:
+
+```ts
+http.get("https://api.test/tasks", () => new HttpResponse(null, { status: 500 })); // fetch se CUMPLE, ok === false
+http.get("https://api.test/tasks", () => HttpResponse.error());                    // fetch RECHAZA (TypeError)
+```
+
+Una función como `getTasks` necesita tratar las dos: `try/catch` para lo segundo y `response.ok`
+para lo primero. Si solo se prueba una, la otra pantalla de error nunca se ha visto.
+
+<Pregunta id="msw-error-de-red-vs-500" />
+
+<Callout type="cuidado">
+
+Un manejador lo escribes tú. Si devuelve lo que tu pantalla espera, la prueba demuestra que **la UI
+pinta lo que recibe**, no que el servidor real responda así. Si el backend cambia el campo `nombre`
+por `name`, tus pruebas con MSW siguen en verde. Compartir tipos o esquemas entre front y back y
+conservar unas pocas pruebas contra el sistema real reduce ese riesgo.
+
+</Callout>
+
+<Pregunta id="msw-que-demuestra-un-mock" />
+
+Para ver cómo funciona por dentro, construye un servidor de juguete: orden de manejadores, parámetros,
+`once` y peticiones sin manejador.
+
+<Ejercicio id="msw-manejadores" />
+
+Y para cerrar el círculo del primer síntoma, interceptar `fetch` sin tocar el código de producción.
+
+<Ejercicio id="msw-interceptar-fetch" />
+
+<Profundiza titulo="MSW también en el navegador">
+
+El mismo conjunto de manejadores puede usarse en el navegador con `setupWorker` (de `msw/browser`):
+ahí MSW registra un Service Worker que intercepta las peticiones reales. Sirve para desarrollar
+sin backend o para depurar, y los manejadores se reutilizan. En Node, que no tiene Service Worker,
+se usa `setupServer`. No hace falta saberlo para escribir los tests de esta lección.
+
+</Profundiza>
+
+---
+
+## Capa 2: la tienda de verdad (Playwright)
+
+Con los componentes cubiertos queda el flujo completo: arrancar la aplicación, abrir un navegador
+real, crear una tarea y verla en la lista. Eso es lo que hace Playwright (`@playwright/test`):
+
+```ts
+import { test, expect } from "@playwright/test";
+
+test("crear tarea", async ({ page }) => {
+  await page.goto("/tareas");
+  await page.getByRole("button", { name: "Nueva tarea" }).click();
+  await page.getByLabel("Título").fill("Escribir tests");
+  await page.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByRole("listitem")).toHaveText("Escribir tests");
+});
+```
+
+Fíjate en que los locators son los mismos que ya conoces de la lección anterior: roles, etiquetas,
+texto. La guía oficial recomienda priorizar «atributos visibles para el usuario y contratos
+explícitos» y evitar selectores CSS o XPath frágiles.
+
+### Por qué no hace falta dormir: el auto-waiting
+
+Antes de actuar, Playwright comprueba la **accionabilidad** del elemento. Para un `click` exige que
+sea visible, estable (no se mueve entre dos fotogramas), que reciba los eventos (que nada lo tape),
+que esté habilitado y que no esté inerte; si no se cumple, reintenta hasta el *timeout* y lanza un
+`TimeoutError` con un registro de lo que esperaba. Esto explica el ticket: el botón «Nueva tarea»
+tarda unos cientos de milisegundos en habilitarse y un `click` con auto-waiting **no necesita**
+ninguna pausa. En una prueba con un botón deshabilitado que se activa a los 300 ms, el clic salió en
+cuanto se habilitó.
+
+<Pregunta id="e2e-click-espera-habilitado" />
+
+Dormir un tiempo fijo es la peor de las dos opciones: o sobra tiempo en todas las ejecuciones, o falta
+en las ejecuciones lentas, que es justo el 20 % de fallos que veía el equipo.
+
+### Aserciones que esperan
+
+Hay dos familias de `expect`:
+
+- **Aserciones web-first** (`toBeVisible`, `toHaveText`, `toHaveCount`…): se `await`en y **reintentan**
+  hasta que se cumplen o pasan 5 segundos (valor por defecto).
+- **Aserciones genéricas** (`toBe`, `toEqual`…): comprueban un valor que ya tienes, una sola vez.
+
+`expect(await locator.isVisible()).toBe(true)` mezcla ambas de la peor manera: `isVisible()`
+contesta ya, sin esperar, y el `toBe` no reintenta. Lo comprobé: justo después del clic devolvió
+`false` y la lista aparecía 400 ms después. La forma correcta es `await expect(locator).toBeVisible()`.
+
+<Pregunta id="e2e-isvisible-no-reintenta" />
+
+### Locators: perezosos y estrictos
+
+Un locator no guarda un elemento: guarda **cómo encontrarlo**, y lo busca de nuevo cada vez que lo
+usas. Por eso sobrevive a que React sustituya el nodo. Y es **estricto**: si una acción sobre un
+locator coincide con varios elementos, lanza un error de *strict mode violation*. `first()`, `nth()` y
+`last()` evitan el error, pero la documentación no los recomienda: si la página cambia, pulsarás otro
+elemento sin darte cuenta. Lo sano es afinar el locator (rol más nombre).
+
+<Pregunta id="e2e-locator-perezoso" />
+
+<Pregunta id="e2e-modo-estricto" />
+
+Modela esas dos ideas en el primer ejercicio: un `click` con auto-waiting y modo estricto.
+
+<Ejercicio id="e2e-click-con-esperas" />
+
+Y en el segundo, los locators perezosos y las aserciones que reintentan.
+
+<Ejercicio id="e2e-locators-y-aserciones" />
+
+### Lo que solo ve un navegador real
+
+Un velo «Cargando…» que queda encima del botón por un error de CSS. En jsdom, que no calcula layout,
+el clic funciona; en Playwright, `click()` espera a que el botón reciba el evento y no lo consigue:
+falla con un `TimeoutError`.
+
+<Pregunta id="e2e-overlay-frente-a-jsdom" />
+
+<Callout type="nota">
+
+`click({ force: true })` se salta esas comprobaciones: úsalo solo cuando sepas bien por qué. Aquí
+escondería justo el bug que el E2E está para encontrar.
+
+</Callout>
+
+### Pruebas estables: reglas de la guía oficial
+
+Playwright clasifica un test como **flaky** si falla en el primer intento y pasa en un reintento
+(reportado aparte: «1 flaky»); los reintentos se configuran, por ejemplo con `retries` en la
+configuración, y por defecto no hay ninguno. Pueden ayudar a que CI no se rompa, pero **no arreglan
+la causa**: usa el reintento como señal para investigar. Las causas habituales, con lo que la
+documentación recomienda:
+
+- **Pruebas aisladas.** Cada test de Playwright recibe un contexto de navegador nuevo, así que el
+  `localStorage` de uno no existe en el siguiente (lo comprobé). La guía oficial pide que cada test
+  sea independiente. Si necesitas datos, créalos en el propio test.
+- **No probar lo que no controlas.** La guía recomienda simular las llamadas externas con la API de
+  red (`page.route` con `route.fulfill`), registrada **antes** de navegar; si la registras después,
+  las peticiones que ya salieron no se interceptan (también lo comprobé).
+- **Aserciones que reintentan** en lugar de comprobaciones inmediatas.
+- **Locators por rol, no por clase.**
+- **Trazas en CI.** La guía recomienda activar el visor de trazas para depurar fallos en CI.
+
+---
+
+## Los tickets, resueltos
+
+**1. ¿Cómo desengancharse del servidor real?** Con MSW: la aplicación sigue llamando a `fetch`, el
+servidor de pruebas contesta con los manejadores, `afterEach(resetHandlers)` evita contagios y
+`onUnhandledFrame: "error"` impide que algo salga a la red sin querer.
+
+**2. ¿Qué demuestra el mock?** Que la interfaz se comporta bien ante esa respuesta (incluido un 500
+o una caída de red). No demuestra que el backend real responda así: para eso, tipos o esquemas
+compartidos y unas pocas pruebas E2E.
+
+**3. ¿Por qué fallaba uno de cada cinco?** Porque el test miraba el estado de la página en un
+instante en lugar de esperar a una condición. La solución es quitar `waitForTimeout`, dejar que
+`click()` espere por su cuenta y sustituir `isVisible()` por
+`await expect(locator).toBeVisible()`:
+
+```js
+test("crear tarea", async ({ page }) => {
+  await page.goto("/tareas");
+  await page.getByRole("button", { name: "Nueva tarea" }).click();  // espera a que se habilite
+  await expect(page.getByRole("listitem")).toBeVisible();           // reintenta hasta 5 s
+});
+```
+
+**4. ¿Qué solo ve un navegador real?** Layout, solapes, foco, el comportamiento real de los eventos
+del puntero: lo que jsdom no calcula.
+
+> **Sobre lo ejecutado.** El sandbox donde se escribió esta lección ejecutó Vitest con jsdom, MSW 3
+> y Playwright con Chromium. No mide rendimiento ni sustituye a probar en tus navegadores objetivo.
+> Los ejercicios de esta lección **modelan** el comportamiento con código propio: no ejecutan MSW ni
+> Playwright.
+
+---
+
+## Lo que ahora puedes explicar
+
+Si mañana alguien propone «subir el timeout» o «meter un sleep» para que el test deje de fallar,
+sabrás por qué es tapar el síntoma: un test estable espera a **condiciones**, no a relojes. Sabes
+qué pone MSW (la respuesta) y qué deja en tu código (todo lo demás), por qué `resetHandlers` es
+obligatorio entre pruebas, y qué capa detecta cada tipo de fallo: Testing Library, un cambio de
+comportamiento visible para un usuario; MSW, cómo reacciona la UI ante cada respuesta; Playwright, que
+el flujo entero funciona en un navegador real.
+
+Hay una capa más que ninguna de las dos ha tocado: las **pruebas de accesibilidad y las visuales**
+(axe, Storybook y sus interacciones), que reutilizan las consultas por rol que ya dominas. Y detrás
+queda la pregunta de cuándo escribir el test: antes del código, que es lo que propone el TDD.

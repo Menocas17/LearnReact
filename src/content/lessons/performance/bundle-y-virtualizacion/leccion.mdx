@@ -1,0 +1,411 @@
+## Dos síntomas en el mismo panel
+
+Entra un ticket para el panel de pedidos de tu equipo:
+
+> **#2305 — "Pedidos tarda en arrancar en el móvil y la lista se arrastra".** Hay clientes con más de
+> 10 000 pedidos. Al abrir el panel pasa un rato antes de ver nada, y cuando por fin sale, hacer scroll o
+> escribir en el buscador va a tirones.
+
+Abres el código y ves algo bastante normal:
+
+```tsx
+import _ from "lodash";
+import { marked } from "marked";
+
+export function Pedidos({ pedidos }: { pedidos: Pedido[] }) {
+  const [busqueda, setBusqueda] = useState("");
+  const [nota, setNota] = useState<Pedido | null>(null);
+  const buscar = useMemo(() => _.debounce(setBusqueda, 200), []);
+
+  return (
+    <>
+      <input onChange={(e) => buscar(e.target.value)} />
+      <ul>
+        {pedidos.filter(coincide(busqueda)).map((p) => (
+          <FilaPedido key={p.id} pedido={p} onVerNota={() => setNota(p)} />
+        ))}
+      </ul>
+      {nota && <div dangerouslySetInnerHTML={{ __html: marked.parse(nota.texto) as string }} />}
+    </>
+  );
+}
+```
+
+Aquí hay dos problemas distintos que se parecen desde fuera. El primero es **cuánto JavaScript llega** antes
+de pintar (el bundle). El segundo es **cuánto DOM se monta** una vez pintado (la lista). Cuatro preguntas que
+esta lección va a contestar:
+
+1. ¿Cómo sabes qué pesa en el bundle **antes** de tocar nada?
+2. ¿Qué se arregla cambiando un `import` y qué se arregla dividiendo? ¿Dividir reduce los bytes totales?
+3. ¿Por qué 10 000 filas arrastran la página, y qué hace exactamente una lista virtualizada?
+4. ¿Qué se rompe cuando virtualizas, y cuándo **no** merece la pena?
+
+---
+
+## Trasfondo: dos formas de quitarle peso al trabajo
+
+Los módulos de ES se pueden analizar **sin ejecutarlos**: sus `import` y `export` están a la vista. De ahí sale
+la primera herramienta del bundler, el *tree shaking*: Rollup la describe como excluir todo lo que no se usa
+realmente, y la contrasta con CommonJS, donde hay que importar la herramienta o librería **entera**. La
+segunda es el `import()` dinámico, que el bundler convierte en un punto de corte: en la lección de
+[code splitting por ruta](/modulos/routing/code-splitting-por-ruta) viste el mecanismo y por qué la ruta es el corte
+natural. Aquí no lo repetimos: nos interesa medir cuánto ganas, cuándo no lo haces y qué piezas dividir además de
+las rutas.
+
+Con las listas pasa algo parecido, solo que en el DOM. web.dev lo llama *windowing* o virtualización: renderizar
+**solo lo que el usuario puede ver** y reciclar o reemplazar los elementos al hacer scroll, de modo que el número
+de elementos en el DOM dependa del tamaño de la ventana y no del de los datos.
+
+## Un almacén y un escaparate
+
+Para unir las dos mitades vas a usar una sola imagen. Tu aplicación es una tienda con un **almacén** (todo lo
+que existe: el código de todas las librerías y los 10 000 pedidos) y un **escaparate** (lo que el cliente tiene
+delante ahora mismo).
+
+- Un bundle grande es un camión que **saca todo el almacén** antes de abrir. Analizarlo es hacer el
+  **inventario**; el tree shaking es no cargar lo que no se vende; `import()` es dejar cajas en el almacén
+  para sacarlas cuando alguien las pida.
+- Una lista de 10 000 filas es **montar el almacén entero en el escaparate**. Virtualizar es poner solo los
+  productos que caben y reponer los que salen al desplazar el escaparate.
+
+La imagen deja una cosa fuera: en el escaparate también cuestan los *cambios* (volver a renderizar), no solo
+cuántas cosas hay. Lo verás midiendo.
+
+---
+
+## Capa 1: el inventario
+
+Antes de cambiar nada, hay que ver qué hay en la caja. La salida de `vite build` ya da la primera pista: lista
+cada fichero con su tamaño y su tamaño gzip. Con una aplicación mínima (React 19.3 y la librería `marked`) y
+Vite 8.4.6 salió un único fichero de **282,72 kB** (88,68 kB gzip).
+
+Para saber **de quién** son esos bytes hace falta un analizador. Usé `rollup-plugin-visualizer` 7.3.0 con la plantilla
+`raw-data` (un JSON con los módulos y sus tamaños) y agrupé por paquete. Predice antes de abrir:
+
+<AntesDeSeguir>
+
+En una app que solo importa `react`, `react-dom` y `marked`, ¿qué paquete pesa más y cuál le sigue?
+
+<Respuesta>
+
+`react-dom` con diferencia (535 369 unidades), después `marked` (83 041), `react` (16 053) y `scheduler` (9 148); el código
+de la propia app es lo más pequeño (1 665). Esos tamaños son anteriores a minificar (suman más que los 282,72 kB
+finales), así que sirven para **comparar piezas**, no como bytes del fichero. La conclusión práctica: en una app
+pequeña, casi todo el JavaScript es de las dependencias, no tuyo. Por eso el análisis agrupa por paquete.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Dos reglas del inventario. **Mide en el build de producción:** el de desarrollo no se parece. **Mira el tamaño
+sin comprimir además del gzip:** Vite compara el límite de aviso (`build.chunkSizeWarningLimit`, por defecto
+500 kB) con el tamaño **sin comprimir** del chunk, porque lo que el navegador tiene que analizar y ejecutar es el
+JavaScript descomprimido.
+
+<Pregunta id="bu-limite-aviso" />
+
+---
+
+## Capa 2: lo que se arregla sin dividir
+
+Lo primero que enseña un inventario es que a veces pagas por algo que no usas. En tu `Pedidos`, `_.debounce` es una
+sola función. Medí tres formas de pedirla, con Vite 8.4.6 y salida minificada:
+
+| Import | Tamaño |
+| --- | --- |
+| `import _ from "lodash"` y `_.debounce(...)` | 70,66 kB |
+| `import { debounce } from "lodash-es"` | 2,74 kB |
+| `import debounce from "lodash/debounce"` | 3,88 kB |
+
+La función es la misma. Lo que cambia es **cuánto se arrastra con ella**. El `package.json` de `lodash` no tiene
+`module` ni `type: "module"`; el de `lodash-es` declara `type: "module"` y `sideEffects: false`. Con módulos ES el
+bundler ve qué export se usa y quita los demás; con CommonJS no puede, y se lleva la librería. Vite lo recomienda
+también para tus propios módulos: si puedes, evita los *barrel files* (un `index.ts` que reexporta todo) e importa
+cada API directamente, porque importar una sola desde el barril puede obligar a cargar y transformar todo lo que
+reexporta.
+
+<Pregunta id="bu-tree-shaking" />
+
+<Callout type="clave">
+
+Dividir **mueve** bytes; el tree shaking los **elimina**. Si el inventario te dice que una librería entera viene por
+una sola función, arréglalo antes de dividir.
+
+</Callout>
+
+---
+
+## Capa 3: lo que se arregla dividiendo
+
+Lo que queda tras podar, y no hace falta para la primera pantalla, se saca con `import()`. En el panel, el
+renderizador de Markdown solo se usa al abrir una nota. Construí la misma app con dos variantes:
+
+| Variante | Ficheros (sin comprimir) | gzip |
+| --- | --- | --- |
+| Import estático de `marked` | 1 fichero de 282,72 kB | 88,68 kB |
+| `await import("./informes")` en un clic | entrada de 219,77 kB + `informes-…js` de 64,50 kB | 68,91 kB + 20,52 kB |
+
+Predice qué pasó con los bytes totales:
+
+<AntesDeSeguir>
+
+Con la variante dividida, ¿cuánto JavaScript hay que descargar antes de pintar la primera pantalla, y cuánto suman
+todos los ficheros?
+
+<Respuesta>
+
+Antes de pintar hay que descargar unos **63 kB menos** (282,72 − 219,77). Pero la suma de todos los ficheros es
+≈284 kB, **un poco más** que el único de 282,72 kB: el código de `marked` sigue existiendo y el reparto añade algo de
+sobrecarga. Dividir no adelgaza la aplicación: adelgaza **el camino crítico**. A cambio, la primera vez que alguien
+abre una nota hay una petición más y una espera, que se gestionan como viste con `lazy`, `Suspense` y la precarga.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="bu-inicial-vs-total" />
+
+Vite hace además dos cosas por ti con los puntos de corte: según su documentación, reescribe los `import()` con un
+paso de precarga para que, cuando se pide un chunk, las dependencias comunes que necesita se descarguen en paralelo, y genera `<link rel="modulepreload">` para los chunks de
+entrada y sus imports directos. Es un buen motivo para no reinventar la precarga a mano.
+
+### ¿Qué dividir?
+
+Un corte merece la pena si la pieza **pesa** y **no hace falta para la primera pantalla**. Sirven de ejemplo
+una vista previa de Markdown, un editor de código, un gráfico que aparece al abrir un panel o una librería de
+exportación que se usa al pulsar un botón. No sirve cortar `react`, la cabecera que se pinta siempre o un helper de
+200 bytes: cada corte cuesta una petición. web.dev recomienda dividir "por ruta o por componente" como la forma
+sencilla de partir una aplicación cliente; la ruta es el corte más natural y las piezas pesadas dentro de una ruta,
+el segundo.
+
+<Pregunta id="bu-que-dividir" />
+
+Con el inventario y los dos arreglos, los bytes del ticket tienen respuesta. El problema siguiente no se ve en
+el Network.
+
+---
+
+## Capa 4: la lista que no cabe en el escaparate
+
+Para ver el coste hice una página mínima con 10 000 filas (`<li>` con un `<span>` y un `<button>`) y la abrí en
+Chromium (build de producción, sandbox sin red real) contando lo que hay:
+
+| Medida | Sin virtualizar | Con TanStack Virtual |
+| --- | --- | --- |
+| Filas montadas al abrir | 10 000 | 15 |
+| `document.querySelectorAll("*").length` | 30 007 | 52 |
+| Tras saltar a la fila 5000 | 30 007 | 67 (20 filas) |
+| `scrollHeight` del contenedor | 400 000 px | 400 000 px |
+| Ejecuciones de `Row` tras 1 `setState` del padre | 10 000 | 15 |
+
+Tres lecturas. **Nodos:** Lighthouse avisa de un DOM excesivo por encima de unos 800 nodos y da error por encima de
+unos 1400 (en `body`); explica que un DOM grande cuesta en carga, en tiempo de ejecución (recalcular posiciones y
+estilos) y en memoria. **Renders:** sin virtualizar y sin memo, cualquier cambio de estado en el padre vuelve a
+ejecutar las 10 000 filas. **Scroll:** la altura del contenedor es la misma (400 000 px = 10 000 × 40), así que
+el usuario no nota que faltan filas.
+
+<Pregunta id="vz-nodos-dom" />
+
+### Cómo se monta la ilusión
+
+Una lista virtualizada son cuatro piezas: un **contenedor con altura limitada y `overflow: auto`**, un **espaciador**
+con la altura total (para que la barra de scroll mida lo mismo que si estuviera todo), las **filas montadas**,
+colocadas en absoluto con `translateY`, y una **función** que, dadas la posición de scroll y el alto del contenedor,
+decide qué filas montar. Esa función es el corazón: la escribirás tú en los ejercicios. Predice antes de abrir:
+
+<AntesDeSeguir>
+
+Para 10 000 filas de 40 px en un contenedor de 400 px con `overscan` 5 y `scrollTop` 200 010, ¿qué filas se montan?
+(Una fila está visible si termina después de `scrollTop` y empieza antes de `scrollTop + alto`.)
+
+<Respuesta>
+
+La fila 5000 empieza en el píxel 200 000 y termina en el 200 040: sigue visible porque termina después de
+200 010. La ventana llega al píxel 200 410, que cae dentro de la fila 5010. Visibles: 5000-5010 (11 filas). Con 5 de
+overscan por cada lado: **4995-5015**, 21 filas. (Con `scrollTop` exacto en 200 000 serían 10 visibles y 20 montadas;
+es lo que medí en Chromium: 20 filas tras saltar a la fila 5000.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="vz-ventana-fija" />
+
+Con filas de tamaño variable la cuenta es la misma, pero sobre posiciones acumuladas en lugar de múltiplos:
+
+<Pregunta id="vz-ventana-variable" />
+
+Contrasté esta lógica con el `Virtualizer` de `@tanstack/virtual-core` 3.22.2 (la que instala `@tanstack/react-virtual` 3.15.4) con 4000 listas aleatorias (tamaños,
+`scrollTop`, alto y `overscan` al azar, incluido `scrollTop` fuera de rango): salió idéntica en todas. Por eso el
+modelo de los ejercicios es fiel.
+
+### Con TanStack Virtual
+
+TanStack Virtual no pinta nada: calcula. Le das `count`, `getScrollElement` y `estimateSize` (y, opcionalmente,
+`overscan`, que según su documentación vale 1 por defecto, y `getItemKey`, que por defecto es el índice) y te devuelve `getVirtualItems()` con
+`index`, `start` y `size` de cada fila a montar, y `getTotalSize()` con la altura total. Esto es lo que usé en la medición:
+
+```tsx
+import { useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+
+function ListaPedidos({ pedidos }: { pedidos: Pedido[] }) {
+  const contenedor = useRef<HTMLDivElement>(null);
+  const virtualizador = useVirtualizer({
+    count: pedidos.length,
+    getScrollElement: () => contenedor.current,
+    estimateSize: () => 40,
+    overscan: 5,
+  });
+
+  return (
+    <div ref={contenedor} style={{ height: 400, overflow: "auto" }}>
+      <ul style={{ height: virtualizador.getTotalSize(), position: "relative", margin: 0, padding: 0 }}>
+        {virtualizador.getVirtualItems().map((v) => (
+          <li
+            key={v.key}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              height: 40,
+              transform: `translateY(${v.start}px)`,
+            }}
+          >
+            {pedidos[v.index].cliente}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+```
+
+Con un `useRef` para el contenedor y poco más ya tienes una lista que monta unas pocas filas. Pero
+virtualizar tiene bordes afilados.
+
+---
+
+## Capa 5: lo que se rompe
+
+**La altura del contenedor.** Si el contenedor con scroll no tiene altura propia, crece con su contenido y
+«todo» entra en el área visible. En Chromium, la misma página con el contenedor sin altura montó las 10 000 filas
+(30 007 nodos) aunque el virtualizador estaba bien configurado.
+
+<Pregunta id="vz-contenedor-sin-alto" />
+
+**El tamaño.** `estimateSize` es una estimación: con ella se colocan las filas. Si las filas reales miden más, se
+solapan; con `ref={virtualizador.measureElement}` y `data-index` en cada fila el virtualizador las mide
+(por defecto con `getBoundingClientRect()`) y corrige. Medido con filas reales de 80 px y estimación de 40: sin medir
+ocupaban [8–88], [48–128]… y midiendo, [8–88], [88–168]….
+
+<Pregunta id="vz-medir-elemento" />
+
+**Los renders.** La virtualización reduce el número de filas que React ejecuta, no los cambios de estado que las
+provocan: si algo cambia por encima de la lista, se vuelve a ejecutar lo montado. Eran 15 en la medición frente a
+10 000, y sigue siendo trabajo en cada tecla del buscador: filtra los datos antes de pasarlos a la lista y memoiza
+las filas si el trabajo por fila es caro.
+
+<Pregunta id="vz-renders-padre" />
+
+**El buscador del navegador y la accesibilidad.** Lo que no está montado no existe en el DOM. En Chromium,
+`window.find("Fila 7000")` devolvió `true` con la lista completa y `false` virtualizada: la búsqueda nativa
+no encuentra lo que no está en el DOM. Para los lectores de pantalla, MDN explica que, si solo un subconjunto de
+elementos está en el DOM, el navegador cuenta únicamente los presentes; la solución es poner en **cada**
+elemento `aria-setsize` (el tamaño del conjunto completo) y `aria-posinset` (su posición, de 1 a ese tamaño).
+
+<Pregunta id="vz-buscar-y-aria" />
+
+<Callout type="cuidado">
+
+No hay una cifra mágica que diga «virtualiza a partir de N filas». Lo que sí tienes es una referencia
+(Lighthouse avisa por encima de unos 800 nodos) y un método: **mide primero** (lección de medir antes de
+optimizar). Una lista de 200 filas sencillas no necesita virtualizarse; una de 10 000 sí, o necesita paginación o
+filtrado en el servidor. Virtualizar añade complejidad (alturas, accesibilidad, búsqueda): hazlo porque la medición
+lo pide.
+
+</Callout>
+
+<Profundiza titulo="¿y si las filas cambian de orden?">
+
+Por defecto, el virtualizador usa el **índice** como clave de cada fila (`getItemKey` por defecto devuelve el índice).
+Si los datos se reordenan o se filtran, el índice ya no identifica al mismo pedido y las mediciones guardadas por
+índice pueden quedar asignadas a otra fila. Pásale un `getItemKey` que devuelva el id del dato. Es la misma
+idea que la `key` de React: una identidad estable por elemento.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvemos a #2305 con las cuatro respuestas:
+
+1. **El inventario.** `vite build` para los tamaños y un analizador (`rollup-plugin-visualizer` con la plantilla
+   `raw-data`, o su treemap) para saber de qué paquete son los bytes. Mide el build de producción y mira
+   el tamaño sin comprimir.
+2. **Qué arregla cada cosa.** Cambiar `import _ from "lodash"` por `import { debounce } from "lodash-es"` quita
+   unos 68 kB (70,66 → 2,74 kB en la medición): es tree shaking y **elimina** bytes. Sacar `marked` con `import()`
+   solo cuando se abre una nota baja unos 63 kB el JavaScript inicial, pero el total sube un poco: **mueve** bytes.
+3. **La lista.** 10 000 filas son 30 007 nodos y 10 000 ejecuciones por cambio de estado. Virtualizar monta unas
+   decenas de nodos y deja la altura de scroll intacta.
+4. **Lo que se rompe.** El contenedor necesita altura propia, las filas altas necesitan `measureElement`, el buscador
+   nativo no ve lo que no está montado, y cada elemento necesita `aria-setsize` y `aria-posinset`.
+
+El panel queda así:
+
+```tsx
+import { debounce } from "lodash-es";
+
+const VistaPrevia = lazy(() => import("./VistaPrevia")); // arrastra `marked`
+
+export function Pedidos({ pedidos }: { pedidos: Pedido[] }) {
+  // ...
+  return (
+    <>
+      <input onChange={(e) => buscar(e.target.value)} />
+      <ListaPedidos pedidos={pedidos.filter(coincide(busqueda))} onVerNota={setNota} />
+      {nota && (
+        <Suspense fallback={<p>Cargando…</p>}>
+          <VistaPrevia texto={nota.texto} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+```
+
+---
+
+## Práctica
+
+#2305 queda en tus manos. Cuatro ejercicios, dos por cada mitad del ticket.
+
+Primero, el inventario: un informe que agrupa los bytes por paquete a partir de la salida de un analizador y avisa de los
+chunks que pasan el límite. Lo contrasté con la salida real de `rollup-plugin-visualizer` de la medición.
+
+<Ejercicio id="bu-informe-bundle" />
+
+Segundo, el tree shaking: modela qué exports sobreviven cuando el módulo es ESM y cuándo se conserva entero porque es
+CommonJS.
+
+<Ejercicio id="bu-podar-exports" />
+
+Tercero, el núcleo de la virtualización con tipos: la función que decide qué filas montar, genérica y sin `any`.
+Su resultado se contrastó con el `Virtualizer` real de TanStack.
+
+<Ejercicio id="vz-ventana-generica" />
+
+Y cuarto, la lista virtualizada en React: solo las filas de la ventana, con la altura total y los atributos ARIA.
+
+<Ejercicio id="vz-lista-virtual-react" />
+
+## Lo que ahora puedes explicar
+
+Sabes leer un bundle (qué paquete pesa, qué es tamaño inicial frente a total) y qué arregla cada herramienta: el
+tree shaking elimina lo que no se usa, `import()` mueve lo que no hace falta al principio, y ninguna de las dos
+sustituye a medir. Sabes por qué una lista de 10 000 filas pesa tanto en el DOM como en los renders, cómo una lista
+virtualizada reduce ambos con una función de unas pocas líneas, y qué precio tiene: altura propia, mediciones, búsqueda
+nativa y accesibilidad. Lo siguiente son las tablas: ordenar, filtrar y paginar datos grandes, donde la virtualización
+es una pieza más y no la solución completa.

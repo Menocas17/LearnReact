@@ -1,0 +1,170 @@
+## Un ticket que nace de un arreglo
+
+En el panel de tareas del equipo hubo hace unas semanas otra queja: "demasiadas peticiones". Alguien abrió la configuración de TanStack Query, buscó la opción que parecía la culpable y escribió esto:
+
+```tsx
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: Infinity } },
+});
+```
+
+Las peticiones bajaron a casi cero y el ticket se cerró. Hoy llega otro:
+
+> **#1315 — "Creo una tarea y no aparece en la lista hasta que recargo la página".** Pasa siempre. El formulario dice "Tarea creada", la API devuelve 201, y la lista sigue igual. Si recargo con F5, la tarea está. Además, el contador del encabezado ("12 tareas") no se mueve nunca desde que abro la página, aunque mis compañeros estén creando tareas todo el rato.
+
+Nadie ha tocado el formulario: crea la tarea con `useMutation` y funciona. El bug está en la caché, o mejor dicho, en que **nadie le explicó a la caché cuándo debe desconfiar de sí misma**. Esta lección responde:
+
+1. ¿Qué es exactamente un dato "viejo" para TanStack Query y qué dispara una nueva petición (`staleTime`, `refetchOnMount`, foco, red)?
+2. ¿Cuánto tiempo se guarda lo que nadie está usando (`gcTime`) y por qué no es lo mismo que `staleTime`?
+3. ¿Qué significa que las peticiones se "deduplican"?
+4. ¿Cómo se le dice a la caché que algo cambió en el servidor (`useMutation` e invalidación)?
+
+---
+
+## Dos relojes, un álbum
+
+La lección anterior dejó una imagen: la caché es un **álbum de fotos** del servidor. Cada foto tiene una etiqueta (la clave) y una fecha. Ahora le añadimos dos relojes, que se confunden constantemente:
+
+- **`staleTime`: cuánto tiempo te fías de una foto sin comprobarla.** Mientras la foto es "fresca", si alguien la pide se le da tal cual. Cuando pasa ese tiempo está "vieja": se sigue enseñando, pero se aprovecha para rehacerla. El valor por defecto es **0**: según la referencia de la librería, los datos se consideran viejos desde el primer instante. (`Infinity` o `'static'` nunca los marcan como viejos.)
+- **`gcTime`: cuánto tiempo guardas en el álbum una foto que nadie mira.** Cuando el último componente que la usaba se desmonta, empieza la cuenta; si nadie vuelve a pedirla en ese plazo, la foto se tira. El valor por defecto son **5 minutos** (y `Infinity` en el servidor). Se llamaba `cacheTime` antes de la versión 5.
+
+Fíjate en la asimetría: un reloj mide **confianza** (¿necesito comprobarlo?) y el otro, **memoria** (¿lo conservo?). Se pueden tener datos muy viejos en el álbum (siguen ahí, se enseñan al instante y se revalidan) y se pueden haber tirado datos que seguían frescos.
+
+<Pregunta id="cache-stale-time-por-defecto" />
+
+### Qué hace que una foto se rehaga
+
+Una consulta con datos **viejos** se revalida en segundo plano, sin spinner, en tres momentos por defecto: cuando se **monta** un componente nuevo que la usa (`refetchOnMount`), cuando la ventana **recupera el foco** (`refetchOnWindowFocus`) y cuando vuelve la **red** (`refetchOnReconnect`). Si los datos están frescos, no pasa nada. También puedes forzar la petición a mano con la función `refetch` que devuelve `useQuery`, o marcar los datos como viejos con la invalidación, que veremos enseguida.
+
+<AntesDeSeguir>
+
+Dos consultas idénticas, una con `staleTime: 0` y otra con `staleTime: 60000`. El usuario cambia de pestaña y vuelve a los 10 segundos. ¿Cuál de las dos se vuelve a pedir?
+
+<Respuesta>
+
+Solo la de `staleTime: 0`. Con 60 s de confianza, a los 10 s la foto sigue siendo fresca y el foco no la toca; con 0 está vieja desde que llegó, y el foco la rehace. Ojo, el foco no siempre significa "pedir de nuevo": es una comprobación de frescura, no una orden.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cache-refetch-on-focus" />
+
+Así es como se decide en un reloj ficticio. Ejecútalo en tu cabeza antes de comprobarlo:
+
+<Pregunta id="cache-predecir-stale-time" />
+
+<Ejercicio id="cache-ej-stale-time" />
+
+### Dos componentes, una petición
+
+La **deduplicación** es lo que vimos al final de la lección anterior: si varios componentes piden la misma clave mientras hay una petición en curso, todos se cuelgan de ella. Es una propiedad de lo que está **en vuelo**, no de lo que está en la caché. Los dos conceptos se confunden mucho.
+
+<Pregunta id="cache-dedup-vs-cache" />
+
+---
+
+## gcTime: el cajón de lo que nadie mira
+
+Mientras al menos un componente observa una consulta, esta no se recolecta. Cuando se desmonta el último, la consulta queda **inactiva** y arranca el temporizador de `gcTime`. Si vuelve a montarse un componente antes de que expire, los datos siguen ahí y el temporizador se cancela; la siguiente vez que quede inactiva, la cuenta empieza otra vez desde cero.
+
+<Pregunta id="cache-gc-time-cuenta" />
+
+<Pregunta id="cache-predecir-gc" />
+
+<Callout type="cuidado">
+
+Un `gcTime` corto (o cero) y un `staleTime` largo se anulan entre sí: la entrada se recolecta antes de que la confianza sirva para nada. Y al revés, un `gcTime` largo con `staleTime` 0 enseña al instante lo que había (aunque sea muy viejo) mientras se revalida. Pregúntate siempre por separado: ¿cuánto confío? y ¿cuánto conservo?
+
+</Callout>
+
+<Pregunta id="cache-stale-vs-gc" />
+
+<Profundiza titulo="Cuando varios componentes piden tiempos distintos">
+
+Dos componentes con la misma clave pueden declarar `gcTime` distintos. La referencia de `useQuery` explica que, cuando se especifican tiempos distintos, se usa el más largo (paráfrasis), que `Infinity` desactiva la recolección y que el máximo práctico es de unos 24 días. Y `refetchOnMount: false` evita que un componente adicional dispare una revalidación al montarse.
+
+</Profundiza>
+
+<Ejercicio id="cache-ej-gc-time" />
+
+---
+
+## Las mutaciones: decirle a la caché que algo cambió
+
+Una consulta **lee**. Para **crear, actualizar o borrar** datos o provocar efectos en el servidor se usa `useMutation`. No se ejecuta sola al montar el componente ni guarda un resultado compartido por clave como las consultas: se dispara cuando tú lo decides, con `mutate`.
+
+```tsx
+function NuevaTarea() {
+  const mutacion = useMutation({ mutationFn: (texto: string) => crearTarea(texto) });
+  return (
+    <button disabled={mutacion.isPending} onClick={() => mutacion.mutate("Comprar pan")}>
+      Añadir
+    </button>
+  );
+}
+```
+
+Una mutación está siempre en uno de cuatro estados: `idle` (no está corriendo o se acaba de reiniciar), `pending` (corriendo), `error` y `success`. Tiene callbacks (`onMutate`, `onSuccess`, `onError`, `onSettled`): `onSettled` se ejecuta siempre al final, tanto con éxito como con error.
+
+`mutate` no devuelve nada: el resultado está en el estado o en los callbacks. `mutateAsync` devuelve una promesa que resuelve con el resultado o rechaza con el error.
+
+<Pregunta id="cache-mutate-vs-mutate-async" />
+
+### El bug del ticket
+
+Y aquí está el motivo de #1315. La mutación escribió en el servidor, pero la caché sigue con **la foto de antes**, y con `staleTime: Infinity` nunca desconfía de ella. Para la librería, no ha pasado nada: nadie le ha dicho que la foto con la etiqueta `["tareas"]` ya no refleja la realidad.
+
+<Pregunta id="cache-mutacion-sin-invalidar" />
+
+La solución estándar es **invalidar** las consultas afectadas cuando la mutación tiene éxito:
+
+```tsx
+const queryClient = useQueryClient();
+
+const mutacion = useMutation({
+  mutationFn: crearTarea,
+  onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tareas"] }),
+});
+```
+
+`invalidateQueries` hace dos cosas: **marca** como viejas todas las consultas que coinciden con la clave (aunque su `staleTime` no se haya cumplido) y **vuelve a pedir** las que están en uso en ese momento. La coincidencia es por **prefijo**: `["tareas"]` alcanza a `["tareas"]`, `["tareas", { pagina: 1 }]` y `["tareas", { hechas: true }]`. Una clave más específica alcanza solo a las que la contienen, y con `exact: true` solo a la clave idéntica. Para afinar más hay un `predicate`.
+
+<Pregunta id="cache-invalidar-prefijo" />
+
+<Ejercicio id="mutaciones-ej-plan-de-invalidacion" />
+
+### Devolver la promesa
+
+Mira el detalle de la versión anterior: `onSuccess` **devuelve** la promesa de `invalidateQueries`. Si un callback devuelve una promesa, la librería la espera. La documentación de invalidaciones lo explica: `isPending` es true hasta que `onSuccess` se resuelve, de modo que la mutación no se da por terminada hasta que la lista ya se refrescó. Si no la devuelves, el botón se habilita antes de que los datos nuevos lleguen.
+
+<Pregunta id="cache-on-success-await" />
+
+<Callout type="clave">
+
+Una mutación no toca la caché por sí sola. Después de cambiar algo en el servidor hay que decirle a la caché qué fotos ya no valen: invalidando su clave (la ruta habitual) o, como verás en la siguiente lección, escribiendo directamente en la caché.
+
+</Callout>
+
+<Ejercicio id="mutaciones-ej-usemutation-minimo" />
+
+---
+
+## El caso, resuelto
+
+Volvamos al ticket #1315.
+
+1. **Datos viejos, ¿y qué dispara el refresco?** Con `staleTime: Infinity` nada: ni montar, ni foco, ni red. Fue lo que hizo callar a las peticiones y también lo que dejó el contador clavado.
+2. **¿Y lo que nadie mira?** Cuando la lista se desmonta y vuelve, sigue en la caché (5 minutos por defecto), pero sin ninguna regla de refresco.
+3. **Deduplicación:** dos componentes pidiendo `["tareas"]` a la vez seguían compartiendo la petición, así que el problema de las "demasiadas peticiones" no estaba ahí.
+4. **Decirle a la caché que algo cambió:** `onSuccess` con `invalidateQueries({ queryKey: ["tareas"] })` devolviendo la promesa. Con eso, tras crear una tarea, la lista y el contador (que usa una clave que empieza igual) se refrescan.
+
+Y la configuración global queda más honesta. Un `staleTime` de unos segundos en lo que de verdad cambia poco para evitar rebotes, no `Infinity` en todas partes; y la invalidación como mecanismo explícito para lo que cambia por tu propia acción. Lo que cambia por la acción de **otras** personas no lo detecta ninguna mutación tuya: solo lo recoge una revalidación (por ejemplo al montar o al recuperar el foco, y para eso los datos tienen que poder estar viejos).
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora distingues dos relojes que parecían uno: `staleTime` decide cuánto confías en un dato antes de volver a comprobarlo y `gcTime` decide cuánto tiempo conservas lo que nadie usa. Sabes qué dispara una revalidación (montar, foco, red), por qué la deduplicación habla de peticiones en vuelo y no de datos guardados, y por qué una mutación necesita avisar a la caché invalidando claves, devolviendo la promesa para que el estado `pending` dure hasta que la lista esté al día.
+
+Queda una incomodidad: entre el clic y la respuesta del servidor el usuario ve la lista igual que antes, y la invalidación tarda un viaje más a la red. La siguiente pieza del módulo es **actualizar la caché antes de que responda el servidor**, y deshacerlo si falla: updates optimistas.

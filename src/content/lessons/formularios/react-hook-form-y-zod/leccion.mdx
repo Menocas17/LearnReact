@@ -1,0 +1,356 @@
+## Un formulario que va a trompicones
+
+Te asignan este ticket en la web de alta de clientes:
+
+> **#3310 — "El formulario de registro va lento al escribir, y deja pasar emails que luego el servidor rechaza".**
+> 1) En el formulario de alta (22 campos) cada letra que se teclea tarda en aparecer, sobre todo en
+> móviles viejos. 2) Soporte tiene casos de usuarios que ven "¡Cuenta creada!" y luego un correo
+> diciendo que el alta falló: el navegador aceptó el email y el servidor no. 3) Las reglas de
+> contraseña están escritas dos veces y no coinciden.
+
+Abres el componente y es lo que escribirías en tus primeros formularios:
+
+```tsx
+function Alta() {
+  const [email, setEmail] = useState("");
+  const [pass, setPass] = useState("");
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  // …20 estados más
+
+  function enviar(e: React.FormEvent) {
+    e.preventDefault();
+    const nuevos: Record<string, string> = {};
+    if (!/^\S+@\S+$/.test(email)) nuevos.email = "Email no válido";
+    if (pass.length < 6) nuevos.pass = "Mínimo 6 caracteres";
+    setErrores(nuevos);
+    if (Object.keys(nuevos).length === 0) crearCuenta({ email, pass });
+  }
+  // …
+}
+```
+
+Y en el servidor, en otro archivo, otra función con su propia idea de lo que es un email y de cuántos
+caracteres necesita una contraseña (8).
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué un formulario con `useState` en cada campo se vuelve a renderizar con cada tecla, y qué
+   hace React Hook Form para evitarlo?
+2. ¿Cuándo se valida un campo: al escribir, al salir, al enviar?
+3. ¿Cómo describes las reglas **una sola vez** con Zod y las usas en el cliente y en el servidor?
+4. ¿Qué tienes que vigilar al unirlos (mensajes, números, tipos)?
+
+---
+
+## Trasfondo: de «controlado» a «sin controlar»
+
+En la lección de formularios controlados viste que React puede ser la fuente de verdad del valor de
+un input (`value` + `onChange`). Es cómodo, pero cada pulsación pasa por el estado y vuelve a
+renderizar el componente que lo posee.
+
+**React Hook Form** (RHF) hace la apuesta contraria. Su documentación dice que «abraza los componentes
+no controlados y los inputs nativos»: el valor se queda en el DOM, y la librería lo lee cuando hace
+falta. Entre sus objetivos está aislar los re-renders. Su API central es un hook, `useForm`, que
+devuelve `register`, `handleSubmit` y `formState`.
+
+**Zod** es una librería de validación «TypeScript-first», sin dependencias externas. Describes la
+forma de unos datos una vez, y de ese esquema salen la validación en tiempo de ejecución **y** el tipo
+estático. La documentación vigente es la de Zod 4 (que declara estable; esta lección se comprobó con
+la 4.6.7). Los dos mundos se unen con un **resolver**: una pieza de `@hookform/resolvers` que traduce
+un esquema al formato de errores que espera RHF.
+
+Todo lo que ves aquí se comprobó ejecutando `react-hook-form` 7.94, `@hookform/resolvers` 7.0.29 y
+`zod` 4.6.7 con React 19.3.
+
+---
+
+## La hoja de registro del hotel
+
+Una sola imagen para toda la lección: **la recepción de un hotel**.
+
+- Cada huésped (cada `<input>`) **escribe en su propia hoja**. Eso es un campo no controlado: el valor
+  vive en el DOM.
+- La **recepción** (RHF) no copia cada letra que se escribe: guarda una **referencia** a cada hoja
+  y la recoge cuando toca (al enviar, al salir del campo o al teclear, según el `mode`).
+- La **aduana** (el esquema de Zod) revisa lo que entregan y decide si pasa. Hay una sola aduana, y
+  la misma normativa vale en el mostrador de recepción (cliente) y en la puerta del país (servidor).
+
+### Capa 1: `register` entrega la referencia
+
+```tsx
+const { register, handleSubmit, formState: { errors } } = useForm({
+  defaultValues: { email: "" },
+});
+
+<form onSubmit={handleSubmit(onValid)}>
+  <input {...register("email", { required: "Obligatorio" })} />
+</form>
+```
+
+`register("email")` devuelve `{ name, onChange, onBlur, ref }` (lo comprobamos ejecutando RHF). Con la
+`ref` la librería tiene el elemento y puede leer su valor del DOM cuando quiera; `onChange` y `onBlur`
+le avisan de lo que ocurre. El input no recibe `value`: es no controlado.
+
+<Pregunta id="rhf-register-forma" />
+
+### Capa 2: cuándo se renderiza (y cuándo no)
+
+El ticket decía que cada letra tarda. Un formulario controlado hace, por cada pulsación, un
+`setState` y por tanto un render del componente. Con `register` no hay `setState` en la ruta de
+escritura. La diferencia, medida:
+
+<AntesDeSeguir>
+
+Un campo de texto en dos versiones: controlada con `useState` y con `register`. Escribes tres letras.
+¿Cuántos renders extra hace cada una? (No cuentes el inicial.)
+
+<Respuesta>
+
+Con `useState`: 3 renders extra, uno por letra. Con `register`: 0. El valor vive en el DOM y escribir
+no toca el estado de React. Lo medimos contando renders del componente con React 19.3 y RHF 7.94.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rhf-renders-register-vs-estado" />
+
+Pero no todo es gratis. Si quieres **mostrar** lo que se escribe, tienes que suscribirte, y la
+suscripción provoca renders. Dónde se suscribe es lo que importa:
+
+- `watch("nombre")` en el componente que llama a `useForm`: ese componente se renderiza cada vez
+  que cambia `nombre` (medimos 3 renders extra en 3 pulsaciones).
+- `useWatch({ control, name: "nombre" })` en un componente hijo: se renderiza solo el hijo. Medimos 0
+  renders extra en el padre y 3 en el hijo, lo que coincide con la documentación de `useWatch`.
+
+<Pregunta id="rhf-watch-vs-usewatch" />
+
+<Callout type="clave">
+
+En RHF el valor vive en el DOM. Los renders aparecen **donde te suscribes** (`watch`, `useWatch`,
+`formState`). Suscríbete en el componente más pequeño posible.
+
+</Callout>
+
+### ¿Y los componentes que son controlados por naturaleza?
+
+Hay componentes de UI (selects personalizados, pickers de fecha, librerías como MUI o React-Select)
+que no exponen un `<input>` con `ref`, solo `value` y `onChange`. Para ellos RHF ofrece **`Controller`**
+(y el hook `useController`), un render prop que te da `field` (`value`, `onChange`, `onBlur`, `name`,
+`ref`) y `fieldState`. La propia documentación avisa de que no debes registrar el input otra vez
+dentro de un `Controller`. En nuestras mediciones, escribir en un campo con `Controller` junto a otro
+con `register` no volvió a renderizar el componente del formulario. Reserva `Controller` para lo que
+lo necesita: los inputs nativos se quedan con `register`.
+
+### Capa 3: cuándo se valida
+
+La recepción recoge la hoja cuando se lo dices. Eso es `mode` en `useForm` (por defecto `"onSubmit"`),
+con estas opciones: `onSubmit`, `onBlur`, `onChange`, `onTouched` y `all`. Tras el primer envío, los
+campos con error se revalidan según `reValidateMode` (por defecto `"onChange"`), salvo con `mode: "all"`, que
+sigue validando al teclear y al salir (lo comprobamos ejecutando la librería).
+
+Lo que comprobamos al ejecutar la librería:
+
+- **`onSubmit` (por defecto)**: escribir no valida; al enviar aparece el error; después, corregir
+  lo hace desaparecer al teclear (`reValidateMode: "onChange"`), sin otro envío.
+- **`onBlur`**: valida al salir del campo y **solo** entonces. Si arreglas el valor, el error
+  no se va hasta el siguiente blur.
+- **`onChange` y `all`**: validan al teclear; `all` también al salir.
+- **`onTouched`**: la primera validación es al salir del campo; a partir de ahí, en cada cambio.
+
+La documentación de `useForm` avisa de que `onChange` puede perjudicar al rendimiento.
+
+<Pregunta id="rhf-mode-defecto" />
+
+<Pregunta id="rhf-mode-onblur" />
+
+<Profundiza titulo="Las reglas de validación nativas de register">
+
+`register("campo", { required, minLength, pattern, validate… })` define reglas por campo, sin
+librerías. La documentación subraya que son reglas de RHF, **no atributos HTML nativos**. Sirven
+para formularios pequeños; cuando las reglas se repiten, dependen unas de otras o deben ejecutarse
+también en el servidor, un esquema es mejor sitio. Y no se mezclan: con un `resolver`, estas reglas
+no se aplican (la documentación de `useForm` lo dice y lo comprobamos).
+
+</Profundiza>
+
+<Pregunta id="rhf-resolver-ignora-reglas" />
+
+---
+
+## Capa 4: la aduana, un esquema Zod
+
+Un esquema de Zod describe la forma de los datos y las reglas, con mensajes en español:
+
+```ts
+import { z } from "zod";
+
+export const alta = z
+  .object({
+    email: z.email("Email no válido"),
+    edad: z.number("Indica un número").int().min(18, "Debes ser mayor de edad"),
+    pass: z.string().min(8, "Mínimo 8 caracteres"),
+    pass2: z.string(),
+  })
+  .refine((d) => d.pass === d.pass2, {
+    path: ["pass2"],
+    error: "Las contraseñas no coinciden",
+  });
+
+export type Alta = z.infer<typeof alta>;
+```
+
+Tres cosas de Zod 4 que aparecen aquí (todas en la documentación):
+
+- **`z.email()`**: validadores de formato como funciones de nivel superior.
+- **El mensaje** va como último argumento del check (`min(8, "…")`) o en la propiedad `error`. La
+  precedencia, de mayor a menor, es: el check, el esquema, el parse, la configuración global y el
+  locale. Si no personalizas nada, los mensajes por defecto están en **inglés**. Se pueden cambiar en
+  bloque con `z.config()` y un locale.
+- **`z.infer<typeof alta>`** extrae el tipo estático. El tipo y la validación salen del mismo sitio,
+  así que no pueden desincronizarse.
+
+<Pregunta id="zod-mensaje-por-defecto" />
+
+`safeParse` no lanza: devuelve una unión discriminada por `success` con `data` o `error`. Es lo que
+usa el resolver, y lo que usarás tú en el servidor.
+
+```ts
+const r = alta.safeParse(valores);
+if (r.success) r.data;        // tipado como Alta
+else r.error.issues;           // [{ path, code, message }, …]
+```
+
+### El resolver: conectar la aduana con la recepción
+
+```tsx
+import { zodResolver } from "@hookform/resolvers/zod";
+
+const { register, handleSubmit, formState: { errors } } = useForm({
+  resolver: zodResolver(alta),
+});
+```
+
+El resolver ejecuta el esquema contra **todos** los valores del formulario y devuelve
+`{ values, errors }` con los errores anidados por campo (RHF exige claves anidadas, no planas como
+`"items.1.nombre"`). Tus `<p>` leen `errors.email?.message` igual que antes. Los datos que recibe
+`onValid` son los de **salida** del esquema, ya convertidos.
+
+### Trampa 1: el DOM entrega strings
+
+Un `<input type="number">` entrega siempre un string en `.value`. Si usas `z.number()` sin más, el
+valor «20» no es un número: el esquema falla.
+
+<AntesDeSeguir>
+
+`<input type="number" {...register("edad")} />` con `z.number("Indica un número")`. El usuario escribe
+20 y envía. ¿Pasa? ¿Y con `register("edad", { valueAsNumber: true })`? ¿Y con `z.coerce.number()` en
+el esquema?
+
+<Respuesta>
+
+Sin ninguna de las dos cosas, no pasa: el valor llega como el string «20» y el esquema responde
+«Indica un número». Con `valueAsNumber: true` RHF entrega el número 20 y pasa; con
+`z.coerce.number()` es el esquema quien convierte, y también pasa. Las tres variantes se probaron.
+Con `valueAsNumber`, un campo vacío da `NaN`, que `z.number()` rechaza.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="zod-input-number-string" />
+
+### Trampa 2: un `refine` sin `path` no cae en ningún campo
+
+El `.refine` del objeto compara dos campos. Sin `path`, su issue tiene un camino vacío y no pertenece
+a ningún campo: tu `<p>{errors.pass2?.message}</p>` queda vacío y el formulario no envía sin decir
+por qué. Con `path: ["pass2"]` el error llega a `errors.pass2`.
+
+<Pregunta id="zod-refine-path" />
+
+### Trampa 3: entrada y salida no son el mismo tipo
+
+Cuando el esquema transforma o pone valores por defecto, lo que escribe el usuario (**input**) y lo
+que recibe tu código (**output**) difieren. Zod los llama `z.input<typeof s>` y `z.output<typeof s>`
+(`z.infer` es igual que `z.output`). Con `alias: z.string().default("anon")`, comprobamos con el
+compilador que en `z.input` el alias es opcional (`alias?: string`) y en la salida es obligatorio.
+Con `z.coerce.number()`, la entrada es `unknown` y la salida, `number`.
+
+Eso importa al tipar `useForm`: el README de `@hookform/resolvers` advierte de que pasar un solo
+genérico a `useForm<T>` fija entrada y salida al mismo tipo y choca con `zodResolver`. La
+solución es dejar que se infiera, o dar los tres genéricos:
+`useForm<z.input<typeof esquema>, unknown, z.output<typeof esquema>>`.
+
+<Pregunta id="zod-input-vs-output-useform" />
+
+---
+
+## Una aduana para los dos lados
+
+El tercer síntoma del ticket (reglas duplicadas que no coinciden) tiene arreglo directo: el
+esquema vive en un módulo sin dependencias de React (por ejemplo `alta.schema.ts`) y lo importan el
+formulario y el servidor.
+
+```ts
+// En una Server Action o un endpoint
+const r = alta.safeParse(Object.fromEntries(formData));
+if (!r.success) return { errores: z.flattenError(r.error).fieldErrors };
+// r.data ya está validado y tipado
+```
+
+`z.flattenError` devuelve `{ formErrors, fieldErrors }`; `fieldErrors` es un array de mensajes por
+campo, serializable para devolverlo al cliente. `z.treeifyError` da un árbol anidado y
+`z.prettifyError` un texto para logs; `z.formatError` está marcado como obsoleto en la documentación.
+
+<Pregunta id="zod-flatten-servidor" />
+
+<Callout type="cuidado">
+
+La validación del cliente es comodidad, no seguridad: el servidor tiene que volver a validar con el
+mismo esquema, porque cualquiera puede saltarse el formulario.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+1. **Lento al escribir**: el formulario usaba un `useState` por campo, así que cada tecla renderizaba
+   el componente entero. Con `register` los campos son no controlados y la escritura no pasa por el
+   estado de React. Las suscripciones (`watch`, `useWatch`, `formState`) se colocan en componentes
+   pequeños.
+2. **Emails que el navegador aceptaba y el servidor no**: había dos normativas distintas. Ahora hay un
+   esquema, `z.email(...)`, importado por cliente y servidor.
+3. **Contraseñas con reglas distintas**: un único `z.string().min(8, "…")`, con el `.refine` de
+   coincidencia apuntando al `path` correcto.
+
+Quedaban las vigilancias de la última parte: los strings del DOM (`valueAsNumber` o `z.coerce`),
+el `path` de los refines y los tipos de entrada y salida al tipar `useForm`.
+
+## Práctica
+
+Empiezas por la mecánica de RHF: un `register` que no vuelve a renderizar y las reglas de
+cuándo se valida. Después pasas a la aduana: un resolver que convierte los issues de un esquema en
+los errores anidados que espera RHF, y los tipos de entrada y salida de un esquema. Ninguna de las dos
+librerías está en el sandbox del runner, así que modelas su comportamiento con código propio
+(los enunciados lo dicen).
+
+<Ejercicio id="rhf-mini-form" />
+
+<Ejercicio id="rhf-cuando-validar" />
+
+<Ejercicio id="zod-resolver-errores" />
+
+<Ejercicio id="zod-tipos-compartidos" />
+
+## Cierre
+
+Ahora puedes explicar por qué un formulario de RHF no se vuelve a renderizar al teclear (el valor
+vive en el DOM y la librería lo lee por la `ref`), dónde pagas ese coste cuando te suscribes y cómo
+decides cuándo validar con `mode` y `reValidateMode`. Sabes que un esquema de Zod es la fuente única
+de reglas y de tipos para cliente y servidor, que el resolver traduce sus issues a errores anidados,
+y qué fallos silenciosos esperan al unirlos: strings del DOM, `refine` sin `path` y la diferencia
+entre entrada y salida.
+
+Con esto tienes la base del módulo: sobre ella se construyen los campos dinámicos (`useFieldArray`),
+la validación con Server Actions y la accesibilidad de los errores.

@@ -1,0 +1,391 @@
+## Un panel lateral que mueve media aplicación
+
+Llega este ticket al tablero, con una grabación del Profiler de React adjunta:
+
+> **#1342 — "Abrir y cerrar el panel lateral hace que se repinte todo el dashboard".** Al pulsar
+> el botón del menú, el panel se abre, pero en el Profiler se renderizan también la tabla de
+> pedidos, el selector de tema y el avatar. Y el nuevo contador de notificaciones de la cabecera
+> hace lo mismo cada vez que llega una. En la reunión alguien dice "esto se arregla con Redux" y
+> otra persona, "con Zustand, que es más ligero".
+
+El código es el que escribiría cualquiera que ya conoce Context:
+
+```tsx
+const AppContext = createContext<AppValue | null>(null);
+
+function AppProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState({ sidebarOpen: false, theme: "claro", notificaciones: 0 });
+  return <AppContext value={{ state, setState }}>{children}</AppContext>;
+}
+```
+
+Antes de instalar nada, conviene responder por qué ocurre lo que ocurre. Cuatro preguntas que esta
+lección va a responder:
+
+1. ¿Por qué cambiar un solo campo renderiza a todos los que leen el contexto?
+2. ¿Dónde debería vivir cada pieza de estado: local, en el padre, con `children`, en Context o en un store?
+3. ¿Cómo funciona un store como Zustand por dentro y qué hace un selector?
+4. ¿Qué te aporta frente a `useSyncExternalStore` a mano, y qué riesgos trae?
+
+---
+
+## Trasfondo: por qué existen las librerías de estado
+
+React ya trae su propio estado (`useState`, `useReducer`) y una forma de compartirlo (props y
+contexto). Las librerías de estado externas aparecen cuando esas herramientas empiezan a doler: estado
+que necesitan componentes muy alejados, o actualizaciones tan frecuentes que renderizar a todos los
+lectores de un contexto se nota.
+
+Zustand es una de ellas. Su repositorio está en la organización `pmndrs` y se describe a sí mismo
+como una solución de gestión de estado «small, fast and scalable» (pequeña, rápida y escalable) que
+usa «simplified flux principles», con una API basada en hooks (según su README). Lo que la hace interesante para esta lección es que su núcleo es muy
+pequeño: en la versión 5.1.1 (la que se ha ejecutado para esta lección) el almacén son unas
+treinta líneas de JavaScript y el enlace con React es una llamada a `useSyncExternalStore`, el hook
+que viste en la lección de stores externos. Lo vas a ver entero.
+
+## La escalera y el tablón
+
+Dos imágenes que se combinan.
+
+**La escalera.** Tu estado debe vivir **en el escalón más bajo que funcione**. Subes un escalón solo
+cuando el anterior te falla:
+
+1. **Local** (`useState` en el componente): solo ese componente lo necesita.
+2. **Levantado**: lo necesitan dos o más componentes cercanos; sube al padre común más cercano.
+3. **Composición con `children`**: el dato cruza muchas capas que no lo usan; extrae componentes.
+4. **Context**: lo necesitan muchos componentes alejados y cambia poco.
+5. **Store externo**: lo necesitan muchos componentes alejados y cambia a menudo, o hay que leerlo y
+   escribirlo desde fuera de React.
+
+**El tablón de avisos.** Un componente que lee un contexto mira **un tablón con una sola hoja**: si
+cambia cualquier línea, todos los que miran el tablón tienen que releer la hoja. Un store con
+selectores es un tablón **con casilleros**: cada componente se suscribe a un casillero y solo
+recibe aviso si cambia ese.
+
+Los límites de la imagen: la escalera es una guía de criterio, no una ley (los equipos eligen otros
+puntos de corte), y el tablón habla de re-renders, no de quién es el dueño de los datos ni de
+si deberían estar en el servidor.
+
+---
+
+## Los tres primeros escalones
+
+### Local y levantado
+
+Un `useState` en un componente es lo más simple que puede funcionar. Cuando dos componentes
+necesitan cambiar juntos, react.dev propone «levantar el estado»: quitarlo de ambos, moverlo a su
+padre común más cercano y pasarlo hacia abajo por props. Cada pieza de estado tiene **un único
+dueño**; no significa que todo el estado esté en un sitio, sino que para cada dato hay un componente
+concreto que lo guarda.
+
+<Pregunta id="czu-elegir-nivel" />
+
+Un error frecuente al levantar es guardar también lo que se puede **calcular** a partir de ese
+estado (la lista filtrada, el número de resultados). Eso duplica la fuente de verdad y obliga a
+mantener dos cosas sincronizadas. Se calcula en el render, y el ejercicio de esta lección lo
+practica.
+
+### El prop drilling no siempre pide Context
+
+Pasar una prop por cuatro componentes que no la usan escuece, pero la documentación de React advierte
+de que Context es muy tentador y que es demasiado fácil abusarlo (en inglés: «too easy to overuse it»). Antes de usarlo propone dos
+cosas: empezar pasando las props de forma explícita (deja claro qué componente usa qué dato) y
+**extraer componentes y pasar JSX como `children`**. Si `Layout` recibe `children`, en vez de
+`posts`, puedes escribir `<Layout><Posts posts={posts} /></Layout>` y desaparecen las capas
+intermedias.
+
+<Pregunta id="czu-antes-del-contexto" />
+
+---
+
+## Context: qué hace bien y qué no
+
+### Cuando sí
+
+Los casos de uso que lista react.dev son tema, cuenta actual, enrutamiento y gestión de estado
+(típicamente un reducer junto con contexto, para estado complejo que leen componentes lejanos). Son
+datos que muchos componentes leen y que **cambian poco**.
+
+### El tablón de una sola hoja
+
+El contexto tiene una regla que explica el ticket: cuando el valor del proveedor cambia (se compara
+con `Object.is`), React vuelve a renderizar **todos los componentes que lo leen**, y, según react.dev,
+saltarse renders con `memo` no impide que reciban valores de contexto nuevos. Si guardas varias cosas en un único objeto, cualquier campo que cambie renderiza a todos los
+lectores, incluso a los que solo leen otro campo.
+
+<AntesDeSeguir>
+
+Un proveedor guarda `{ count, name }` en un único contexto. `Nombre` lee solo `name` y `Contador` lee
+solo `count`; ambos están en `memo`. ¿Qué componentes se renderizan al incrementar `count`? ¿Y si
+`count` y `name` estuvieran en un store de Zustand y cada componente seleccionara su campo?
+
+<Respuesta>
+
+Con el contexto, **los dos** (se ejecutó con React 19.3, react-dom y `act`: tras el incremento, se
+renderizaron `Nombre` y `Contador`). Con el store de Zustand y un selector por componente, **solo
+`Contador`**. La diferencia es dónde se decide qué ha cambiado: en el contexto, React compara el
+valor entero; en el store, cada componente compara el resultado de su propio selector.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="czu-context-rerender" />
+
+### Cómo se arregla dentro de Context
+
+La propia doc propone mantener estable el valor (`useMemo` para el objeto, `useCallback` para las
+funciones) y, para estado complejo, separar contextos. Una división habitual es **estado** y
+**acciones** en contextos distintos, porque las funciones suelen ser estables y quien solo las
+llama no tiene que renderizarse cuando cambia el estado: es lo que practicas en el primer
+ejercicio. Funciona, pero cada contexto sigue siendo una hoja entera: el límite no es de
+Context, es de su modelo.
+
+<Callout type="clave">
+
+Context sirve para **distribuir** un valor a un subárbol, no para **suscribirse a una parte** de él.
+Si necesitas suscripciones finas (muchos lectores, cambios frecuentes), el sitio es un store con
+selectores; si cambia poco, Context es suficiente y no añade dependencias.
+
+</Callout>
+
+---
+
+## Zustand: el store entero en treinta líneas
+
+### El store
+
+Un store de Zustand es un objeto **fuera de React** con tres operaciones: leer el estado, cambiarlo
+y suscribirse. Este es el núcleo (versión simplificada de `zustand/vanilla` 5.1.1, que se ha leído para
+escribir esta lección: omite el parámetro `replace`, el tratamiento de valores no objeto y `getInitialState`):
+
+```js
+function crearStore(inicial) {
+  let estado;
+  const oyentes = new Set();
+  const setState = (parcial) => {
+    const siguiente = typeof parcial === "function" ? parcial(estado) : parcial;
+    if (!Object.is(siguiente, estado)) {
+      const previo = estado;
+      estado = Object.assign({}, estado, siguiente);
+      oyentes.forEach((oyente) => oyente(estado, previo));
+    }
+  };
+  const subscribe = (oyente) => {
+    oyentes.add(oyente);
+    return () => oyentes.delete(oyente);
+  };
+  estado = inicial(setState);
+  return { getState: () => estado, setState, subscribe };
+}
+```
+
+Tres decisiones están ahí a la vista:
+
+- **`set` hace un merge superficial** (`Object.assign`) y crea un objeto de estado **nuevo** cada
+  vez: el estado anterior no se muta. Esa inmutabilidad es la que exige `useSyncExternalStore`.
+- **Solo se salta el aviso si recibes el mismo objeto** (`Object.is`); un objeto nuevo siempre avisa
+  aunque los valores sean los mismos.
+- **`subscribe` devuelve la baja.**
+
+<Pregunta id="czu-merge-y-suscripcion" />
+
+<Pregunta id="czu-set-mismo-valor" />
+
+Y un detalle que sorprende: el merge es de **un solo nivel**. Si tienes un objeto anidado y quieres
+cambiar un campo suyo, tienes que copiar el resto: la documentación de `create` dice que `set` solo mezcla el nivel superior y que
+los objetos anidados se copian con spread. Por ejemplo, `set((s) => ({ user: { ...s.user, age: 31 } }))`.
+
+<Pregunta id="czu-merge-superficial" />
+
+### Usarlo desde React
+
+Con la librería, el store se crea con `create` y el resultado **es un hook**. Los datos y las acciones
+viven en el mismo objeto:
+
+```tsx
+import { create } from "zustand";
+
+interface Estado {
+  sidebarOpen: boolean;
+  notificaciones: number;
+  alternarSidebar: () => void;
+  notificar: () => void;
+}
+
+export const useApp = create<Estado>()((set) => ({
+  sidebarOpen: false,
+  notificaciones: 0,
+  alternarSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+  notificar: () => set((s) => ({ notificaciones: s.notificaciones + 1 })),
+}));
+
+function BotonMenu() {
+  const alternar = useApp((s) => s.alternarSidebar);
+  return <button onClick={alternar}>Menú</button>;
+}
+
+function Campana() {
+  const n = useApp((s) => s.notificaciones);
+  return <span>{n}</span>;
+}
+```
+
+Fíjate en tres cosas. No hay `Provider`: el store es un objeto de módulo y cualquier componente puede
+usar el hook. El hook recibe un **selector**: `BotonMenu` solo se vuelve a renderizar si cambia la
+referencia de `alternarSidebar` (nunca), y `Campana` solo si cambia `notificaciones`. Y la forma
+`create<Estado>()(...)` (con dos pares de paréntesis) es la que muestra la guía de TypeScript de
+Zustand; con ella, `useApp((s) => s.notificaciones)` tiene tipo `number`, y
+`useApp.setState({ notificaciones: "x" })` es un error de compilación (se comprobó con TypeScript
+5.9.3).
+
+El hook también lleva el store pegado: `useApp.getState()`, `useApp.setState(...)`,
+`useApp.getInitialState()` y `useApp.subscribe(...)` funcionan **fuera de React** (en un manejador
+de eventos, en un `WebSocket`, en un test).
+
+### Los selectores y la foto
+
+El selector decide cuándo se repinta el componente: Zustand compara con `Object.is` lo que devuelve
+(la documentación de `useShallow` lo dice: el selector provoca re-render si su salida cambió según
+`Object.is`). Con valores primitivos o con referencias que ya existen en el estado, funciona
+perfecto. El problema está en construir objetos o arrays dentro del selector:
+
+<Pregunta id="czu-selector-objeto-nuevo" />
+
+<AntesDeSeguir>
+
+Un componente usa `const { name } = useApp((s) => ({ name: s.name }))`. ¿Qué crees que ocurre al
+renderizarlo?
+
+<Respuesta>
+
+Ejecutado con Zustand 5.1.1, React 19.3 y `act`, **lanzó «Maximum update depth exceeded»**, y React
+avisó por consola de que «el resultado de `getSnapshot` debería estar cacheado para evitar un bucle
+infinito». El selector devuelve un objeto nuevo en cada llamada, React compara con `Object.is` y cree
+que el store cambió siempre. Las salidas son: seleccionar los campos por separado con varios
+selectores, o envolver el selector con `useShallow` (de `zustand/react/shallow`), que compara
+superficialmente el resultado.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="czu-selector-objeto-bucle" />
+
+### Y debajo, `useSyncExternalStore`
+
+El hook de Zustand 5.1.1 es esencialmente esto (leído en `esm/react.mjs`):
+
+```js
+function useStore(api, selector = identidad) {
+  return React.useSyncExternalStore(
+    api.subscribe,
+    React.useCallback(() => selector(api.getState()), [api, selector]),
+    () => selector(api.getInitialState()),
+  );
+}
+```
+
+Es el hook de React que viste en la lección anterior: `subscribe` para avisar, un `getSnapshot` que
+aplica el selector y un tercer argumento con la foto del servidor, que Zustand toma del estado
+inicial. Por eso el store debe devolver estados inmutables (cada `set` crea un objeto nuevo) y por
+eso el selector no puede fabricar referencias nuevas.
+
+<Pregunta id="czu-por-debajo" />
+
+Comparado con escribir tú el store y llamar a `useSyncExternalStore`, Zustand te da: la API de
+`create`, los selectores listos, el merge de `set`, los tipos y el ecosistema de middleware. El
+mecanismo es el mismo; la librería te ahorra escribirlo y mantenerlo. Si tu necesidad cabe en un
+`useReducer` con Context, sigue siendo la opción con menos dependencias.
+
+<Profundiza titulo="Reemplazar el estado entero y el store por componente">
+
+`setState` admite un segundo argumento `true` para **reemplazar** en lugar de mezclar: tras
+`setState({ only: 1 }, true)`, el estado quedó solo con `only`. La documentación de `create` avisa de
+que descarta cualquier dato anidado. Es útil para un reinicio, y peligroso por descuido (por ejemplo,
+borra las acciones del store).
+
+El store a nivel de módulo (lo habitual) es único para toda la aplicación. Si necesitas un store por
+componente o por petición, la documentación de Zustand muestra cómo crearlo dentro de un componente
+y compartirlo con un contexto que guarda **el store**, no su estado, de modo que las suscripciones
+finas siguen funcionando.
+
+</Profundiza>
+
+### El riesgo del servidor
+
+Un store de módulo vive lo que vive el proceso. En una aplicación con renderizado en servidor
+(Next.js), esa vida es la del servidor, **compartida por todas las peticiones**. La guía de
+Zustand para Next.js lo resume: un store global es seguro solo si nada escribe en él en el servidor
+(estado inicial que no dependa de la petición, actualizaciones solo en eventos y efectos del
+navegador); si no, créalo por petición.
+
+<Pregunta id="czu-store-global-servidor" />
+
+---
+
+## Cómo decidir
+
+La decisión se hace con preguntas, de arriba abajo, y se detiene en la primera que responde sí:
+
+1. ¿Lo usa un solo componente? **Local**.
+2. ¿Lo usan dos o más componentes cercanos? **Levantar** al padre común.
+3. ¿Cruza muchas capas que no lo usan? **Composición con `children`** primero.
+4. ¿Lo leen muchos componentes lejanos y cambia poco (tema, usuario, idioma)? **Context**.
+5. ¿Lo leen muchos y cambia a menudo, o hay que usarlo fuera de React? **Store** (Zustand, entre
+   otros).
+
+Y una pregunta previa que ahorra errores: ¿es realmente estado **del cliente**? Los datos que
+vienen del servidor (la lista de pedidos, el perfil) necesitan caché, revalidación y estados de
+carga, y para eso existe la herramienta del módulo anterior. Y lo que se puede calcular (la lista
+filtrada) no se guarda: se deriva.
+
+<Pregunta id="czu-que-va-en-el-store" />
+
+---
+
+## El ticket, resuelto
+
+Volvemos al #1342 con las cuatro preguntas:
+
+1. **¿Por qué se renderiza todo?** Porque `AppContext` guarda `sidebarOpen`, `theme` y
+   `notificaciones` en un único valor: React compara el valor entero con `Object.is`, y todos los
+   lectores se renderizan, aunque estén en `memo`.
+2. **¿Dónde debe vivir cada pieza?** El tema cambia poco: Context está bien. `sidebarOpen` y
+   `notificaciones` son estado de interfaz que muchos componentes lejanos leen y que cambia a
+   menudo: candidatos a un store. El texto de un buscador local o la lista filtrada no lo son.
+3. **Zustand por dentro:** un objeto con `getState`, `setState` (merge superficial, estado nuevo cada
+   vez) y `subscribe`, más un hook con `useSyncExternalStore` y el selector.
+4. **Frente a `useSyncExternalStore` a mano:** el mismo mecanismo con menos código tuyo; el coste son
+   las reglas de los selectores y la atención al servidor.
+
+La solución mínima del ticket: dejar el tema en Context y mover `sidebarOpen` y `notificaciones`
+a un store con un selector por componente. Si el equipo prefiere no añadir una dependencia, dividir el
+contexto en estado y acciones (primer ejercicio) ya quita el repintado del botón.
+
+## Práctica
+
+Primero, el arreglo sin librería: dividir el contexto para que el botón no se repinte.
+
+<Ejercicio id="czu-contexto-dividido" />
+
+Segundo, el escalón del medio: levantar el estado de un filtro y derivar la lista, en vez de guardarla.
+
+<Ejercicio id="czu-levantar-y-derivar" />
+
+Y ahora el store: primero el núcleo, con tipos que rechazan claves y valores equivocados.
+
+<Ejercicio id="czu-crear-store" />
+
+Por último, el hook: conecta el store con React usando `useSyncExternalStore` y selectores.
+
+<Ejercicio id="czu-hook-de-store" />
+
+## Lo que ahora puedes explicar
+
+Sabes decidir en qué escalón vive un dato, por qué un contexto con varios campos repinta a todos sus
+lectores y por qué un store con selectores no. Sabes qué es un store de Zustand por dentro (un objeto
+con merge superficial y suscripciones, conectado a React con `useSyncExternalStore`), cómo escribir
+selectores que no entren en bucle y qué riesgo trae un store global en el servidor. En la siguiente
+lección verás Redux Toolkit, el mismo problema resuelto con otra filosofía: acciones, reducers y un
+store único con convenciones fuertes.

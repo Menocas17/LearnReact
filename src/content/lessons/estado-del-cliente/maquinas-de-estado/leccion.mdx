@@ -1,0 +1,366 @@
+## Un botón que cobra dos veces
+
+Te asignan este ticket en la pasarela de pago de la tienda:
+
+> **#2291 — "A un cliente le cobramos dos veces, y otro vio 'Pago correcto' con el error rojo debajo".**
+> Soporte confirma dos cosas. 1) Un cliente con mala conexión pulsó "Pagar" dos veces y hay dos cargos.
+> 2) Otro cliente vio el mensaje verde de éxito y, justo debajo, el mensaje rojo de la tarjeta
+> rechazada. No conseguimos reproducirlo a mano.
+
+Abres el componente y encuentras lo que escribiría cualquiera que empieza con `useState`:
+
+```tsx
+function BotonPagar() {
+  const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pagado, setPagado] = useState(false);
+
+  async function pagar() {
+    setCargando(true);
+    try {
+      await cobrar();
+      setPagado(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setCargando(false);
+  }
+  // ...
+}
+```
+
+Tres banderas. Tres `set…` repartidos por un manejador que alguien tendrá que mantener cuando
+añadan "reintentar" o "cancelar". Nada impide que `pagado` y `error` sean verdaderos a la vez, y nada
+impide que el manejador se ejecute otra vez mientras `cargando` ya es `true`.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cuántos estados "caben" en esas tres banderas y cuántos tienen sentido?
+2. ¿Cómo haces que los estados imposibles ni siquiera se puedan escribir?
+3. ¿Y las **transiciones** imposibles, como volver a pagar mientras se está pagando?
+4. ¿Qué añade una librería como XState y cuándo compensa usarla?
+
+---
+
+## Trasfondo: la idea es más vieja que React
+
+Una **máquina de estados finitos** es un modelo muy antiguo en informática: un sistema que en cada
+momento está en **uno** de un conjunto finito de estados y que cambia de uno a otro cuando recibe un
+**evento**. Los **statecharts**, formulados por David Harel en 1987 ("Statecharts: A visual formalism for complex systems", *Science of Computer Programming* 8(3)), amplían ese modelo con estados
+anidados y paralelos; son la base de XState.
+
+La propia documentación de React ya lleva a esta idea sin usar la palabra. En la guía
+*Choosing the State Structure*, bajo el título "Avoid contradictions in state", muestra un
+formulario con `isSending` e `isSent`: avisa de que si olvidas llamar a `setIsSent` y `setIsSending`
+a la vez, puedes acabar con ambos en `true`, y propone sustituirlos por **una sola** variable `status`
+con tres valores (`'typing'`, `'sending'`, `'sent'`). Esta lección lleva esa recomendación hasta el
+final.
+
+**XState** es la librería de Stately para modelar lógica con máquinas de estados, statecharts y
+actores. Su documentación vigente es la de la versión 5, y recomienda migrar a ella desde la 4.
+Todo lo que verás aquí se comprobó ejecutando `xstate` 5.33.5 y `@xstate/react` 6.1.0 con React 19.3.
+
+---
+
+## Un torniquete de metro
+
+Usarás una sola imagen en toda la lección: **un torniquete de metro**.
+
+- En cada momento está en **una posición**: bloqueado o desbloqueado. No existe "medio bloqueado y
+  desbloqueado".
+- Lo que ocurre al empujarlo o al meter un billete **depende de la posición**. Empujar un torniquete
+  bloqueado no hace nada ni lanza ninguna alarma: simplemente no gira.
+- Las reglas están **a la vista**: hay un conjunto pequeño de posiciones y de entradas, y para cada
+  pareja se sabe qué pasa.
+
+Un **estado** es la posición; un **evento** es lo que le ocurre desde fuera (`PAGAR`, `OK`,
+`FALLO`); una **transición** es lo que hace el torniquete para cada pareja posición-evento.
+
+### Capa 1: las banderas son interruptores sueltos
+
+Tres banderas booleanas son tres interruptores independientes: 2 x 2 x 2 = **8** posiciones. Tu
+torniquete solo tiene sentido en 4 (reposo, cargando, error, pagado). Las otras 4 (cargando y
+pagado a la vez, error y pagado a la vez…) son estados imposibles que el código no prohíbe, solo
+espera no encontrarse.
+
+<Pregunta id="maq-combinaciones" />
+
+Cuanto más crece el componente, más interruptores hay y más difícil es mantenerlos coherentes: con
+cuatro banderas ya son 16 combinaciones y con cinco, 32. El primer síntoma del ticket (éxito y error
+a la vez) es exactamente eso: un `setError` que no se acuerda de apagar `pagado`.
+
+### Capa 2: un solo selector, y el compilador lo vigila
+
+Sustituye los interruptores por **un selector** con una posición por estado válido. En TypeScript,
+una **unión discriminada**: cada miembro lleva una propiedad literal común (`estado`) y solo los
+datos que existen en ese estado.
+
+```ts
+type Pago =
+  | { estado: "inactivo" }
+  | { estado: "enviando" }
+  | { estado: "error"; mensaje: string }
+  | { estado: "pagado"; recibo: string };
+```
+
+Ahora `{ estado: "error" }` sin mensaje no compila, ni `{ estado: "inactivo", mensaje: "x" }`.
+Y para leer `p.mensaje` primero hay que comprobar `p.estado === "error"`: el compilador estrecha la
+unión dentro de ese `if` o de un `case`.
+
+<Pregunta id="maq-union-asignaciones" />
+
+Hay un bonus: un `switch` sobre `estado` con un `default` que asigna a `never` convierte «he añadido
+un estado» en «el compilador me dice dónde me falta tratarlo» (es la comprobación de exhaustividad
+del manual de TypeScript).
+
+<Pregunta id="maq-exhaustivo" />
+
+<Callout type="clave">
+
+Una unión discriminada elimina los **estados imposibles**. Eso arregla el segundo síntoma del ticket
+(éxito y error a la vez) desde el diseño, no a base de disciplina.
+
+</Callout>
+
+### Capa 3: el torniquete decide según la posición
+
+El primer síntoma (dos cobros) es de otra naturaleza: no es un estado imposible, es una
+**transición** imposible. `PAGAR` no debería hacer nada mientras se está en `enviando`. Con
+`useReducer` se expresa pidiendo al reducer que mire primero el estado actual y después el evento:
+
+```tsx
+function reducer(p: Pago, e: Evento): Pago {
+  switch (p.estado) {
+    case "inactivo":
+    case "error":
+      return e.tipo === "PAGAR" ? { estado: "enviando" } : p;
+    case "enviando":
+      if (e.tipo === "OK") return { estado: "pagado", recibo: e.recibo };
+      if (e.tipo === "FALLO") return { estado: "error", mensaje: e.mensaje };
+      return p;
+    case "pagado":
+      return p;
+  }
+}
+```
+
+Cada rama por defecto devuelve el mismo estado: el evento se ignora, igual que un torniquete que no
+gira. Lo mismo, como **tabla** de datos, muestra mejor la idea:
+
+<AntesDeSeguir>
+
+La tabla de abajo es la máquina de pago. Antes de mirar la respuesta, piensa en qué estado termina
+una máquina `inactivo` que recibe, por este orden, `OK`, `PAGAR`, `PAGAR`, `FALLO`, `PAGAR`.
+
+```js
+const tabla = {
+  inactivo: { PAGAR: "enviando" },
+  enviando: { OK: "pagado", FALLO: "fallido" },
+  fallido: { REINTENTAR: "enviando" },
+  pagado: {},
+};
+const siguiente = (estado, evento) => tabla[estado][evento] ?? estado;
+```
+
+<Respuesta>
+
+Termina en `fallido`. `OK` en `inactivo` se ignora; el primer `PAGAR` lleva a `enviando`, el segundo se
+ignora; `FALLO` lleva a `fallido`; y `PAGAR` en `fallido` también se ignora, porque ese estado solo
+acepta `REINTENTAR`. El estado siguiente depende de la **pareja** (estado, evento), no solo del
+evento: eso es lo que distingue una máquina de un montón de `set…`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="maq-tabla-eventos" />
+
+Ojo con el tipo: la unión `Pago` impide el estado `{ estado: "pagado" }` sin recibo, pero **no sabe
+qué transiciones son legales**. Un reducer que devuelva `pagado` al recibir `OK` en cualquier estado
+compila perfectamente.
+
+<Pregunta id="maq-union-no-basta" />
+
+### Los efectos no viven en la tabla
+
+Falta la otra mitad del ticket. El reducer es puro: solo calcula el estado siguiente. La llamada a
+`cobrar()` es un **efecto**, y si la dejas junto a `dispatch` en el manejador, se ejecuta en cada
+clic aunque el reducer haya descartado el evento. Es el doble cobro, reconstruido:
+
+<Pregunta id="maq-efecto-fuera-de-transicion" />
+
+Hay dos maneras de arreglarlo. A mano: comprobar el estado actual antes de lanzar el efecto
+(`if (s.estado !== "inactivo" && s.estado !== "error") return;`), que es lo que harás en el ejercicio.
+O con una máquina que **declara** el efecto como parte del estado, que es lo que ofrece XState.
+
+---
+
+## XState: la tabla con superpoderes
+
+XState convierte esa tabla en un objeto con su propio runtime. Los elementos que usarás:
+
+- **`setup({ ... })`** declara los tipos y las implementaciones con nombre (guards, acciones) y
+  **`.createMachine(...)`** define los estados y sus transiciones (`on`).
+- **`context`** guarda los datos que acompañan al estado (aquí, el número de intentos).
+- **Guards**: condiciones puras que habilitan o no una transición.
+- **Acciones** como `assign`, que actualizan el contexto de forma declarativa.
+- **`createActor(machine)`** crea y `start()` arranca una instancia; `actor.send(evento)` envía un
+  evento y `actor.getSnapshot()` devuelve el estado actual.
+
+```ts
+import { setup, assign, createActor } from "xstate";
+
+const pago = setup({
+  types: {
+    context: {} as { intentos: number; error: string | null },
+    events: {} as
+      | { type: "PAGAR" }
+      | { type: "REINTENTAR" }
+      | { type: "OK" }
+      | { type: "FALLO"; error: string },
+  },
+  guards: { quedanIntentos: ({ context }) => context.intentos < 3 },
+}).createMachine({
+  id: "pago",
+  initial: "inactivo",
+  context: { intentos: 0, error: null },
+  states: {
+    inactivo: {
+      on: { PAGAR: { target: "enviando", actions: assign({ intentos: ({ context }) => context.intentos + 1, error: null }) } },
+    },
+    enviando: {
+      on: {
+        OK: "pagado",
+        FALLO: { target: "fallido", actions: assign({ error: ({ event }) => event.error }) },
+      },
+    },
+    fallido: {
+      on: {
+        REINTENTAR: {
+          guard: "quedanIntentos",
+          target: "enviando",
+          actions: assign({ intentos: ({ context }) => context.intentos + 1 }),
+        },
+      },
+    },
+    pagado: { type: "final" },
+  },
+});
+
+const actor = createActor(pago).start();
+```
+
+Fíjate en qué NO hay: ninguna rama `default`, ningún `if (estado === …)`. Si el estado actual no
+declara un evento, la máquina no hace nada: según la documentación de transiciones de Stately, si no
+hay transiciones habilitadas no se toma ninguna y el estado no cambia.
+
+<AntesDeSeguir>
+
+Con la máquina de arriba, ¿qué valen el estado y `intentos` tras esta secuencia?
+
+```ts
+actor.send({ type: "OK" });
+actor.send({ type: "PAGAR" });
+actor.send({ type: "PAGAR" });
+```
+
+<Respuesta>
+
+El estado es `enviando` e `intentos` vale `1`. El `OK` inicial no hace nada: `inactivo` no lo declara y
+no se lanza ningún error. El primer `PAGAR` hace la transición y suma un intento; el segundo se
+ignora porque `enviando` no declara `PAGAR`. El doble cobro no se evita con un `if` en un manejador:
+**la máquina no permite esa transición**.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="maq-xstate-ignora" />
+
+### Guards: reglas de negocio con nombre
+
+Un guard impide una transición sin que el resto del código lo sepa. En la máquina, `REINTENTAR` solo
+se toma mientras `intentos < 3`. Si el guard da `false`, la transición no ocurre: no cambia el estado
+ni se ejecuta ninguna acción de esa transición, y no se lanza ningún error. «Máximo tres intentos» vive
+en un único sitio con nombre, en lugar de repartido por los manejadores.
+
+<Pregunta id="maq-xstate-guard" />
+
+### La interfaz se deriva del snapshot
+
+Con `@xstate/react`, `useMachine(maquina)` crea y arranca un actor para el componente y devuelve
+`[snapshot, send, actorRef]` (la documentación lo describe como un alias de `useActor`). El snapshot
+tiene `value` (el estado actual), `context` y métodos como `matches("enviando")` y `can(evento)`:
+
+```tsx
+function BotonPagar() {
+  const [snap, send] = useMachine(pago);
+  return (
+    <button disabled={!snap.can({ type: "PAGAR" })} onClick={() => send({ type: "PAGAR" })}>
+      {snap.matches("inactivo") ? "Pagar" : "…"}
+    </button>
+  );
+}
+```
+
+El `disabled` ya no es una bandera que alguien tiene que acordarse de mantener: se **deduce** de si la
+máquina aceptaría el evento.
+
+<Pregunta id="maq-xstate-can" />
+
+Para componentes que solo necesitan una parte del estado, `useSelector(actorRef, selector)`
+vuelve a renderizar únicamente cuando cambia el valor seleccionado (compara por referencia por
+defecto), y `createActorContext` comparte un actor por contexto.
+
+<Profundiza titulo="XState no es el único camino (ni siempre el mejor)">
+
+Una unión discriminada más un reducer con `switch` sobre el estado actual te da el 80 % del beneficio
+sin dependencias: estados imposibles prohibidos por el tipo y transiciones ilegales descartadas por
+el reducer. XState añade estados anidados y paralelos, retardos, actores que invocan promesas o
+callbacks, y herramientas visuales (Stately Studio). Si tu flujo es un pago de cuatro estados, quizá no lo necesites; si es un asistente de
+tres pasos con reintentos, cancelación, temporizadores y subprocesos, la tabla explícita empieza a
+ahorrar errores. Elige por la complejidad del flujo, no por la moda.
+
+</Profundiza>
+
+<Pregunta id="maq-cuando-usar" />
+
+---
+
+## El ticket, resuelto
+
+Volvemos al ticket #2291. Sus dos síntomas tenían dos causas distintas:
+
+1. **Éxito y error a la vez** era un estado imposible: tres banderas permiten 8 combinaciones y solo 4
+   tienen sentido. Con una unión discriminada por `estado` (o con el `value` de una máquina), las
+   combinaciones absurdas dejan de existir.
+2. **Dos cobros** era una transición imposible: `PAGAR` mientras se está en `enviando`. Hay que
+   ignorarla según el estado actual, y atar el efecto `cobrar()` a la transición, no al clic. El
+   `disabled` ayuda, pero no basta: la protección debe estar en la lógica y no solo en la interfaz, porque el manejador puede invocarse por otras vías (otro componente, un atajo de teclado, un reintento automático).
+
+Las dos preguntas de diseño se contestan con lo aprendido: el tipo prohíbe estados, la tabla (o la
+máquina) prohíbe transiciones, y XState compensa cuando los flujos tienen muchas transiciones,
+guards, retardos o varios actores.
+
+## Práctica
+
+Primero construirás, con tus propias manos, una máquina mínima (la versión pedagógica de lo que hace
+XState: no usa la librería). Después, el cliente más exigente: que el compilador rechace los estados
+imposibles. Y para terminar, el botón del ticket, escrito con una unión discriminada y un reducer que
+ignora lo que no corresponde.
+
+<Ejercicio id="maq-mini-maquina" />
+
+<Ejercicio id="maq-estados-imposibles-ts" />
+
+<Ejercicio id="maq-boton-pagar-react" />
+
+## Cierre
+
+Ahora puedes explicar por qué tres banderas son ocho estados y cuatro de ellos no deberían existir,
+cómo una unión discriminada los elimina y por qué eso no basta: faltan las transiciones, que se
+deciden por la pareja (estado, evento). Sabes que un reducer puro solo calcula, que los efectos hay
+que atarlos a la transición, y que XState ofrece la tabla ya construida, con guards, acciones y `can`.
+
+En el módulo de formularios verás el estado desde el otro lado: allí el valor de cada campo vive en
+el propio DOM y la librería decide cuándo enterarse de él.

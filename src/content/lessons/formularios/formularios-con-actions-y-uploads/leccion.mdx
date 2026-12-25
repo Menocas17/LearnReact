@@ -1,0 +1,315 @@
+## Un formulario que se vacía y un PDF que no lo era
+
+Llega un ticket doble, de los que parecen dos y son uno:
+
+> **#3087 — "Alta de proveedores".** (1) Si el CIF no es válido, el servidor lo detecta y avisa, pero el
+> formulario entero se queda en blanco y hay que volver a escribir los cinco campos. (2) Revisando el
+> almacenamiento hemos encontrado un `contrato.pdf` de 3 MB que en realidad es un ejecutable. El input tenía
+> `accept=".pdf"` y el JavaScript comprobaba el tamaño y el tipo antes de enviar. ¿Cómo ha llegado hasta ahí?
+
+Abres el código y todo parece razonable. Un `<form action={guardarProveedor}>` con una Server Action, un
+`<input type="file" accept=".pdf">` y un `onChange` que rechaza los archivos que no son `application/pdf`. Sin embargo:
+
+```tsx
+async function guardarProveedor(formData: FormData) {
+  "use server";
+  const cif = String(formData.get("cif"));
+  if (!esCifValido(cif)) return { error: "CIF no válido" };
+  // ...guarda el contrato en el almacenamiento
+}
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué se vacía el formulario, aunque la Action no lance ningún error, y cómo se conserva lo escrito?
+2. ¿Qué recibe y qué devuelve una Action con `useActionState`, y qué debe validar el servidor aunque el cliente ya lo haga?
+3. ¿Qué es un `File` dentro de un `FormData`, qué llega si el usuario no elige nada y qué se comprueba de verdad en un archivo?
+4. ¿Cómo se muestra el progreso de una subida?
+
+---
+
+## De `method="post"` a las Actions
+
+Los formularios HTML enviaban datos al servidor mucho antes de que existiera React: un `<form>` con `method="post"`
+codifica sus campos según su `enctype`. Por defecto es `application/x-www-form-urlencoded`; MDN indica que se use
+`multipart/form-data` cuando el formulario contiene inputs `type=file`. El servidor lee los campos de esa petición.
+
+React 19 recupera ese modelo con una vuelta: `action` acepta una **función**. React la llama con un objeto
+`FormData` con el valor de cada input que tenga `name`, ejecuta la función dentro de una transición (con lo que sabes
+si está pendiente) y gestiona las ejecuciones concurrentes. Si la función es una **Server Function**
+(`"use server"`), el envío puede incluso funcionar antes de que cargue el JavaScript (mejora progresiva); para que un
+error devuelto se vea antes de hidratar, el formulario usa `useActionState` (un hook de Client Components) con una Server
+Function, según la documentación de React. En Next.js 16 esa es la base de las Server Actions
+(la versión revisada es la 16.4.6, con React 19.3.0).
+
+## La ventanilla
+
+Para esta lección usarás una sola imagen: **una ventanilla de registro**. El formulario es el impreso. El navegador del
+usuario es la sala de espera: allí puedes poner carteles («trae un PDF», «el DNI es obligatorio») y eso ahorra
+viajes y malentendidos. El **servidor es el funcionario de la ventanilla**: recibe lo que le pasen, venga de donde
+venga, y es el único que decide si el trámite es válido. Un cartel no impide que alguien llegue con otra cosa; solo
+informa a quien quiere cumplir.
+
+La **Action** es lo que hace el funcionario con el impreso, y su **estado devuelto** es el **recibo** que se le
+entrega al usuario: «aceptado» o «rechazado por esto y esto, y esto es lo que habías escrito». La metáfora tiene un
+límite: un funcionario recuerda al ciudadano; una Action no tiene memoria salvo la que se le devuelve (el estado
+previo que React le pasa).
+
+<Callout type="clave">
+
+La validación del cliente es **experiencia de usuario**; la del servidor es **seguridad**. No son intercambiables: la
+primera mejora la prisa, la segunda impide que entre lo que no debe.
+
+</Callout>
+
+---
+
+## El contrato de una Action con estado
+
+`useActionState` conecta una función con el estado que devuelve:
+
+```tsx
+"use client";
+import { useActionState } from "react";
+import { guardarProveedor, estadoInicial } from "./actions";
+
+export function FormularioProveedor() {
+  const [state, formAction, pending] = useActionState(guardarProveedor, estadoInicial);
+  return (
+    <form action={formAction}>
+      <input name="cif" defaultValue={state.values.cif} />
+      {state.errors.cif && <p>{state.errors.cif[0]}</p>}
+      <button disabled={pending}>{pending ? "Guardando…" : "Guardar"}</button>
+    </form>
+  );
+}
+```
+
+Lo que dice la documentación de react.dev, y que se comprobó ejecutando React 19.3.0:
+
+- La Action recibe **dos** argumentos: el estado anterior (`prev`) y el `FormData`. En la primera llamada `prev` es
+  `initialState`; después, lo último que devolvió la Action. Se comprobó: la primera llamada vio `intentos: 0`, la segunda `intentos: 1`.
+- `pending` (el tercer valor) es `true` mientras la Action está en curso. Se comprobó: render con `pending=true`, y de
+  nuevo con `false` cuando terminó con el estado nuevo.
+- Las llamadas en cola se ejecutan en orden, cada una con el resultado de la anterior.
+- Si la Action **lanza**, React cancela las siguientes y muestra el Error Boundary más cercano. Los errores
+  **esperados** (un CIF mal escrito) se devuelven como estado; las excepciones son para lo inesperado.
+
+<Pregunta id="forms-act-prevstate" />
+
+### Por qué se vaciaba el formulario
+
+La documentación de `<form>` lo explica: cuando la función de `action` termina sin lanzar, React **resetea los campos
+no controlados** del formulario. Y es explícito en que **devolver un error de validación en lugar de lanzarlo también
+dispara el reset**. Eso es lo que pasaba en el ticket: la Action devolvía `{ error }`, y como el input no tenía
+`defaultValue`, React lo dejó en blanco.
+
+La solución documentada es devolver los valores en el estado y usarlos como `defaultValue`, como en el ejemplo anterior: React aplica los
+valores por defecto nuevos antes del reset, y los campos conservan lo escrito. Más sobre el reset: el comportamiento
+exacto del navegador al enviar un formulario no se pudo ejecutar en el entorno de verificación (no hay envío real de
+formularios de React), así que este punto se cita de la documentación, sin medirlo.
+
+<AntesDeSeguir>
+
+Un formulario con inputs no controlados cuya Action devuelve `{ errors }` cuando el email no es válido. El usuario
+había rellenado el nombre y el email. ¿Qué ve después de enviar, y qué cambias para que no se pierda el nombre?
+
+<Respuesta>
+
+Los campos aparecen vacíos, porque React resetea los no controlados cuando la Action termina sin lanzar, también si
+devolvió errores. Para conservarlos, la Action devuelve `values` en el estado (los textos recibidos) y cada input usa
+`defaultValue={state.values.campo}`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="forms-act-reset-tras-error" />
+
+---
+
+## Leer el `FormData` y validar con Zod
+
+El `FormData` que llega a la Action contiene **cadenas y `File`**, nada más. Tres detalles que muerden:
+
+- **Los números no existen.** Un `fd.set("n", 42)` se guarda como el texto `"42"`. Todo hay que convertirlo.
+- **Un nombre repetido es una lista.** `get` devuelve el primero; `getAll`, todos; y `Object.fromEntries(fd)` se queda
+  con el **último**, sin avisar.
+- **Un campo que falta es `null`**, no `undefined`, si lo pides con `get`.
+
+<Pregunta id="forms-act-formdata-repetidos" />
+
+La guía de formularios de Next.js usa Zod para validar: `schema.safeParse({ email: formData.get("email") })` y devuelve
+los errores. Con Zod 4 (la 4.6.7 aquí), un esquema que convierte y valida:
+
+```ts
+const esquema = z.object({
+  nombre: z.string().trim().min(2, "Mínimo 2 letras"),
+  edad: z.coerce.number<number>().int().min(18, "Debes ser mayor de edad"),
+});
+
+const r = esquema.safeParse(Object.fromEntries(formData));
+if (!r.success) {
+  return { ok: false, errors: z.flattenError(r.error).fieldErrors, values };
+}
+```
+
+`z.flattenError(error).fieldErrors` da un objeto `{ campo: ["mensaje", …] }` (se comprobó). Y hay una trampa clásica en
+`z.coerce.number()`: aplica `Number()` al texto, y `Number("")` es **0**. Un campo vacío no falla por «obligatorio»:
+se convierte en un 0 que sí es un número.
+
+<Pregunta id="forms-act-coercion-vacio" />
+
+<Pregunta id="forms-act-zod-coerce-vacio" />
+
+Con la regla anterior, el mensaje correcto exige mirar el texto **antes** de convertir. En el primer ejercicio escribirás la Action completa sin
+depender de Zod (que no está en el sandbox del runner): un modelo manual de lo que haría el esquema.
+
+<Callout type="nota">
+
+El proyecto sigue esta convención en sus Server Actions: validar la entrada con Zod, comprobar el usuario
+(`getCurrentUser()`) y llamar a `refresh()` de `next/cache` después de mutar para que el cliente recoja los datos
+nuevos. `refresh()` solo puede llamarse desde una Server Action.
+
+</Callout>
+
+---
+
+## Lo que el servidor no puede suponer
+
+Una Server Action es una función que el compilador sustituye en el cliente por una referencia que hace un POST. Según
+la guía de Next.js 16, **la ruta es alcanzable por cualquiera que pueda enviar ese mismo POST**: hay que tratar cada
+acción como un punto de entrada no confiable. La documentación de React coincide: los argumentos de una Server Function
+están totalmente controlados por el cliente. Que el formulario solo se muestre a un usuario autenticado **no es una frontera
+de seguridad**.
+
+Dentro de cada Action:
+
+1. **Autentica y autoriza** (el usuario, y que pueda hacer *esto*).
+2. **Valida** todo lo que venga en el `FormData`, con un esquema.
+3. **Devuelve solo lo que la interfaz necesita**: el estado se serializa y viaja al cliente.
+
+Next.js añade protecciones de plataforma que **no sustituyen** a lo anterior: la comprobación de `Origin` frente a
+`Host` (frente a CSRF) y un límite del cuerpo de la petición, **1 MB por defecto**, que se cambia con
+`serverActions.bodySizeLimit` y que cuenta el cuerpo en bruto (incluyendo lo que añade `multipart/form-data`).
+
+<Pregunta id="forms-act-entrada-no-confiable" />
+
+---
+
+## Archivos: qué llega y qué se comprueba
+
+Un `<input type="file">` expone `files` (un `FileList` de objetos `File` con `name`, `size`, `type`,
+`lastModified`). Al enviarse en un formulario, cada archivo viaja como una parte de `multipart/form-data` y, en el
+servidor, aparece en el `FormData` como un `File`.
+
+<Pregunta id="forms-act-file-en-formdata" />
+
+Tres hechos que se comprobaron en Chromium y Node 22:
+
+- Si el usuario **no elige archivo**, el formulario envía igualmente el campo, y `formData.get("logo")` es un `File` con
+  `name` vacío y `size` 0. Por eso la pregunta «¿hay archivo?» se responde con `file.size > 0`, no con `if (file)`.
+- El navegador pone solo la cabecera `Content-Type: multipart/form-data; boundary=…` si el cuerpo de `fetch` o
+  `XMLHttpRequest` es un `FormData`. Si la escribes tú, falta el `boundary` y el servidor no puede leer el cuerpo.
+- `accept` filtra el selector de archivos, pero **no valida**: MDN avisa de que el usuario normalmente puede cambiar el
+  filtro y elegir cualquier archivo, y de que el tipo hay que validarlo siempre en el servidor.
+
+<Pregunta id="forms-act-accept-no-valida" />
+
+<Pregunta id="forms-act-content-type-manual" />
+
+### El servidor no se fía de `name` ni de `type`
+
+El `name` y el `type` de un `File` los declara el cliente. MDN explica que los navegadores **no leen el contenido** para
+decidir el tipo: se deduce de la extensión (un PNG renombrado a `.txt` da `text/plain`), y aconseja no usar `type` como
+única validación. Lo que sí es de fiar es el **contenido**: la mayoría de los formatos empiezan por una **firma** (un PDF
+por `%PDF-`; un PNG por `89 50 4E 47 0D 0A 1A 0A`; un JPEG por `FF D8 FF`). Leer los primeros bytes con
+`file.slice(0, 8).arrayBuffer()` es barato y no carga el archivo entero.
+
+<Pregunta id="forms-act-firma-de-archivo" />
+
+Eso responde al segundo síntoma del ticket: el «PDF» tenía nombre, `type` y comprobación de tamaño correctos en el
+cliente, y el servidor, que era quien guardaba, no miraba nada. La firma es una defensa mejor que el `type`, pero no
+una garantía total: un archivo puede empezar bien y esconder otra cosa dentro. Para contenido de usuarios, además hay
+que limitar el tamaño, guardar con un nombre generado y servirlo con cuidado.
+
+<Profundiza titulo="Zod y los archivos">
+
+Zod 4 tiene `z.file()` con `.max(bytes)` y `.mime([...])`. Se comprobó con archivos reales de Node que valida el tamaño
+y el `type` y que acepta un `File` en un objeto leído con `Object.fromEntries(formData)`. Pero `.mime()` se apoya en
+`file.type`, es decir, en lo que declara el cliente: sirve como filtro cómodo y para los mensajes de error, y no
+sustituye a la comprobación de la firma. Y recuerda que un input sin archivo llega como un `File` vacío, que un esquema
+de «archivo opcional» tiene que tratar como ausente.
+
+</Profundiza>
+
+### Progreso de la subida
+
+Para una barra de progreso de **subida**, MDN documenta `XMLHttpRequestUpload` (`xhr.upload`): dispara `loadstart`,
+`progress`, `load`, `error`, `abort`, `timeout` y `loadend` mientras se envía el cuerpo, y el evento `progress` trae
+`loaded` (bytes enviados) y `total`, que solo es fiable si `lengthComputable` es `true`. Se comprobó en Chromium con
+un `FormData` de 8 MB: hubo un evento de progreso con `lengthComputable` verdadero y después `load`. Los listeners se
+añaden antes de llamar a `send()`.
+
+```ts
+const xhr = new XMLHttpRequest();
+xhr.upload.addEventListener("progress", (e) => {
+  setPorcentaje(e.lengthComputable && e.total > 0 ? Math.floor((e.loaded / e.total) * 100) : null);
+});
+xhr.upload.addEventListener("load", () => setFase("completado"));
+xhr.open("POST", "/api/adjuntos");
+xhr.send(formData); // sin Content-Type: lo pone el navegador
+```
+
+Esto no es parte del contrato de una Action: según la documentación, la Action devuelve un estado cuando termina y
+`pending` solo dice si sigue en curso, sin bytes enviados. Si necesitas una barra, haces tú el envío (por ejemplo,
+hacia un Route Handler) y el estado de la barra es tuyo.
+
+<Pregunta id="forms-act-progreso-xhr" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #3087.
+
+1. **¿Por qué se vaciaba?** React resetea los campos no controlados cuando la Action termina sin lanzar, aunque devuelva
+   errores. La Action ahora devuelve `values` en su estado y los inputs usan `defaultValue={state.values.campo}`.
+2. **¿Qué valida el servidor?** Todo: usuario, esquema de los campos y archivo. El cliente avisa pronto, y el servidor decide.
+3. **El archivo.** Un input sin archivo llega como un `File` de tamaño 0. Se comprueba el tamaño, la firma de
+   los primeros bytes (nunca solo `name` ni `type`) y que la extensión case con el contenido.
+4. **Progreso.** Con `xhr.upload` y sus eventos `progress`, tratando el porcentaje como indeterminado si `lengthComputable` es `false`.
+
+---
+
+## Práctica: el recibo, la ventanilla y el archivo
+
+Ninguna de estas piezas se puede ejecutar completa en el runner (no hay Server Actions ni red), así que **modelas**
+cada una como código propio. Empieza por la Action que devuelve el recibo con los valores.
+
+<Ejercicio id="forms-accion-alta-con-estado" />
+
+Ahora la mitad del cliente: pintar el estado devuelto sin perder lo escrito.
+
+<Ejercicio id="forms-pintar-el-estado-de-la-action" />
+
+El segundo síntoma: validar un archivo como lo haría un servidor que no se fía del cliente.
+
+<Ejercicio id="forms-validar-archivo-en-servidor" />
+
+Y para cerrar, construir el `FormData` con varios archivos y modelar la barra de progreso.
+
+<Ejercicio id="forms-formdata-y-progreso-de-subida" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un formulario con Actions como una ventanilla: el impreso viaja al servidor, el funcionario lo valida y entrega
+un recibo (el estado) que React te devuelve junto al valor anterior, y tú decides qué enseñar. Sabes por qué el
+formulario se vaciaba, cómo conservar lo escrito, por qué `Object.fromEntries` y `z.coerce` esconden trampas, qué
+significa que una Action sea un punto de entrada no confiable, qué llega cuando no se elige un archivo y por qué ni el
+nombre ni el tipo ni `accept` valen como validación. Y que la subida se mide con `xhr.upload`.
+
+Te queda lo que ve la persona usuaria entre el envío y el resultado: **cómo se anuncian los errores, dónde va el foco y
+qué se muestra mientras se envía**. Es el siguiente concepto del módulo: accesibilidad y UX de formularios.
