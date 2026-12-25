@@ -127,7 +127,8 @@ ejemplo con `??`.
 
 En React 19 los componentes de función **ya no usan `defaultProps`**: la guía de actualización dice
 que se elimina en favor de los parámetros por defecto de ES6 (las clases lo conservan). Si ves
-`Aviso.defaultProps = { … }` en código antiguo, con JSX moderno esa asignación se ignora.
+`Aviso.defaultProps = { … }` en código antiguo, con JSX moderno (`<Aviso />`) esa asignación se ignora. (En React 19.3 la llamada
+manual a `createElement(Aviso)` todavía la aplica; no te apoyes en ello.)
 
 </Callout>
 

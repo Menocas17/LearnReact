@@ -102,10 +102,11 @@ test("funciona igual con StrictMode", async () => {
   expect(view.query("p")?.textContent).toBe("Borrador: ");
 });
 
-test("se resuelve con una key, no reseteando a mano", () => {
-  // El ejercicio trata de la identidad de React: la solución usa la prop key de Conversacion.
+test("se resuelve con la identidad (key), no con efectos que reseteen a mano", () => {
   const fuente = studentFiles()["/bandeja.tsx"];
-  expect(fuente).toMatch(/<Conversacion[^>]*\\bkey=/);
+  expect(fuente).not.toMatch(/useEffect/);
+  // una key ya existía en los botones del <nav>: hace falta otra
+  expect(fuente.match(/\\bkey=/g) ?? []).toHaveLength(2);
 });
 `,
   },
@@ -151,7 +152,7 @@ export function Bandeja({ contactos }: { contactos: Contacto[] }) {
   },
   hints: [
     "React usa la posición y el tipo para decidir si dos renders son «el mismo» componente. ¿Qué prop le dice que es otro aunque esté en la misma posición?",
-    "La key tiene que identificar al contacto (su id), no cambiar en cada render: con una key aleatoria se rompe el último test.",
+    "La key tiene que identificar al contacto (su id), no cambiar en cada render: con una key aleatoria se pierde el borrador al marcar como leído.",
   ],
 };
 
@@ -459,6 +460,21 @@ test("al cambiar de sala se cierra la anterior y se abre la nueva", async () => 
   );
   expect(servicio.activas).toEqual({ general: 0, ayuda: 1 });
   expect(view.text()).toBe("Sala: ayuda");
+});
+
+test("cada limpieza cierra la sala que abrió su efecto, sea la que sea", async () => {
+  const servicio = crearServicio();
+  const view = await render(
+    <StrictMode>
+      <Sala sala="ayuda" servicio={servicio} />
+    </StrictMode>,
+  );
+  await view.rerender(
+    <StrictMode>
+      <Sala sala="general" servicio={servicio} />
+    </StrictMode>,
+  );
+  expect(servicio.activas).toEqual({ ayuda: 0, general: 1 });
 });
 
 test("al desmontar no queda ninguna conexión", async () => {

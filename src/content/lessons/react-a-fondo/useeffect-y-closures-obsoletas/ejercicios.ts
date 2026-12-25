@@ -173,7 +173,8 @@ export function Pendientes({ pendientes }: { pendientes: number }) {
 import { render } from "learnreact/dom";
 import { Pendientes } from "./pendientes";
 
-beforeEach(() => {
+beforeEach(async () => {
+  await render(<span />); // instala el mini DOM (en un proceso nuevo aún no existe \`document\`)
   document.title = "DevBoard";
 });
 
@@ -208,6 +209,14 @@ test("bajo StrictMode no queda el título corrupto", async () => {
   expect(document.title).toBe("(2) DevBoard");
   await view.unmount();
   expect(document.title).toBe("DevBoard");
+});
+
+test("usa el título que haya en ese momento, no uno fijo", async () => {
+  document.title = "Otra página";
+  const view = await render(<Pendientes pendientes={7} />);
+  expect(document.title).toBe("(7) Otra página");
+  await view.unmount();
+  expect(document.title).toBe("Otra página");
 });
 
 test("un re-render con el mismo número no vuelve a tocar el título", async () => {

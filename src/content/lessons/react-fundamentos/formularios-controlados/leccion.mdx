@@ -159,7 +159,7 @@ comparar sin convertir da resultados que parecen un bug de React y son JavaScrip
 
 `Number("")` es `0`, no `NaN`. Si un campo numérico vacío debe significar «sin valor» (y no «cero horas»),
 comprueba que no esté vacío **antes** de convertir. Y mantén el estado del campo como string mientras se
-edita (`"3."` es un estado intermedio legítimo al teclear `3.5`); convierte al enviar.
+edita (en un campo de texto, `"3."` es un estado intermedio legítimo al teclear `3.5`); convierte al enviar.
 
 </Callout>
 

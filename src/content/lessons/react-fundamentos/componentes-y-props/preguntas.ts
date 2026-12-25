@@ -186,7 +186,7 @@ function Resumen(props) {
     ),
     correct: "d",
     explanation:
-      "En desarrollo React congela el elemento y su objeto `props` de forma superficial: asignar a `props.titulo` lanza `TypeError: Cannot assign to read only property 'titulo'…`. El array `etiquetas` no está congelado (solo lo está la referencia), así que `push` funciona y modifica el array del padre, que es justo lo que rompe la pureza. Comprobado con React 19.3.",
+      "En desarrollo React congela el elemento y su objeto `props` de forma superficial: asignar a `props.titulo` (en un módulo ES, que es estricto) lanza `TypeError: Cannot assign to read only property 'titulo'…`. El array `etiquetas` no está congelado (solo lo está la referencia), así que `push` funciona y modifica el array del padre, que es justo lo que rompe la pureza. Comprobado con React 19.3.",
   },
   {
     id: "cprops-children-valor",

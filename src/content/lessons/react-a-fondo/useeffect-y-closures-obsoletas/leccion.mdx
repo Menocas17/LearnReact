@@ -315,8 +315,8 @@ callbacks asíncronos conservan su foto.
 ## Los dos tickets, resueltos
 
 **#1021.** El efecto tenía `[]` pero leía `segundos`: el callback del intervalo era el del primer
-render y escribía siempre `0 + 1`. Ni `[]` con el linter silenciado ni quitar el array lo
-arreglaban bien. El arreglo mínimo es la función actualizadora:
+render y escribía siempre `0 + 1`. Silenciar el linter con `[]` no lo arregla, y quitar el array solo
+lo disimula (cuenta bien, pero recrea el intervalo en cada render). El arreglo mínimo es la función actualizadora:
 
 ```tsx
 useEffect(() => {

@@ -303,6 +303,11 @@ describe("en ejecución", () => {
     expect(clavesDuplicadas(usuarios, (u) => u.nombre)).toEqual(["Ana"]);
   });
 
+  test("el orden es el de detección de la repetición, no el de primera aparición ni el alfabético", () => {
+    expect(clavesDuplicadas([3, 1, 3, 1], (x) => x)).toEqual([3, 1]);
+    expect(clavesDuplicadas([1, 2, 2, 1], (x) => x)).toEqual([2, 1]);
+  });
+
   test("distingue 1 de '1'", () => {
     expect(clavesDuplicadas([1, "1", 1], (x) => x)).toEqual([1]);
   });

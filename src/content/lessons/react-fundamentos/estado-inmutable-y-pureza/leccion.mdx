@@ -145,8 +145,8 @@ Con arrays, la mitad del trabajo es saber qué métodos mutan. La tabla de react
 | Ordenar | `reverse`, `sort` | copia el array primero |
 
 Para ordenar o invertir, la guía oficial recomienda copiar antes (`[...lista].sort()`). Los navegadores
-modernos y Node 22 también tienen `toSorted` (la versión "con copia" de `sort`, que MDN marca como
-ampliamente disponible desde julio de 2023) y sus hermanos `toReversed`, `toSpliced` y `with`. Pero fíjate
+modernos y Node 22 también tienen `toSorted` (la versión "con copia" de `sort`, disponible en todos los
+navegadores principales desde 2023) y sus hermanos `toReversed`, `toSpliced` y `with`. Pero fíjate
 en que **ninguno copia los objetos de dentro**: la copia sigue siendo superficial.
 
 <Pregunta id="react-inmutable-sort-muta" />
@@ -280,7 +280,7 @@ Las demás tareas conservan su referencia, y una fila con `memo` solo se repinta
 
 **#1192.** `Tarjeta` leía y escribía una variable de fuera. Con una receta pura (el número entra por
 props) la pantalla depende solo de los datos, da igual cuántas veces la llame React, y el
-doble render de StrictMode deja de dar señales. Y `tareas.sort()` mutaba una prop: ahora se ordena una copia.
+doble render de StrictMode deja de dar señales. Y si el tablero ordenaba con `tareas.sort()`, mutaba una prop: ahora se ordena una copia.
 
 Una última pregunta del ticket: ¿por qué React llama dos veces en desarrollo? Porque **te está haciendo la
 prueba por ti**: si tu componente es una receta, dos llamadas dan lo mismo.

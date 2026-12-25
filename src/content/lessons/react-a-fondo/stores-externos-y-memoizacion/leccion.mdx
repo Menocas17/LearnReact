@@ -44,7 +44,7 @@ Cuatro preguntas que esta lección va a responder:
 
 `React.memo` llegó en React 16.6 (23 de octubre de 2018). El anuncio la presenta como el equivalente,
 para componentes de función, de lo que `PureComponent` y `shouldComponentUpdate` hacían para las
-clases: un componente que "solo se vuelve a renderizar si cambian las props".
+clases: un componente que solo se vuelve a renderizar si cambian sus props.
 
 `useSyncExternalStore` llegó con React 18 (el anuncio es del 29 de marzo de 2022) y su descripción
 oficial es muy concreta: un hook "que permite a los stores externos soportar lecturas concurrentes
@@ -72,8 +72,9 @@ no a "¿cuánto cuesta renderizar?" (eso se mide, como verás).
 
 ### Por qué la campana se queda congelada
 
-React vuelve a renderizar un componente cuando cambia su estado, sus props o un contexto. Un objeto
-externo no es ninguna de las tres cosas: puede cambiar sin que React se entere. Un componente que lo
+React vuelve a renderizar un componente cuando cambia su estado, cuando cambia un contexto que lee
+o cuando se renderiza su padre. Un objeto externo no es ninguna de esas cosas: puede cambiar sin que
+React se entere. Un componente que lo
 lee en el cuerpo del render muestra una foto que envejece en cuanto alguien escribe en el store.
 
 <Pregunta id="uses-lectura-directa" />
@@ -167,8 +168,7 @@ componentes pintados antes y después de la pausa muestran valores distintos.
 
 <Pregunta id="uses-tearing" />
 
-React no reproduce esto en tu máquina con un store de 3 componentes, pero la regla de diseño es
-clara: un dato externo mutable debe leerse con `useSyncExternalStore`, que cuida de que todo lo que
+Es difícil reproducir el tearing real en un ejemplo pequeño, pero la regla de diseño es clara: un dato externo mutable debe leerse con `useSyncExternalStore`, que cuida de que todo lo que
 esté en pantalla refleje la misma versión del store. La doc lo detalla en una advertencia:
 si el store muta durante una actualización no bloqueante (una transición), React vuelve a llamar a
 `getSnapshot` justo antes de aplicar los cambios al DOM y, si el valor difiere, **reinicia** la
@@ -317,8 +317,9 @@ ejecutó 2 veces al montar (y 1 sin él). Una función de cálculo debe ser pura
 
 React Compiler, una herramienta de compilación que react.dev documenta como estable, memoiza
 automáticamente componentes y hooks y por eso reduce la necesidad de `memo`, `useMemo` y `useCallback`
-manuales. Sigue siendo opcional y exige código que respete las reglas de React; tiene su propia
-lección más adelante en el curso. Mientras tanto, entender la identidad en la libreta es lo que te
+manuales. Sigue siendo opcional, depende de que el código respete las reglas de React y deja
+`useMemo` y `useCallback` como vía de escape cuando quieres controlar qué se memoiza; tiene su
+propia lección más adelante en el curso. Mientras tanto, entender la identidad en la libreta es lo que te
 permite saber qué hace el compilador por ti.
 
 <Pregunta id="memo-deps-modelo" />
@@ -343,7 +344,8 @@ lo has **medido**. Antes de memoizar, mueve el estado hacia abajo o pasa `childr
 3. **Cuándo renderiza un componente memoizado.** Cuando alguna prop cambia de identidad, cuando
    cambia su estado y cuando cambia un contexto que usa. `memo` no sirve si una prop es siempre nueva.
 4. **El `useCallback` del compañero.** Tenía `[hechas]` en las dependencias, así que cada marca creaba
-   una función nueva y todas las filas se renderizaban; y ni siquiera hay `memo` en `Fila`. Se mide
+   una función nueva y todas las filas se renderizaban; y si `Fila` no está en `memo`, el
+   `useCallback` no sirve de nada. Se mide
    contando renders: con `memo` en `Fila`, la forma funcional de `setHechas` y `[]`, la marca solo
    renderiza la fila pulsada.
 
@@ -381,7 +383,7 @@ simplificación con funciones normales, sin React.
 
 ## Lo que ahora puedes explicar
 
-Sabes que React solo renderiza cuando cambia su estado, sus props o un contexto, y que un store
+Sabes que React renderiza un componente cuando cambia su estado, un contexto que lee o su padre, y que un store
 externo necesita `subscribe` para avisar y un `getSnapshot` que devuelva fotos inmutables y estables
 (el mismo valor mientras no cambie, distinto cuando cambie). Sabes que `subscribe` va fuera del
 componente, que `getServerSnapshot` es obligatorio en el servidor y que el hook existe para evitar el

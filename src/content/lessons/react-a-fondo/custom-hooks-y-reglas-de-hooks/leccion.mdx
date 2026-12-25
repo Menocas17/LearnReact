@@ -186,8 +186,9 @@ que se llamó a cada hook.
 
 <Callout type="nota">
 
-La documentación tampoco recomienda extraer un custom hook por cada trozo de código repetido. Un
-`useFormInput` que envuelve un único `useState` probablemente sobra. Sí sugiere plantearse
+La documentación tampoco pide extraer un custom hook por cada trozo de código repetido: dice que
+algo de duplicación es aceptable y que un `useFormInput` que envuelve una sola llamada a `useState`
+probablemente es innecesario. Sí sugiere plantearse
 extraerlo **siempre que escribas un efecto**, porque un efecto es una salida de React hacia un
 sistema externo y un nombre (`useOnlineStatus`) cuenta qué sincroniza.
 
@@ -246,7 +247,9 @@ de React):
 <Pregunta id="ch-orden-intercambiado" />
 
 **Caso 3: el hook se llama fuera de un render** (en un manejador, un callback, una función
-cualquiera). Ahí React lanza `Invalid hook call`.
+cualquiera). Ahí no hay fila de taquillas que abrir: en desarrollo React avisa en consola con
+`Invalid hook call. Hooks can only be called inside of the body of a function component` y la
+llamada termina fallando con un `TypeError` (lo medí con React 19.3).
 
 <Pregunta id="ch-hook-en-manejador" />
 
@@ -289,7 +292,8 @@ Dos cosas que medí al escribir esta lección. Primera: la documentación prohí
 `try/catch/finally`, pero con la configuración básica de `rules-of-hooks` en la versión 7.1.1 un
 `useState` dentro de un `try` no produjo ningún aviso: no confíes en que el linter lo vea todo.
 Segunda: en React 19.3, un `useContext` condicional **no** provocó el error de "más hooks" al
-cambiar el número de llamadas (el linter lo marca igualmente y la documentación lo prohíbe igual).
+cambiar el número de llamadas; en desarrollo solo apareció un aviso en consola sobre el cambio de
+orden de los hooks (el linter lo marca igualmente y la documentación lo prohíbe igual).
 No lo uses como excusa: es un detalle de implementación y la regla sigue siendo "mismo orden, siempre".
 
 Y una nota sobre `use`: no confundas el prefijo `use` de los hooks con la API `use` de React, que

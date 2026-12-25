@@ -153,6 +153,12 @@ describe("useStore", () => {
     expect(cuenta.vivas).toBe(0);
   });
 
+  test("usa useSyncExternalStore, no un useEffect que copia el valor en un estado", () => {
+    const fuente = studentFiles()["/use-store.ts"];
+    expect(fuente).toMatch(/useSyncExternalStore\\s*\\(/);
+    expect(fuente).not.toMatch(/useEffect|useState/);
+  });
+
   test("se puede renderizar en el servidor (necesita getServerSnapshot)", () => {
     const store = createStore({ a: 7 });
     function S() {

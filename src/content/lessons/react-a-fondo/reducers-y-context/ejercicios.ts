@@ -92,6 +92,7 @@ describe("cartReducer", () => {
     const state = base();
     expect(cartReducer(state, { type: "quantity_set", sku: "leche", qty: 4 }).items[1]).toEqual({ sku: "leche", qty: 4 });
     expect(cartReducer(state, { type: "quantity_set", sku: "pan", qty: 0 }).items).toEqual([{ sku: "leche", qty: 1 }]);
+    expect(cartReducer(state, { type: "quantity_set", sku: "pan", qty: -1 }).items).toEqual([{ sku: "leche", qty: 1 }]);
     expect(cartReducer(state, { type: "quantity_set", sku: "nada", qty: 3 })).toBe(state);
   });
 

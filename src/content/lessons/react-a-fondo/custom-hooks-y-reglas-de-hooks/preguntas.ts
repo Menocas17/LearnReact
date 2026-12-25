@@ -170,11 +170,11 @@ function Panel() {
       "Funciona: el estado se crea la primera vez que se hace clic",
       "Funciona, pero el estado se pierde al terminar el manejador",
       "React lo ignora en silencio",
-      "Lanza el error \"Invalid hook call\" en el clic, y el linter lo reporta antes de ejecutar nada",
+      "Falla con un error en el clic (React avisa antes en consola con \"Invalid hook call\" en desarrollo), y el linter lo reporta sin ejecutar nada",
     ),
     correct: "d",
     explanation:
-      "Los hooks solo pueden llamarse mientras React renderiza un componente (o desde otro hook). Un manejador de eventos se ejecuta fuera del render, y React lanza `Invalid hook call. Hooks can only be called inside of the body of a function component`. `rules-of-hooks` lo detecta estáticamente (\"cannot be called inside a callback\"). Comprobado con React 19.3 y con eslint-plugin-react-hooks 7.1.1.",
+      "Los hooks solo pueden llamarse mientras React renderiza un componente (o desde otro hook). Un manejador de eventos se ejecuta fuera del render, y en React 19.3, en desarrollo, escribe en consola `Invalid hook call. Hooks can only be called inside of the body of a function component` y la llamada acaba lanzando un `TypeError` (`Cannot read properties of null`), porque no hay un render en curso. `rules-of-hooks` lo detecta estáticamente (\"cannot be called inside a callback\"). Comprobado con React 19.3 y con eslint-plugin-react-hooks 7.1.1.",
   },
   {
     id: "ch-orden-efectos",

@@ -36,7 +36,7 @@ ${BOUNDARY}
     ),
     correct: "b",
     explanation:
-      "Los error boundaries solo atrapan errores lanzados mientras React renderiza (el cuerpo de los componentes de su subárbol, y sus hijos lejanos). La documentación de react.dev lista expresamente lo que NO atrapan: manejadores de eventos, renderizado en el servidor, errores del propio boundary y código asíncrono como `setTimeout`. Un manejador de eventos se ejecuta fuera del render, así que React no tiene nada que desmontar: la UI queda igual y el error se notifica como no capturado (en el navegador, a la consola). Si necesitas mostrar algo, usa un `try/catch` en el manejador y guarda el error en el estado. Comprobado con React 19.3: el manejador se ejecutó y el DOM no cambió.",
+      "Los error boundaries solo atrapan errores lanzados mientras React renderiza (el cuerpo de los componentes de su subárbol). La documentación de react.dev lista expresamente lo que NO atrapan: manejadores de eventos, renderizado en el servidor, errores del propio boundary y código asíncrono como `setTimeout`. Un manejador de eventos se ejecuta fuera del render, así que React no tiene nada que desmontar: la UI queda igual y el error no pasa por el boundary: llega al navegador como error no capturado. Si necesitas mostrar algo, usa un `try/catch` en el manejador y guarda el error en el estado. Comprobado con React 19.3: el manejador se ejecutó y el DOM no cambió.",
   },
   {
     id: "eb-raiz-vacia",

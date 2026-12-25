@@ -163,8 +163,8 @@ a React un render nuevo. Devuelve un par `[valor, setValor]`.
 
 Para pensar en esto usaremos una sola imagen: **una película**. Cada **render es un fotograma**:
 una copia del componente donde los valores ya están decididos, con sus botones y sus handlers
-dibujados en ese fotograma. El **estado vive fuera**, en una estantería de React (la doc usa casi
-esa imagen); cuando React va a proyectar un fotograma, le da a tu función **la copia del estado de
+dibujados en ese fotograma. El **estado vive fuera**, en una estantería de React (es una imagen
+nuestra; la doc dice que React lo guarda fuera de tu función); cuando React va a proyectar un fotograma, le da a tu función **la copia del estado de
 ese momento**. Y la película no avanza sola: solo pasa al siguiente fotograma cuando alguien pide
 uno nuevo, que es lo que hace el setter.
 
@@ -177,8 +177,8 @@ Dos cosas de esta imagen que conviene fijar ya:
 - **Cada copia en pantalla es una película distinta.** El estado es local a cada instancia, no a
   la función ni al sitio del código.
 - **Los hooks se identifican por el orden de llamada**, no por un nombre. Por eso solo se llaman
-  en el nivel superior del componente, nunca dentro de `if` o bucles (React lo detecta y falla con
-  «Rendered more hooks than during the previous render»).
+  en el nivel superior del componente, nunca dentro de `if` o bucles (si el orden cambia entre renders, React suele detectarlo y falla, por
+  ejemplo con «Rendered more hooks than during the previous render» o «Rendered fewer hooks than expected»).
 
 <Pregunta id="eus-dos-instancias" />
 
@@ -249,8 +249,8 @@ funcionaba.
 ### El valor inicial solo cuenta la primera vez
 
 `useState(valorInicial)` usa el argumento únicamente en el primer render. Después lo ignora: si el
-padre pasa un valor distinto, el estado ya creado no cambia (para reiniciarlo se usa otra `key`,
-como viste en la lección anterior).
+padre pasa un valor distinto, el estado ya creado no cambia (para reiniciarlo se le da al componente
+otra `key`: con otra key, React lo trata como un componente nuevo, la misma idea de las keys de la lección anterior).
 
 <Pregunta id="eus-inicial-solo-una-vez" />
 

@@ -2,7 +2,7 @@
 
 Llega este ticket de DevBoard, el gestor de tareas del equipo:
 
-> **#1187 — "El tablero se contradice a sí mismo".** (1) Edito el título de una tarea en la lista y el
+> **#1209 — "El tablero se contradice a sí mismo".** (1) Edito el título de una tarea en la lista y el
 > panel de detalle sigue mostrando el título viejo. (2) El contador del encabezado dice "3 pendientes"
 > cuando en la lista hay 4. (3) El interruptor "Solo mías" de la barra lateral no hace nada: la lista
 > sigue enseñando todas las tareas.
@@ -49,7 +49,7 @@ que un hijo pueda pedir un cambio, el padre le pasa una función. La guía "Thin
 queda explícito, pero requiere "un poco más de código" que un enlace de datos bidireccional.
 
 Lo que recibes a cambio es previsibilidad. Cada dato tiene un camino visible: sabes quién lo posee,
-quién lo lee y quién puede pedir que cambie. El ticket #1187 es lo que ocurre cuando el mismo dato
+quién lo lee y quién puede pedir que cambie. El ticket #1209 es lo que ocurre cuando el mismo dato
 tiene dos dueños o ninguno claro.
 
 ## Una hoja de cálculo
@@ -201,7 +201,7 @@ sino que **cada dato** tiene un único lugar donde vive.
 ## Estructurar el estado: lo mínimo, y nada contradictorio
 
 Pregunta 3 del ticket: de todo lo que ves en pantalla, ¿qué es estado? La guía "Choosing the state
-structure" da cinco principios; tres cubren de lleno el ticket #1187.
+structure" da cinco principios; tres cubren de lleno el ticket #1209.
 
 ### 1. No pongas en estado lo que puedes calcular
 
@@ -315,7 +315,7 @@ consejos de diseño, no reglas absolutas: dependen de cómo se actualice el esta
 
 ## El caso, resuelto
 
-Volvemos al ticket #1187.
+Volvemos al ticket #1209.
 
 1. **¿Dónde vive el dato que dos componentes necesitan?** En su ancestro común más cercano. "Solo mías"
    se levanta de `BarraLateral` a `Tablero`, que lo pasa a la barra (valor y callback) y a `Lista`

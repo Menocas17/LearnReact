@@ -220,6 +220,12 @@ import { EditorTarea } from "./editor";
 ${AYUDAS}
 const campo = (view: any, nombre: string) => view.query('[name="' + nombre + '"]');
 
+// React avisa por consola de los usos incorrectos (value sin onChange, hijos en textarea, selected en option...).
+const avisos: string[] = [];
+console.error = (...args: unknown[]) => {
+  avisos.push(String(args[0]));
+};
+
 test("valores iniciales por defecto", async () => {
   const view = await render(<EditorTarea onGuardar={() => {}} />);
   expect(campo(view, "titulo").value).toBe("");
@@ -273,6 +279,10 @@ test("al enviar: preventDefault y onGuardar con los tipos correctos", async () =
   expect(prevenido).toBe(true);
   expect(llamadas).toEqual([{ titulo: "Revisar PR", horas: 3, prioridad: "alta", urgente: true, notas: "ojo" }]);
   expect(typeof (llamadas[0] as any).horas).toBe("number");
+});
+
+test("React no ha avisado de ningún uso incorrecto de los campos", () => {
+  expect(avisos).toEqual([]);
 });
 
 test("horas vacías llegan como 0", async () => {
@@ -522,7 +532,7 @@ test("Guardar entrega el id elegido y el texto del input", async () => {
   expect(llamadas).toEqual([[2, "Docs v2"]]);
 });
 
-test("el input sigue siendo no controlado: no recibe value de React", async () => {
+test("lo escrito se queda en el input", async () => {
   const view = await render(<PanelTareas tareas={tareas} onGuardar={() => {}} />);
   await escribir(input(view), "algo");
   expect(input(view).value).toBe("algo");

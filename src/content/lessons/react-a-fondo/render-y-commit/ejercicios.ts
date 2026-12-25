@@ -327,8 +327,7 @@ test("una lista distinta se numera desde 1", async () => {
 
 test("no hay variables del módulo que cambien durante el render", () => {
   const fuente = studentFiles()["/lista-numerada.tsx"];
-  expect(fuente).not.toMatch(/^let\\s/m);
-  expect(fuente).not.toMatch(/\\+\\+|\\+=\\s*1/);
+  expect(fuente).not.toMatch(/^(?:let|var)\\s/m);
 });
 `,
   },

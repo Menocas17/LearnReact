@@ -131,7 +131,7 @@ console.log(v2 === v3, JSON.stringify(v2) === JSON.stringify(v3));
     ),
     correct: "d",
     explanation:
-      "`style` exige un objeto (`style={{ color: \"red\" }}`): con un texto React lanza \"The `style` prop expects a mapping from style properties to values, not a string\". Con `class` y con `for` React 19 emite igualmente `class=\"…\"` y `for=\"…\"`, pero avisa en consola (\"Invalid DOM property `class`. Did you mean `className`?\"). Los atributos `aria-*` y `data-*` se escriben con guiones y no dan ni aviso. Comprobado renderizando los cuatro con React 19.3.",
+      "`style` exige un objeto (`style={{ color: \"red\" }}`): con un texto React lanza \"The `style` prop expects a mapping from style properties to values, not a string\". Con `class` y con `for` React 19 emite igualmente `class=\"…\"` y `for=\"…\"`, pero en desarrollo avisa en consola (\"Invalid DOM property `class`. Did you mean `className`?\"; en producción no hay avisos). Los atributos `aria-*` y `data-*` se escriben con guiones y no dan ni aviso. Comprobado renderizando los cuatro con React 19.3.",
   },
   {
     id: "mmjsx-valores-en-llaves",

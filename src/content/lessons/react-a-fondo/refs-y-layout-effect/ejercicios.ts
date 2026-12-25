@@ -138,7 +138,7 @@ test("al desmontar con el intervalo en marcha se cancela; ya detenido, no se can
 `,
   },
   solution: {
-    "/cronometro.tsx": `import { useEffect, useRef, useState } from "react";
+    "/cronometro.tsx": `import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 type Props = {
   programar?: (fn: () => void, ms: number) => unknown;
@@ -163,11 +163,11 @@ export function Cronometro({
     intervaloId.current = null;
   }
 
-  useEffect(() => {
-    return () => {
-      if (intervaloId.current !== null) cancelar(intervaloId.current);
-    };
-  }, []);
+  const cancelarSiHayUno = useEffectEvent(() => {
+    if (intervaloId.current !== null) cancelar(intervaloId.current);
+  });
+
+  useEffect(() => () => cancelarSiHayUno(), []);
 
   return (
     <div>
@@ -458,7 +458,7 @@ test("la medición ocurre en la fase de layout: antes que el layout del padre y 
 `,
   },
   solution: {
-    "/tooltip.tsx": `import { useLayoutEffect, useRef, useState } from "react";
+    "/tooltip.tsx": `import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 type Props = {
   texto: string;
@@ -469,13 +469,13 @@ type Props = {
 export function Tooltip({ texto, espacioArriba, alMedir }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [alto, setAlto] = useState(0);
+  // Avisar no debe volver a medir: es la parte no reactiva del efecto
+  const avisar = useEffectEvent((medido: number) => alMedir?.(medido));
 
   useLayoutEffect(() => {
     const medido = ref.current!.getBoundingClientRect().height;
     setAlto(medido);
-    alMedir?.(medido);
-    // alMedir no es una dependencia a propósito: avisar no debe volver a medir
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    avisar(medido);
   }, [texto]);
 
   const lado = alto > espacioArriba ? "abajo" : "arriba";
@@ -490,7 +490,7 @@ export function Tooltip({ texto, espacioArriba, alMedir }: Props) {
   },
   hints: [
     "Estado `alto` (inicial 0) y una ref al `div`; en el efecto, `ref.current.getBoundingClientRect().height` y `setAlto`.",
-    "Cámbialo a `useLayoutEffect`: el test de orden comprueba que la medición va antes que los efectos del padre.",
+    "Cámbialo a `useLayoutEffect`: el test de orden comprueba que la medición va antes que los efectos del padre. Si llamas a `alMedir` desde el efecto sin ponerlo en las dependencias, usa un Effect Event (lección anterior) en vez de `eslint-disable`.",
     "Dependencias `[texto]`: así solo vuelve a medir cuando el contenido cambia.",
   ],
 };

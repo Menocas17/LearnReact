@@ -417,6 +417,23 @@ test("no modifica el array ni los objetos de las props", async () => {
   expect(view.text()).toContain("Hechas: 1 de 2");
 });
 
+test("archivar tampoco modifica el array de las props", async () => {
+  const iniciales = datos();
+  const view = await render(<ListaTareas iniciales={iniciales} />);
+  await view.click(botonesMarcar(view)[0]);
+  await view.click(archivar(view));
+  expect(iniciales.map((t) => t.id)).toEqual([1, 2]);
+  expect(view.queryAll("li")).toHaveLength(1);
+});
+
+test("marcar una tarea ya hecha la deja hecha (marca, no alterna)", async () => {
+  const view = await render(<ListaTareas iniciales={datos()} />);
+  await view.click(botonesMarcar(view)[0]);
+  await view.click(botonesMarcar(view)[0]);
+  expect(view.queryAll("li")[0].textContent ?? "").toContain("Revisar PR: Hecha");
+  expect(view.text()).toContain("Hechas: 1 de 2");
+});
+
 test("archivar quita las hechas", async () => {
   const view = await render(<ListaTareas iniciales={datos()} />);
   await view.click(botonesMarcar(view)[0]);
@@ -548,6 +565,10 @@ test("dentro de StrictMode (render doble en desarrollo) el resultado es el mismo
     </StrictMode>,
   );
   expect(view.queryAll("li").map((li) => li.textContent)).toEqual(["Tarjeta 1: x", "Tarjeta 2: y", "Tarjeta 3: z"]);
+});
+
+test("ordena con < sobre el texto (las mayúsculas van antes)", () => {
+  expect(renderToStaticMarkup(<Tablero tareas={["alfa", "Zeta"]} />)).toBe("<ul><li>Tarjeta 1: Zeta</li><li>Tarjeta 2: alfa</li></ul>");
 });
 
 test("sin tareas, lista vacía", () => {

@@ -47,7 +47,7 @@ function Contador() {
     ),
     correct: "a",
     explanation:
-      "React solo vuelve a renderizar cuando cambia su propio estado, sus props o un contexto: no \"observa\" variables externas. Leer un store mutable directamente en el render muestra una foto que se queda vieja (o aparece de golpe cuando otra cosa provoque un render). Para eso existe `useSyncExternalStore(subscribe, getSnapshot)`: `subscribe` le dice a React cuándo mirar de nuevo. Comprobado con React 19.3: tras `setState({ n: 1 })` el HTML seguía siendo `<p>0</p>`; con el hook, pasó a `<p>1</p>`.",
+      "React vuelve a renderizar un componente cuando cambia su estado, un contexto que lee o cuando se renderiza su padre: no \"observa\" variables externas. Leer un store mutable directamente en el render muestra una foto que se queda vieja (o aparece de golpe cuando otra cosa provoque un render). Para eso existe `useSyncExternalStore(subscribe, getSnapshot)`: `subscribe` le dice a React cuándo mirar de nuevo. Comprobado con React 19.3: tras `setState({ n: 1 })` el HTML seguía siendo `<p>0</p>`; con el hook, pasó a `<p>1</p>`.",
   },
   {
     id: "uses-snapshot-nuevo",
@@ -308,10 +308,10 @@ const Hijo = memo(function Hijo() {
 function App() {
   const [valor, setValor] = useState(0);
   return (
-    <Ctx.Provider value={valor}>
+    <Ctx value={valor}>
       <button onClick={() => setValor(valor + 1)}>+</button>
       <Hijo />
-    </Ctx.Provider>
+    </Ctx>
   );
 }
 `),

@@ -84,7 +84,6 @@ describe("h se comporta como createElement", () => {
     const e = h("p", { id: "a" }, "x");
     expect(Object.isFrozen(e)).toBe(true);
     expect(Object.isFrozen(e.props)).toBe(true);
-    expect(Object.isFrozen(createElement("p", { id: "a" }, "x"))).toBe(true);
   });
 });
 `,
@@ -161,6 +160,12 @@ function conAvisos(fn: () => string) {
 }
 
 describe("Cabecera", () => {
+  test("usa className y htmlFor en el código (los avisos de React solo existen en desarrollo)", () => {
+    const src = studentFiles()["/cabecera.tsx"];
+    expect(src).not.toMatch(/\\bclass=/);
+    expect(src).not.toMatch(/\\bfor=/);
+  });
+
   test("renderiza sin lanzar errores ni emitir avisos de React", () => {
     const { html, avisos } = conAvisos(() => renderToStaticMarkup(<Cabecera usuario={ana} pendientes={3} />));
     expect(html).toContain("<header");

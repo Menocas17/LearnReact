@@ -94,7 +94,7 @@ y quedarse solo con el objeto): una ref es como una variable de estado **sin fun
 
 Con eso se explica el cronómetro. `let id = null` es una variable local: cada render ejecuta la función
 del componente de nuevo y crea otra `id` vacía. El `id` del intervalo se guardó en la del render donde
-se pulsó «Iniciar», y «Detener» se ejecuta en el render siguiente (el contador ya ha cambiado), donde `id` es `null`:
+se pulsó «Iniciar», y «Detener» se ejecuta en un render posterior (por ejemplo, tras el primer tick, que ya ha cambiado el contador), donde `id` es `null`:
 `clearInterval(null)` no cancela nada.
 
 <Pregunta id="ref-identidad-simulada" />
@@ -222,8 +222,8 @@ const itemsRef = useRef(new Map());
 Ese `return` es una novedad de React 19: una ref callback puede devolver una **limpieza**. Según el
 anuncio de React 19, cuando el componente se desmonta React llama a esa limpieza y, si la hay, se salta la
 llamada antigua con `null`. Antes de 19 (y si tu función no devuelve nada) React llama a tu ref callback
-con `null` al desmontar, y tienes que acordarte de comprobarlo. Con StrictMode activo, las ref callbacks
-se ejecutan dos veces en desarrollo, según la doc.
+con `null` al desmontar, y tienes que acordarte de comprobarlo. Con StrictMode activo, en desarrollo React ejecuta un ciclo extra de montaje y limpieza
+de las ref callbacks (en nuestras pruebas: nodo, limpieza, nodo).
 
 <Pregunta id="ref-callback-limpieza" />
 

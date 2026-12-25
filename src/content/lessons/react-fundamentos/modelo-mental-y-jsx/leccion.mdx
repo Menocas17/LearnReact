@@ -166,8 +166,9 @@ función, las reglas dejan de ser caprichos:
    propiedades en camelCase.
 
 Fíjate en que no todas las reglas castigan igual. Lo comprobamos ejecutando React 19: `class` y
-`for` **funcionan** (React emite `class="…"` y `for="…"`) pero la consola avisa con mensajes del
-estilo "Invalid DOM property `class`. Did you mean `className`?". En cambio, un `style` en texto
+`for` **funcionan** (React emite `class="…"` y `for="…"`) pero, en desarrollo, la consola avisa con mensajes del
+estilo "Invalid DOM property `class`. Did you mean `className`?" (los avisos de React son de desarrollo: en producción
+no salen, pero eso no hace correcto el código). En cambio, un `style` en texto
 **lanza un error** y deja la pantalla en blanco, y dos raíces ni siquiera compilan. Es el orden del
 ticket: aviso, aviso, error.
 
@@ -264,7 +265,7 @@ la idea es la misma.
 
 Alguien, desde la consola del navegador, ejecuta `document.querySelector(".insignia").textContent = "9"`
 mientras la insignia mostraba 3. ¿Qué verá el usuario cuando el padre vuelva a renderizar `Cabecera`
-con `pendientes={4}`? ¿Y si el padre renderiza otra vez con `pendientes={3}`?
+con `pendientes={4}`? ¿Y si, en lugar de eso, el padre renderiza otra vez con `pendientes={3}`, el mismo valor que ya tenía?
 
 <Respuesta>
 
@@ -297,7 +298,7 @@ Volvamos a la migración de la cabecera. Con lo que sabes ya puedes explicar cad
 1. **Dos elementos hermanos:** una función devuelve un valor, y cada etiqueta JSX es una llamada que
    devuelve un objeto. Para devolver `header` y `nav` sin un `div` de más, un Fragment: `<>…</>`.
 2. **Avisos de `class` y `for`:** en JSX los atributos usan los nombres de las propiedades del DOM,
-   `className` y `htmlFor`. React 19 los acepta pero avisa.
+   `className` y `htmlFor`. React 19 los acepta, pero en desarrollo avisa.
 3. **Pantalla en blanco con `style`:** `style` recibe un objeto, `style={{ width: 200 }}`.
 4. **`usuario` es un objeto:** las llaves aceptan cualquier expresión, pero React no sabe pintar un
    objeto cualquiera. Se escribe `{usuario.nombre}`.

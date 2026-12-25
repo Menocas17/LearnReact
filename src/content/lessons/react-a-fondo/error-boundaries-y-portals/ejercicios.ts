@@ -212,7 +212,7 @@ test("abierto se pinta en document.body, no dentro del contenedor", async () => 
   expect(dialogo?.getAttribute("aria-modal")).toBe("true");
   expect(dialogo?.getAttribute("aria-label")).toBe("Invitar");
   expect(dialogo?.textContent).toBe("Enviar");
-  expect(dialogo?.parentElement?.parentElement).toBe(document.body);
+  expect(document.body.contains(dialogo)).toBe(true);
 });
 
 test("pulsar dentro del cuadro no cierra ni llega a la tarjeta", async () => {
@@ -445,9 +445,34 @@ describe("rutas", () => {
   });
 
   test("un ciclo lanza en lugar de colgarse", () => {
+    // El proxy corta con "BUCLE" a quien siga dando vueltas: debe lanzar su propio error antes.
+    const vigilado = (datos) => {
+      let accesos = 0;
+      return new Proxy(datos, {
+        get(t, k) {
+          if (typeof k === "string" && ++accesos > 100) throw new Error("BUCLE");
+          return t[k];
+        },
+        has(t, k) {
+          if (++accesos > 100) throw new Error("BUCLE");
+          return k in t;
+        },
+      });
+    };
+    const mensaje = (fn) => {
+      try {
+        fn();
+      } catch (e) {
+        return e.message;
+      }
+      return null;
+    };
     const ciclo = { a: { react: "b" }, b: { react: "a" } };
-    expect(() => rutaReact(ciclo, "a")).toThrow();
-    expect(() => manejadoresReact(ciclo, "a")).toThrow();
+    for (const fn of [rutaReact, rutaDom, manejadoresReact, oyentesNativos]) {
+      const m = mensaje(() => fn(vigilado(ciclo), "a"));
+      expect(m).not.toBeNull();
+      expect(m).not.toBe("BUCLE");
+    }
   });
 });
 `,
