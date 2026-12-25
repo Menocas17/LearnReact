@@ -1,0 +1,345 @@
+## Un ticket con dos síntomas
+
+El jueves entra un ticket sobre el editor de presupuestos de una app de reformas:
+
+> **#2210 — "Las notas de las líneas se mezclan al borrar".** Hay tres líneas: Cemento, Arena y Grava.
+> Abro la nota de «Cemento» y borro esa línea. La línea de «Arena» queda con la nota abierta, como si fuera
+> suya. Además, en producción hemos descubierto que las cantidades de las líneas llegan como `undefined` al
+> servidor: alguien escribió `lineas.0.cantidd` en un campo y nadie lo vio hasta que el cliente se quejó.
+
+Abres el componente y encuentras algo que cualquiera habría escrito:
+
+```tsx
+{lineas.map((linea, i) => (
+  <FilaLinea key={i} linea={linea} onQuitar={() => quitar(i)} />
+))}
+```
+
+Cada `FilaLinea` tiene su propio `useState` para mostrar la nota. Y el formulario, hecho con una librería, acepta
+cualquier cadena como nombre de campo.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué la nota «salta» de fila, y qué debe identificar a una fila de un formulario dinámico?
+2. ¿Qué te da `useFieldArray` (`fields`, `append`, `remove`) y qué **no** te da?
+3. ¿Cómo consigue TanStack Form que `"nomber"` sea un error de compilación y no un `undefined` en producción?
+4. ¿Cómo se valida una lista de campos con un esquema y dónde acaban los errores?
+
+---
+
+## Por qué existen estas librerías
+
+Un formulario con una lista de filas (líneas de un presupuesto, teléfonos, miembros de un equipo) es de los casos
+donde un `useState` por campo deja de escalar: no sabes cuántos campos habrá hasta que el usuario los añade, hay que
+ordenarlos, quitarlos y validarlos juntos. Las librerías de formularios resuelven tres cosas a la vez: **dónde viven
+los valores**, **cómo se nombra cada campo** y **cuándo se valida**.
+
+En esta lección ves dos. **React Hook Form** (la versión que se ha revisado es la 7.94.0) registra los campos y su
+`useFieldArray` administra las listas. **TanStack Form** (`@tanstack/react-form`, revisado en la 1.33.6) guarda los
+valores en un store, tipa los nombres de campo a partir de tus `defaultValues` y acepta cualquier esquema que cumpla
+**Standard Schema**, una interfaz común que Zod, Valibot y ArkType implementan. No se comparan por «cuál es mejor»,
+sino por qué decisiones de diseño toma cada una. Las dos vienen de un mismo problema: una lista de campos es **un
+array dentro del estado del formulario**, y un array cambia de forma.
+
+## La lista de pasajeros
+
+Para esta lección usarás una sola imagen. Una lista de filas es **un autobús**. Cada fila es un **pasajero** con su
+equipaje (el estado local del componente: el desplegable abierto, el texto a medio escribir). El **índice** es el
+**número de asiento**.
+
+React no mira la cara del pasajero: mira su **`key`**. Si la key es el número de asiento, cuando se baja el pasajero
+del asiento 0, React piensa «el pasajero del asiento 0 sigue ahí» y le deja el equipaje del anterior al que se
+siente. Si la key es una identidad que viaja con el pasajero (un billete con su nombre), el equipaje se va con quien
+se baja.
+
+La metáfora tiene un límite: el equipaje que cuenta es el **estado local** del componente. Los **valores del
+formulario** viven en otro sitio (el store de la librería) y se mueven bien aunque la key sea mala; es el estado
+propio de cada fila el que se queda en el asiento.
+
+<AntesDeSeguir>
+
+Tres filas (a, b, c) con `key={index}`, cada una con su `useState(false)` de «nota abierta». Abres la nota de `a` y
+pulsas «Quitar» en `a`. ¿En qué fila ves la nota abierta?
+
+<Respuesta>
+
+En `b`. Tras quitar `a`, `b` pasa a ocupar la posición 0 y, con `key={index}`, React reutiliza el componente que
+estaba en la posición 0, con su estado (nota abierta). Se comprobó ejecutando React 19.3: con `key={index}` la lista
+queda como «b (abierta), c (cerrada)» y con una id estable queda «b (cerrada), c (cerrada)».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="forms-din-key-indice" />
+
+La regla de react.dev es clara: las keys deben ser únicas entre hermanas, **no cambiar** y no generarse durante el
+render (nada de `Math.random()`). Para datos locales, react.dev propone (paráfrasis) un contador creciente, `crypto.randomUUID()` o un paquete
+como `uuid` **al crear** el elemento: la identidad se asigna una vez, al nacer la fila, y viaja con ella.
+
+<Callout type="clave">
+
+La identidad de una fila se crea **una sola vez**, al añadirla, y viaja con ella. El índice es una posición, y las
+posiciones cambian cuando se quitan, mueven o insertan filas.
+
+</Callout>
+
+Antes de ver cómo lo hacen las librerías, conviene tenerlo claro en pequeño. El estado de una lista de filas es un
+array inmutable de pares `{ key, value }` y cada operación devuelve un array nuevo:
+
+<Pregunta id="forms-din-keys-estables" />
+
+<Pregunta id="forms-din-estado-inmutable" />
+
+---
+
+## useFieldArray: lo que da y lo que no
+
+`useFieldArray` de React Hook Form administra una lista de campos. Lo esencial:
+
+```tsx
+const { register, control, handleSubmit } = useForm({
+  defaultValues: { lineas: [{ concepto: "Cemento", cantidad: 2 }] },
+});
+const { fields, append, remove } = useFieldArray({ control, name: "lineas" });
+
+return (
+  <form onSubmit={handleSubmit(enviar)}>
+    {fields.map((field, i) => (
+      <div key={field.id}>
+        <input {...register(`lineas.${i}.concepto`)} />
+        <input type="number" {...register(`lineas.${i}.cantidad`, { valueAsNumber: true })} />
+        <button type="button" onClick={() => remove(i)}>Quitar</button>
+      </div>
+    ))}
+    <button type="button" onClick={() => append({ concepto: "", cantidad: 1 })}>Añadir línea</button>
+  </form>
+);
+```
+
+Tres detalles que la documentación remarca y que se comprobaron ejecutando la librería:
+
+- **`field.id` es la key.** El hook genera un `id` por fila. Si tus datos ya traen un `id` (por ejemplo de la base de
+  datos), el generado lo tapa **dentro de `fields`**, pero los valores del formulario, y lo que recibe `handleSubmit`,
+  conservan el tuyo. Con `keyName` puedes cambiar el nombre de la propiedad generada.
+- **`fields` no son los valores actuales.** Sirve para pintar las filas. Para leer lo que el usuario está
+  escribiendo se usa `useWatch`, `watch` o `getValues`.
+- **Los nombres llevan el índice**: `lineas.0.concepto`, `lineas.1.concepto`. Por eso `register` se llama dentro del
+  `map`, y por eso la key no puede ser ese índice.
+
+<Pregunta id="forms-din-rhf-fields-id" />
+
+<AntesDeSeguir>
+
+Dos filas, `a` y `b`, registradas con `register`. El usuario escribe «ZZZ» en la primera. Si pintas el texto de
+`fields.map((f) => f.name)` y el de `useWatch({ control, name: "items" })`, ¿cuál muestra «ZZZ»?
+
+<Respuesta>
+
+Solo `useWatch`: `fields` sigue con `a,b` y `useWatch` muestra `ZZZ,b`. Los inputs registrados guardan su valor en el
+formulario, no en `fields`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="forms-din-rhf-fields-vs-watch" />
+
+Hay restricciones de diseño que conviene conocer antes de toparse con ellas (todas de la documentación):
+
+- Cada elemento del array debe ser un **objeto**: los arrays planos de strings no están soportados.
+- `append`, `prepend`, `insert` y `update` necesitan el objeto **completo**, no parcial ni `{}`.
+- Los valores iniciales de la lista salen de `defaultValues` en el primer render; si los datos llegan después, se usa
+  `values` o `reset(datos)`.
+- No encadenes acciones (`append` y luego `remove`) en el mismo manejador: el propio manual recomienda hacer la
+  siguiente acción en un `useEffect`.
+
+<Pregunta id="forms-din-rhf-primitivos" />
+
+<Profundiza titulo="update y remontar filas">
+
+`update(index, objeto)` reemplaza una fila entera y, según la documentación, **la fila se remonta** (se destruye y
+se crea de nuevo). Si lo único que quieres es cambiar un valor sin perder el estado local de la fila, usa
+`setValue`. Es la misma idea de la key: si cambia la identidad, el componente es otro.
+
+</Profundiza>
+
+---
+
+## TanStack Form: los nombres, los tipos y los arrays
+
+TanStack Form coloca los valores en un **store** y expone cada campo con `form.Field`. Un formulario mínimo:
+
+```tsx
+const form = useForm({
+  defaultValues: { nombre: "", edad: 0 },
+  onSubmit: async ({ value }) => guardar(value),
+});
+
+<form.Field name="nombre">
+  {(field) => (
+    <input
+      value={field.state.value}
+      onChange={(e) => field.handleChange(e.target.value)}
+      onBlur={field.handleBlur}
+    />
+  )}
+</form.Field>
+```
+
+La diferencia con una librería «de registro» es de tipos: **el nombre del campo se deriva de `defaultValues`**.
+Con el compilador de TypeScript 5.9.3 se comprobó que `name="nomber"` da el error TS2820 (`"nomber"` no es asignable
+a `"nombre" | "edad"`, con la sugerencia «Did you mean "nombre"?») y que `field.handleChange(5)` sobre un campo de
+tipo `string` da TS2345. El ticket de la `cantidd` habría fallado al compilar, no en producción.
+
+<Pregunta id="forms-din-tanstack-nombre-tipado" />
+
+No hay magia: una unión de cadenas generada con **template literal types**. Para un `defaultValues` como
+`{ lineas: [{ concepto: "" }] }`, las rutas válidas son `"lineas"`, `"lineas[0]"`, `"lineas[1].concepto"`, y así
+con cualquier índice (`[${number}]` en el tipo). En el ejercicio escribirás tú ese tipo.
+
+### Arrays: `mode="array"`
+
+Una lista se declara con un `form.Field` con `mode="array"`. Su `field` trae las operaciones: `pushValue(item)` para
+añadir (la guía oficial lo usa), y el tipo de la API incluye también `insertValue`, `removeValue`, `replaceValue`,
+`swapValues`, `moveValue` y `clearValues`. Cada elemento se pinta con un subcampo cuyo nombre lleva el índice entre
+corchetes:
+
+```tsx
+<form.Field name="lineas" mode="array">
+  {(lineas) => (
+    <div>
+      {lineas.state.value.map((linea, i) => (
+        <form.Field key={linea.id} name={`lineas[${i}].concepto`}>
+          {(concepto) => (
+            <input value={concepto.state.value} onChange={(e) => concepto.handleChange(e.target.value)} />
+          )}
+        </form.Field>
+      ))}
+      <button type="button" onClick={() => lineas.pushValue({ id: crypto.randomUUID(), concepto: "" })}>
+        Añadir línea
+      </button>
+    </div>
+  )}
+</form.Field>
+```
+
+Fíjate en la `key`. La guía oficial usa `key={i}` y, para esa guía, basta: el valor del input vive en el store del
+formulario y se mueve bien. Pero en nuestro ticket cada fila tiene **estado local** (la nota abierta). Se comprobó
+ejecutando `@tanstack/react-form` con una fila con `useState`: con `key={i}`, la nota de la fila quitada reapareció
+en la siguiente; con `key={linea.id}`, no. Por eso cada elemento del array lleva su propio `id`, creado al añadirlo.
+
+<Pregunta id="forms-din-tanstack-key-propia" />
+
+### Validar la lista con un esquema
+
+Los esquemas que cumplen Standard Schema (Zod 3.24+ lo cumple; aquí se usó Zod 4.6.7) se pasan directamente a
+`validators`:
+
+```tsx
+const esquema = z.object({
+  lineas: z.array(z.object({ concepto: z.string().min(2, "Mínimo 2 letras") })).min(1, "Añade una línea"),
+});
+
+const form = useForm({
+  defaultValues: { lineas: [{ id: "1", concepto: "Cemento" }] },
+  validators: { onChange: esquema },
+  onSubmit: async ({ value }) => guardar(value),
+});
+```
+
+A nivel de formulario, la librería reparte los errores del esquema entre los campos por su camino: se comprobó que
+al añadir una línea con el concepto vacío, `field.state.meta.errors` de `lineas[1].concepto` contenía el problema
+del esquema (un objeto cuyo `message` es «Mínimo 2 letras»: para pintarlo, lee `.message`), y que `form.handleSubmit()` **no llamó a `onSubmit`** mientras hubiera errores. El botón de enviar se
+controla con `form.Subscribe` y un `selector` (la guía recomienda dar siempre uno para evitar renders de más):
+
+```tsx
+<form.Subscribe selector={(s) => [s.canSubmit, s.isSubmitting] as const}>
+  {([canSubmit, isSubmitting]) => (
+    <button type="submit" disabled={!canSubmit}>{isSubmitting ? "Enviando…" : "Enviar"}</button>
+  )}
+</form.Subscribe>
+```
+
+<Pregunta id="forms-din-tanstack-schema-submit" />
+
+Un esquema informa cada problema con un **camino** (`["lineas", 1, "concepto"]`). La librería lo convierte en el
+nombre del campo (`lineas[1].concepto`) para colocar el error en su sitio. Es la misma conversión que harás en los
+ejercicios:
+
+<Pregunta id="forms-din-ruta-a-partes" />
+
+<Pregunta id="forms-din-path-a-nombre" />
+
+<Callout type="cuidado">
+
+Esta validación es **de interfaz**: avisa pronto y evita viajes al servidor. Quien manda es la validación del
+servidor, porque nada impide que alguien envíe una petición sin pasar por tu formulario. De eso trata la siguiente
+lección.
+
+</Callout>
+
+<Profundiza titulo="React Hook Form frente a TanStack Form en el nombre de los campos">
+
+React Hook Form nombra los elementos de un array con un segmento numérico separado por punto (`lineas.0.concepto`);
+TanStack Form los nombra con corchetes (`lineas[0].concepto`). Ambas convierten el nombre en un camino para leer y
+escribir en el estado. React Hook Form también tipa `register` a partir de `defaultValues` (con el compilador se
+comprobó que `register("nomber")` da error). La diferencia práctica está en cómo guardan el valor: React Hook
+Form lo deja en el propio input registrado (no controlado) y TanStack Form lo guarda en un store que tú enlazas con
+`value` y `handleChange`.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #2210.
+
+1. **¿Por qué saltaba la nota?** Cada `FilaLinea` tenía `key={i}`: la identidad era la posición. Al quitar la
+   primera, la segunda ocupó el asiento 0 y heredó su estado local. La solución es una key que viaje con la fila:
+   una `id` creada al añadirla.
+2. **¿Qué da `useFieldArray`?** Una lista de filas con `id` generado (`fields`) y las operaciones `append`,
+   `remove`, `swap`, `move`, etc. No da los valores vivos (para eso, `useWatch`) ni admite arrays de primitivos.
+3. **¿Cómo evita TanStack Form el `cantidd`?** Deriva los nombres de campo de `defaultValues` con tipos, así que el
+   compilador rechaza el nombre mal escrito y los valores que no encajan con el tipo del campo.
+4. **¿Cómo se valida una lista?** Un esquema Standard Schema en `validators`; los errores se reparten entre los
+   campos por su camino y `handleSubmit` no llama a `onSubmit` mientras haya errores.
+
+---
+
+## Práctica: la lista, la key, los nombres y los caminos
+
+Ninguna de estas dos librerías está en el sandbox del runner (ni `zod`), así que **modelas** su comportamiento con
+código propio. Cada enunciado lo declara como simplificación. Empieza por lo que explica el ticket: la identidad de
+las filas.
+
+<Ejercicio id="forms-lista-de-filas-con-key" />
+
+Ahora el bug exacto del ticket, en React: arregla la lista de líneas para que la nota no cambie de fila.
+
+<Ejercicio id="forms-key-estable-en-filas" />
+
+Y el segundo síntoma. Escribe el tipo que habría hecho fallar `lineas.0.cantidd` en compilación.
+
+<Ejercicio id="forms-nombres-de-campo-tipados" />
+
+Para terminar, el núcleo que conecta los errores del esquema con los campos: leer, escribir sin mutar y repartir
+errores por nombre.
+
+<Ejercicio id="forms-rutas-de-campo-y-errores" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves una lista de filas como un autobús: cada fila es un pasajero con su equipaje y la `key` es lo que lo
+identifica, no el asiento. Sabes por qué `key={index}` falla justo al quitar o mover filas con estado propio, qué
+genera `useFieldArray` (`fields` con `id`) y qué no (valores vivos, arrays de primitivos), y cómo TanStack Form
+convierte los nombres de campo en tipos para que un `cantidd` no llegue a producción. También sabes que el esquema
+valida en la interfaz, repartiendo los errores por su camino.
+
+Te queda una pregunta que ninguna librería de cliente responde: **¿qué pasa cuando el formulario no se envía desde
+tu interfaz?** El navegador es territorio del usuario. La siguiente lección sube la validación al servidor con las
+Actions de React y el estado que devuelven, y trata los archivos: la validación del cliente es experiencia de usuario;
+la del servidor, seguridad.

@@ -1,0 +1,360 @@
+## Dos tickets de DevBoard
+
+DevBoard es el panel de tareas del equipo. Esta semana te llegan dos tickets seguidos.
+
+> **#1187 — "Marcar una tarea como hecha se siente lento".** Pulsas la casilla y no pasa nada
+> durante casi un segundo, hasta que responde el servidor. Producto quiere que se marque al
+> instante. Ojo: si el servidor falla, la casilla debe volver a su estado y avisar.
+
+> **#1192 — "La pantalla de actividad parpadea y el botón no se apaga".** La tabla de proyectos
+> pagina con «Anterior / Siguiente»: cada vez que cambias de página la tabla desaparece, sale
+> "Cargando…" y vuelve. Y en el feed de actividad, con scroll infinito, el botón «Cargar más»
+> sigue activo al llegar al final y cada clic lanza una petición que vuelve vacía.
+
+Un compañero ya intentó el primero. Escribió un `setQueryData` en el `onMutate` y funcionó…
+casi: a veces la casilla se marca, se desmarca y se vuelve a marcar, y alguien jura que una
+vez se quedó marcada aunque el servidor devolvió un 500. Cuatro preguntas que esta lección va a
+responder:
+
+1. ¿Cómo se actualiza la caché **antes** de que responda el servidor y cómo se deshace si falla?
+2. ¿Por qué la casilla parpadeaba, y qué hacen `cancelQueries` e `invalidateQueries`?
+3. ¿Qué tiene `useInfiniteQuery` que no tiene `useQuery`: qué es `data`, cuándo hay más páginas?
+4. ¿Cómo evitas que la tabla paginada desaparezca entre página y página?
+
+---
+
+## Por qué existe lo "optimista"
+
+Una petición de red tarda. Mientras tanto, la interfaz puede esperar (y parecer lenta) o puede
+**suponer que todo irá bien**, mostrar el resultado ya y corregirse si no es así. Eso es una
+actualización optimista: se paga con código extra para poder deshacer.
+
+React tiene su propia herramienta para esto: `useOptimistic`, que muestra un valor temporal
+**solo mientras una Action está en curso**; cuando la Action termina, React vuelve a pintar el
+valor real (y si la Action lanza un error, se renderiza con el `value` que haya en ese momento,
+normalmente el de antes). Es perfecta para estado local de un componente.
+
+El estado del servidor, en cambio, vive en la **caché de TanStack Query**, y esa caché la leen
+muchos componentes a la vez: la lista, el contador de pendientes de la cabecera, la ficha de la
+tarea. La documentación de TanStack Query ofrece dos enfoques. El de la **UI** pinta el valor
+temporal usando `variables` de la mutación y no toca la caché (poco código, pero solo afecta al
+sitio donde lo pintas). El de la **caché** escribe el valor optimista con `setQueryData` y, como
+todos leen de ahí, todos lo ven a la vez. Esta lección va sobre ese segundo, que es donde
+están las trampas.
+
+## La pizarra de la sala y la cocina
+
+Para toda la lección usarás una sola imagen. El **servidor es la cocina**: es la única que
+sabe lo que ha pasado de verdad. La **caché es la pizarra de la sala**, donde los camareros
+apuntan el estado de las mesas para no ir a preguntar a la cocina cada vez. Un componente que usa
+`useQuery` es un camarero que lee la pizarra.
+
+- Una actualización optimista es **apuntar en la pizarra "mesa 3: servida" antes de que la cocina
+  confirme**. Todos los camareros lo ven al instante.
+- Antes de borrar nada, **haces una foto de la pizarra** (el *snapshot*).
+- Si la cocina dice que no, **restauras la pizarra desde la foto** (el *rollback*).
+- Pase lo que pase, al final **pides a la cocina que te cante cómo está todo de verdad**
+  (invalidar y refrescar), porque la pizarra puede haberse desviado.
+
+La imagen se rompe en algo importante: la cocina no te manda la pizarra entera, te contesta a lo
+que preguntas (una query concreta, identificada por su clave). Pero sirve para razonar el orden.
+
+### La forma completa, con sus cuatro pasos
+
+La doc de TanStack Query lo escribe así (versión simplificada, con tipos de los ejemplos de esta
+lección):
+
+```ts
+const queryClient = useQueryClient();
+
+const marcarHecha = useMutation({
+  mutationFn: (id: number) => api.marcarHecha(id),
+
+  onMutate: async (id) => {
+    // 1. Que ningún refetch en vuelo pise lo que vamos a escribir
+    await queryClient.cancelQueries({ queryKey: ["todos"] });
+    // 2. La foto de la pizarra, ANTES de tocarla
+    const previo = queryClient.getQueryData<Todo[]>(["todos"]);
+    // 3. Apuntar el valor optimista
+    queryClient.setQueryData<Todo[]>(["todos"], (old) =>
+      old?.map((t) => (t.id === id ? { ...t, done: true } : t)),
+    );
+    // 4. La foto viaja hasta onError
+    return { previo };
+  },
+
+  onError: (_error, _id, onMutateResult) => {
+    if (onMutateResult) queryClient.setQueryData(["todos"], onMutateResult.previo); // rollback
+  },
+
+  onSettled: () => queryClient.invalidateQueries({ queryKey: ["todos"] }), // la verdad de la cocina
+});
+```
+
+Dos aclaraciones de nombres. Lo que devuelve `onMutate` se conoce en la doc como "el
+contexto"; en los tipos de la versión 5.108 que comprobamos ese valor se llama
+`onMutateResult` y llega como tercer argumento a `onError`, `onSuccess` y `onSettled` (en `onError`
+y `onSettled` tipado como `| undefined`, porque si `onMutate` falla no hay nada que restaurar).
+Y `invalidateQueries` hace dos cosas: marca la query como obsoleta (anulando cualquier
+`staleTime`) y, si algún componente la está usando, la **refresca** en segundo plano.
+
+<AntesDeSeguir>
+
+La mutación falla con un 500. ¿En qué orden se ejecutan `onMutate`, `mutationFn`, `onSuccess`,
+`onError` y `onSettled`?
+
+<Respuesta>
+
+`onMutate`, `mutationFn`, `onError`, `onSettled`. Lo hemos ejecutado con la librería: con éxito
+el orden es `onMutate`, `mutationFn`, `onSuccess`, `onSettled`. `onSettled` corre siempre y
+`onMutate` corre antes de la petición, que es lo que permite pintar el valor optimista sin
+esperar.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="optimista-orden-de-callbacks" />
+
+### Capa 1: la foto va antes del cambio
+
+El error más tonto del patrón y el más caro: tomar la foto **después** de apuntar el cambio. El
+rollback restaura lo que ya estaba cambiado y el fallo queda sin deshacer, sin ninguna señal de
+que algo ha ido mal. Esta pregunta lo reproduce con una caché de juguete, sin librerías.
+
+<Pregunta id="optimista-snapshot-despues-del-update" />
+
+Y para devolver la foto hay que tenerla a mano en `onError`. Esa es la razón de que `onMutate`
+**devuelva** algo, y de que la tentación de "volver a leer la caché" en `onError` no funcione: allí
+la caché ya contiene el valor optimista.
+
+<Pregunta id="optimista-rollback-con-el-resultado-de-onmutate" />
+
+### Capa 2: el mensajero con la pizarra vieja
+
+Ahora el parpadeo del ticket. Imagina que un camarero fue a la cocina a por la pizarra real **antes**
+de que apuntaras el cambio (en TanStack Query, un refetch: por ejemplo el que dispara volver a la
+pestaña). Tú apuntas el cambio optimista; el mensajero llega con la pizarra de antes y **la
+pega encima**. El usuario ve la casilla desmarcarse. Después, el `invalidateQueries` del final
+pide la pizarra otra vez y vuelve a marcarse.
+
+La solución es avisar al mensajero antes de escribir: `await queryClient.cancelQueries(...)`
+descarta los refetches en curso de esa clave. Lo comprobamos con React 19 y la librería real, con un refetch que responde antes de que termine la mutación: sin
+`cancelQueries`, el checkbox pasó por `hecho → pendiente → hecho`; con él, directamente a `hecho`.
+`setQueryData` por sí solo no cancela nada.
+
+<Pregunta id="optimista-cancelar-queries" />
+
+<Callout type="cuidado">
+
+Las tres operaciones de `onMutate` van **en este orden**: cancelar, copiar, escribir. Cancelar
+después de escribir deja un hueco por el que el mensajero viejo puede aún pisar el valor.
+
+</Callout>
+
+### Capa 3: el enfoque por la UI, y qué pasa tras un fallo
+
+El otro enfoque no toca la pizarra: mientras la mutación está pendiente, pintas una fila extra con
+`mutation.variables`. No hay rollback porque no hay nada que deshacer: cuando `isPending` vuelve a
+`false`, la fila temporal desaparece. Es la opción más simple cuando **solo un sitio** muestra el
+resultado. Tiene un detalle útil: tras un fallo, `status` es `"error"` y `variables` **se
+conserva**, así puedes seguir mostrando la fila con un botón «Reintentar» que haga
+`mutate(variables)`.
+
+<Pregunta id="optimista-variables-tras-fallo" />
+
+<Profundiza titulo="¿y si invalidar es suficiente?">
+
+Se puede escribir una mutación sin nada optimista, solo con `onSettled: invalidateQueries`. La UI
+espera a que la cocina conteste y la pizarra se actualice sola. Es lo correcto cuando 800 ms
+no importan. El patrón optimista sólo compensa donde la latencia se nota (casillas, "me gusta",
+reordenar), porque añade tres cosas que pueden salir mal: la foto, el cancel y el rollback. La doc
+de TanStack Query lo dice con otras palabras: cuando un único sitio muestra el valor, usa el
+enfoque de la UI; cuando varios, el de la caché.
+
+</Profundiza>
+
+---
+
+## Páginas: cuando la lista no cabe en una respuesta
+
+Pasemos al segundo ticket. Una API no te manda 40 000 actividades de golpe: las entrega en
+**páginas**. Hay dos formas de recorrerlas y TanStack Query tiene una herramienta para cada una.
+
+- **Tabla con «Anterior / Siguiente»**: ves una página cada vez. Es un `useQuery` normal cuya clave
+  incluye el número de página: `["proyectos", page]`.
+- **Feed o scroll infinito**: las páginas se van **acumulando** una debajo de otra. Es
+  `useInfiniteQuery`: **una sola** entrada de caché con todas las páginas dentro.
+
+En la imagen de la cocina: las páginas son **bandejas**. La cocina entrega la primera bandeja y,
+junto con ella, una nota que dice de dónde sale la siguiente (el *cursor*, o simplemente el
+número de página). Tú decides cuándo pedir la siguiente.
+
+### Capa 4: `useInfiniteQuery` y la forma de `data`
+
+```tsx
+const q = useInfiniteQuery({
+  queryKey: ["actividad"],
+  queryFn: ({ pageParam }) => api.actividad(pageParam),
+  initialPageParam: 0,
+  getNextPageParam: (ultima) => ultima.siguiente ?? undefined,
+});
+```
+
+Tres cosas distinguen esto de `useQuery`:
+
+- **`initialPageParam`** es obligatorio: es el parámetro de la primera petición.
+- **`getNextPageParam(ultimaPagina, todasLasPaginas, ultimoPageParam)`** recibe lo último que llegó y
+  devuelve el parámetro de la siguiente. Si devuelve **`null` o `undefined`**, no hay más
+  páginas y `hasNextPage` es `false`.
+- **`data` no es un array**: es `{ pages, pageParams }`, las páginas tal como las devolvió el servidor y
+  los parámetros con los que se pidió cada una. Para pintar una sola lista hay que aplanar:
+  `q.data?.pages.flatMap((p) => p.items)`.
+
+<Pregunta id="paginacion-forma-de-data" />
+
+`fetchNextPage()` pide la siguiente, `hasNextPage` dice si la hay e `isFetchingNextPage` es `true`
+solo mientras esa petición está en curso (durante un refetch en segundo plano, `isFetching` es true
+pero `isFetchingNextPage` no; lo comprobamos con la librería). Por eso el spinner del final del
+feed cuelga de `isFetchingNextPage`, y el botón se desactiva con `!hasNextPage`.
+
+<Pregunta id="paginacion-is-fetching-next-page" />
+
+<AntesDeSeguir>
+
+Con siete elementos en páginas de tres (el servidor devuelve `next: 3`, `next: 6` y `next: null` en la
+última), y este `getNextPageParam: (ultima) => ultima.next ?? undefined`, ¿qué vale
+`hasNextPage` después de cargar la primera página? ¿Y después de la tercera? ¿Y cuáles
+son los `pageParams`?
+
+<Respuesta>
+
+`true` tras la primera, `false` tras la tercera, y `pageParams` es `[0, 3, 6]` (con
+`initialPageParam: 0`). Lo hemos ejecutado: las páginas quedan `1,2,3 | 4,5,6 | 7`. La tercera
+trae `next: null`, que la función convierte en `undefined`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### El final de la lista: dos trampas
+
+La primera es **cómo sabes que se acabó**. Si tu API no te dice cuál es la siguiente página y
+tú lo deduces ("la página llegó incompleta, luego es la última"), cuando el total cae justo en
+múltiplo del tamaño de página pides una página de más, que vuelve vacía. Es un coste menor,
+pero explica por qué se prefiere que el servidor devuelva el cursor siguiente.
+
+<Pregunta id="paginacion-ultima-pagina-vacia" />
+
+La segunda es más sutil: solo `null` y `undefined` significan "no hay más". Cualquier otro
+valor, incluidos `0`, `false` y `""`, se considera un parámetro de página. Un `next: false` en la
+última página dejaría el botón «Cargar más» encendido, justo el síntoma del ticket.
+
+<Pregunta id="paginacion-has-next-page-false" />
+
+### Capa 5: reutilizar o refrescar bandejas
+
+Como todas las páginas viven en una sola entrada de caché, refrescarla significa pedirlas otra vez
+**todas**. La documentación lo explica: se piden **una a una, empezando por la primera**,
+para no usar cursores que han dejado de valer (si alguien insertó una actividad entre medias, un
+cursor viejo podría repetir o saltarse filas). Si el cursor se acaba antes, te quedas con menos
+páginas; si la entrada se elimina de la caché, vuelves a empezar con solo la primera.
+
+<Pregunta id="paginacion-refetch-secuencial" />
+
+<Profundiza titulo="maxPages y otras opciones del infinite query">
+
+`maxPages` limita cuántas páginas se mantienen en la caché (con `getPreviousPageParam` puedes
+volver a cargar las que se descartaron). Lo comprobamos: con `maxPages: 2` y tres páginas
+cargadas, `data.pages` contenía solo las dos últimas y `pageParams` `[3, 6]`. Si editas la caché a
+mano con `setQueryData`, tienes que mantener coherentes `pages` y `pageParams`. Y como todas las
+páginas son una sola entrada, solo puede haber un fetch a la vez: la doc recomienda comprobar
+`isFetching` antes de llamar a `fetchNextPage`.
+
+</Profundiza>
+
+### Capa 6: la tabla que no desaparece
+
+Volvamos a la tabla de proyectos. Con la clave `["proyectos", page]`, **cada página es una query
+distinta**. Al pasar de la 1 a la 2, la query 2 no tiene datos: su estado es `pending` y `data`
+es `undefined`. Si pintas `isPending ? <Cargando/> : <Tabla/>`, la tabla desaparece.
+
+`placeholderData: keepPreviousData` lo arregla: mientras la nueva clave no tiene datos, `data` es
+**lo último que se mostró**, `status` es `"success"` e `isPlaceholderData` es `true`. Cuando
+llega la página nueva, `data` cambia y `isPlaceholderData` vuelve a `false`.
+
+<AntesDeSeguir>
+
+El usuario está en la página 1 (ya cargada) y pulsa «Siguiente». En el primer render de la página
+2, sin `keepPreviousData`: ¿`status` y `data`? ¿Y con él?
+
+<Respuesta>
+
+Sin él: `status` es `"pending"` y `data` es `undefined`. Con él: `status` es `"success"`, `data` es
+la página 1 e `isPlaceholderData` es `true`. Lo hemos comprobado con React 19 y la librería: la
+secuencia con él fue `2:pag1:ph=true:st=success` y luego `2:pag2:ph=false:st=success`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="paginacion-keep-previous-data" />
+
+<Callout type="clave">
+
+`isPlaceholderData` es la señal de que lo que ves **no es** la página que has pedido. Desactiva
+«Siguiente» mientras sea `true`: así nadie salta a una página que aún no sabes si existe.
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+Volvamos a los dos tickets.
+
+**#1187.** La casilla tardaba porque la UI esperaba a la cocina. Con `onMutate` ahora apuntas el
+cambio en la pizarra al instante; el parpadeo era un refetch viejo pegando su pizarra encima
+(faltaba `cancelQueries`); y la casilla que "se quedó marcada con un 500" era un `onError` que no
+restauraba nada, o una foto tomada tarde, o un `getQueryData` leído en `onError` (que ya contenía
+el valor optimista). La receta correcta es: cancelar, copiar, escribir, devolver la copia;
+restaurar en `onError`; invalidar en `onSettled`.
+
+**#1192.** La tabla desaparecía porque cada página es una query nueva sin datos: `keepPreviousData`
+conserva lo último mostrado e `isPlaceholderData` te deja desactivar «Siguiente». Y el feed no
+terminaba porque `getNextPageParam` devolvía algo que no era `null` ni `undefined`; al convertir
+el final de la lista en `undefined`, `hasNextPage` pasa a `false` y puedes desactivar «Cargar más».
+
+## Práctica
+
+Los ejercicios usan **mini equivalentes propios** del patrón (no TanStack Query: el sandbox no la
+incluye), y cada enunciado lo dice. Empiezas con la mutación optimista y sus tipos, que cierran
+el ticket #1187.
+
+<Ejercicio id="mutacion-optimista-con-rollback" />
+
+Los tipos de `onMutate`, `onError` y `onSettled` son lo que te obliga a escribir ese `if (ctx)`.
+Ahora tú los escribes.
+
+<Ejercicio id="tipos-de-los-callbacks-de-mutacion" />
+
+Para el #1192: primero el modelo del feed (cursores, final de lista, refetch), y después la tabla
+que no parpadea.
+
+<Ejercicio id="mini-infinite-query-paginas" />
+
+<Ejercicio id="paginacion-con-keep-previous-data" />
+
+## Lo que ahora puedes explicar
+
+Sabes por qué una actualización optimista son cuatro movimientos y no uno (cancelar, copiar,
+escribir, deshacer), por qué la foto se toma antes y se transporta en el valor que devuelve
+`onMutate`, y por qué `invalidateQueries` en `onSettled` es la red de seguridad que alinea la
+pizarra con la cocina. Sabes que un infinite query guarda `{ pages, pageParams }`, que solo
+`null` y `undefined` cierran la lista y que refrescar pide las páginas de una en una. Y sabes
+que `keepPreviousData` convierte "tabla que desaparece" en "tabla con los datos anteriores hasta
+que lleguen los nuevos".
+
+Falta una pieza del rompecabezas: hasta ahora los datos se piden **después** de montar el
+componente, con un spinner por medio. La siguiente lección los trae antes: prefetch, Suspense y
+renderizado en el servidor.

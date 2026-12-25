@@ -1,0 +1,635 @@
+## Una tabla que salta a la página 1 y un campo que no deja escribir
+
+El ticket #1873 de DevBoard llega con cuatro quejas en una sola frase:
+
+> **#1873 — "La tabla de tareas es un desastre".** (1) En «Tareas» (unas 5 000 filas), al pulsar
+> «Siguiente» se ve la página 2 un instante y vuelve a la 1. (2) Hay tres tablas (tareas, miembros,
+> informes) y las tres ordenan distinto: la de informes solo ordena lo que ya está en pantalla.
+> (3) Al escribir en el buscador el campo va a trompicones: la letra tarda en aparecer. (4) El botón
+> «Recalcular informe» deja la página congelada y no responde a nada hasta que termina.
+
+Abres la tabla de tareas y encuentras algo que cualquiera habría escrito:
+
+```tsx
+function TablaTareas({ tareas, soloPendientes }: Props) {
+  const table = useTable({
+    features,
+    columns,
+    data: tareas.filter((t) => !soloPendientes || !t.hecha),
+  });
+  // ...
+}
+```
+
+Y en el buscador, un solo estado que alimenta a la vez el campo y la lista:
+
+```tsx
+const [consulta, setConsulta] = useState("");
+// ...
+<input value={consulta} onChange={(e) => setConsulta(e.target.value)} />
+<ListaTareas consulta={consulta} />
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué hace una librería de tablas *headless* por ti y en qué orden trabaja (filtrar, ordenar, paginar)?
+2. ¿Quién es dueño del estado de la tabla y por qué la página «vuelve a la 1»?
+3. ¿Cómo haces que escribir siga siendo inmediato aunque la lista tarde en renderizarse?
+4. ¿Cómo se trocea una tarea larga, y qué mide exactamente el INP que queremos mejorar?
+
+---
+
+## Un poco de historia y de contexto
+
+Una tabla de datos parece sencilla hasta que le pides ordenar, filtrar, paginar, seleccionar filas y
+mostrar columnas a voluntad. Cada pantalla acaba reimplementando esa lógica con sus propios matices
+(eso es lo que ve el ticket en sus tres tablas). **TanStack Table** es una librería *headless*: según su
+documentación, aporta la lógica, el estado y las APIs, pero **no** marcado ni estilos; el HTML lo escribes tú. Su núcleo
+es TypeScript sin dependencia de ningún framework y se conecta a React mediante un adaptador
+(`@tanstack/react-table`).
+
+Esta lección describe la **v9**, que es la que la documentación oficial marca hoy como vigente
+(en el momento de escribirla, `@tanstack/react-table@9.3.8`). Si alguna vez lees código de la v8,
+las diferencias que documenta la guía de migración y que verás aquí son tres: el hook se llama
+`useTable` (en la v8 era `useReactTable`), las capacidades que usas se declaran explícitamente en una
+opción `features` (para que el resto no entre en tu bundle) y `getCoreRowModel()` ya no hace falta.
+
+El otro lado de la lección es React. Según su CHANGELOG, **React 18.0.0 (29 de marzo de 2022)**
+incluyó `startTransition`, `useTransition` y `useDeferredValue`: permiten marcar actualizaciones como no
+urgentes. Y el **INP** (Interaction to Next Paint), la métrica que queremos mejorar, aparece en web.dev como
+sucesora de First Input Delay; la propia web.dev recuerda que en mayo de 2023 se anunció que sería
+Core Web Vital en marzo de 2024.
+
+## Un taller con un solo operario
+
+Usaremos una sola imagen en toda la lección: **un taller con una cadena de montaje y un único
+operario**.
+
+- Los **datos** son la materia prima que entra en la cadena.
+- Cada **estación** transforma el lote que le llega: una filtra, otra ordena, otra corta la página. La
+  **vitrina** (tu marcado) solo enseña lo que sale de la última.
+- El **operario** es el hilo principal del navegador: hace *todo* (tu JavaScript, el render de React, atender
+  clics y pintar). Mientras monta un lote no puede mirar quién ha llamado al timbre.
+- Un **timbre** es una interacción del usuario (clic, toque, tecla). El INP mide cuánto tarda el operario en
+  reaccionar y mostrar algo nuevo.
+
+La imagen miente en un punto que importa: la cadena **no trabaja en paralelo**. Hay un solo
+operario. Por eso la mitad de la lección trata de cómo repartirle el trabajo para que, cuando suene el
+timbre, pueda atender.
+
+---
+
+## La cadena de montaje: tablas headless
+
+### Declarar la cadena
+
+En la v9 una tabla se crea con `useTable` y una opción `features` que dice qué estaciones tendrá la cadena.
+Lo que no declares no existe (ni cuesta nada de bundle):
+
+```tsx
+import {
+  columnFilteringFeature, createFilteredRowModel, createPaginatedRowModel, createSortedRowModel,
+  filterFn_includesString, rowPaginationFeature, rowSortingFeature, sortFn_alphanumeric, sortFn_basic,
+  tableFeatures, useTable,
+} from "@tanstack/react-table";
+
+const features = tableFeatures({
+  rowSortingFeature,
+  columnFilteringFeature,
+  rowPaginationFeature,
+  sortedRowModel: createSortedRowModel(),
+  filteredRowModel: createFilteredRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  sortFns: { alphanumeric: sortFn_alphanumeric, basic: sortFn_basic },
+  filterFns: { includesString: filterFn_includesString },
+});
+```
+
+Cada *feature* añade estado y métodos (`column.toggleSorting()`, `table.nextPage()`…). Cada *row model*
+(`createSortedRowModel()`…) es la **estación** que hace el trabajo en el cliente. La documentación explica que
+el orden de la cadena es: modelo base de filas → filtrado → agrupado → ordenado → expandido →
+paginado, y que `table.getRowModel()` combina por ti los pasos activos: es lo que pintas.
+
+Tu marcado es tuyo. Un componente que pinta cualquier tabla se escribe así (`FlexRender` pinta lo que
+cada columna declaró como `header` o `cell`):
+
+```tsx
+function Tabla() {
+  const table = useTable({ features, columns, data });
+  return (
+    <table>
+      <thead>
+        {table.getHeaderGroups().map((grupo) => (
+          <tr key={grupo.id}>
+            {grupo.headers.map((header) => (
+              <th key={header.id} onClick={header.column.getToggleSortingHandler()}>
+                <table.FlexRender header={header} />
+              </th>
+            ))}
+          </tr>
+        ))}
+      </thead>
+      <tbody>
+        {table.getRowModel().rows.map((row) => (
+          <tr key={row.id}>
+            {row.getAllCells().map((cell) => (
+              <td key={cell.id}><table.FlexRender cell={cell} /></td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+```
+
+<Callout type="nota">
+
+Comprobamos esta API ejecutando `@tanstack/react-table@9.3.8` con React 19.3 (react-dom/client, linkedom y
+`act`): el orden filtrar → ordenar → paginar, el reinicio de página, los ciclos de ordenación y la
+paginación manual que describimos son lo que medimos al ejecutarla. Los ejercicios, en cambio, **no**
+usan TanStack Table (no está en el sandbox del runner): modelan el comportamiento con código propio y lo
+declaran en su enunciado.
+
+</Callout>
+
+### El orden de las estaciones importa
+
+Si el operario cortase la página **antes** de filtrar, solo filtraría las filas que ya caben en la pantalla y
+la «página 3» no significaría nada. Esto es lo que hacía la pantalla de informes del ticket. Lo que cuenta
+(total de filas, número de páginas) sale de lo que queda **después de filtrar**.
+
+<AntesDeSeguir>
+
+Las filas de una tabla no se ordenan «mágicamente»: alguien llama a `sort`. ¿Qué imprime?
+
+```js
+const datos = [3, 1, 2];
+const ordenados = datos.sort();
+console.log(ordenados === datos, datos.join());
+
+const copia = [...datos].sort((a, b) => b - a);
+console.log(copia === datos, datos.join(), copia.join());
+```
+
+<Respuesta>
+
+```
+true 1,2,3
+false 1,2,3 3,2,1
+```
+
+`Array.prototype.sort` **ordena en el sitio y devuelve el mismo array**: `ordenados === datos`. Si tu
+código de tabla ordena el array de datos que recibió por props, estás mutando el estado de React (y
+cualquier otra pantalla que lo comparta verá el orden cambiado). Por eso las estaciones trabajan sobre
+copias: `[...filas].sort(...)` no toca el original. Lo verás en el primer ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="tablas-orden-de-las-etapas" />
+
+### Qué ordena y cómo: el estado de ordenación
+
+Cada característica guarda su propio estado, con una forma que merece la pena memorizar:
+
+| Estado | Forma | Lo cambia |
+|---|---|---|
+| `sorting` | `[{ id: "edad", desc: true }]`, en orden de prioridad | `column.toggleSorting()`, `getToggleSortingHandler()` |
+| `columnFilters` | `[{ id: "titulo", value: "tabla" }]` | `column.setFilterValue(...)` |
+| `pagination` | `{ pageIndex: 0, pageSize: 10 }` (el índice empieza en 0) | `table.nextPage()`, `setPageIndex`, `setPageSize` |
+
+Al pulsar una cabecera se **cicla**: ejecutando la librería, una columna de texto pasa por ascendente →
+descendente → sin ordenar → ascendente; una columna numérica empieza en **descendente** (la documentación
+lo dice: por defecto los números empiezan descendentes y los textos ascendentes; `sortDescFirst` lo cambia).
+Pulsar otra columna sustituye la ordenación; con **Shift** se añade como criterio secundario.
+
+<Pregunta id="tablas-estado-de-ordenacion" />
+
+### Quién es dueño del estado
+
+Por defecto, la tabla guarda el estado por dentro y lo lees con `table.state` (reactivo en el render). Hay tres
+maneras de tomar el control, y la documentación de la v9 dice que no debes dar la misma porción por más de una:
+
+- **`initialState`**: solo el valor de partida (`initialState: { pagination: { pageSize: 25 } }`).
+- **`state` + `onSortingChange` / `onPaginationChange`…**: el patrón de siempre, con tu `useState`. El componente
+  que lo declara se re-renderiza con cada cambio.
+- **`atoms`**: en la v9, un átomo propio por porción de estado, que la documentación presenta como la opción
+  recomendada en la v9.
+
+Además, `useTable` admite un **selector** como segundo argumento: por defecto el componente se re-renderiza ante
+cualquier cambio de estado registrado; con un selector solo ante lo que elijas. Medido: tras
+`toggleSorting`, el componente se renderizó 1 vez con el selector por defecto y 0 veces con `() => null`
+(para que solo se re-rendericen los hijos suscritos con `table.Subscribe`).
+
+### «Cliente» o «servidor»: los modos manuales
+
+Las estaciones del cliente (`createFilteredRowModel()`…) funcionan cuando tienes **todos** los datos en el
+navegador. Cuando son demasiados para traerlos, el servidor filtra, ordena y corta, y a la tabla le dices
+`manualPagination: true` (y, si procede, `manualSorting`/`manualFiltering`): entonces la tabla asume que
+`data` ya viene procesado. Para saber cuántas páginas hay le das `rowCount` (o `pageCount`).
+
+<Pregunta id="tablas-paginacion-en-servidor" />
+
+---
+
+## El caso del salto a la página 1
+
+La primera pregunta del ticket ya tiene respuesta si recuerdas la regla de las **referencias**: `tareas.filter(...)`
+devuelve un array **nuevo** en cada render, aunque tenga lo mismo dentro.
+
+<AntesDeSeguir>
+
+```js
+const a = [1, 2].filter(Boolean);
+const b = [1, 2].filter(Boolean);
+console.log(a === b, Object.is(a, b), a.join() === b.join());
+```
+
+<Respuesta>
+
+```
+false false true
+```
+
+Mismo contenido, **distinta identidad**. Para React, y para una tabla que decide si recalcular sus modelos de
+filas, lo que cuenta es la identidad: un `data` nuevo equivale a «han cambiado los datos».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La documentación de TanStack pide `data` y `columns` con **referencias estables** (`useState` para los datos,
+`useMemo` para las columnas y para las transformaciones). Con la paginación en cliente, `autoResetPageIndex`
+(activo por defecto) devuelve la página a 0 cuando los modelos de filas se recalculan: un `data` inestable
+convierte «Siguiente» en «Siguiente y vuelve al principio». Medimos exactamente eso: con `data` inline, tras
+`nextPage()` el `pageIndex` queda en 0 y hubo 2 renders (el de la página nueva y el del reinicio); con `useMemo` queda en 1 con un solo render.
+
+```tsx
+const data = useMemo(
+  () => tareas.filter((t) => !soloPendientes || !t.hecha),
+  [tareas, soloPendientes],
+);
+const table = useTable({ features, columns, data });
+```
+
+La guía añade un matiz que conviene saber: en la v9, pasar referencias nuevas **por sí solo** no provoca el
+bucle de renders infinito de la v8, pero con las reinicializaciones automáticas puede acabar generando
+actualizaciones en cadena; en nuestra medición fueron 2 renders extra, no un bucle. Aun así, el síntoma
+que ves en producción es la página que salta. Y las reinicializaciones son una comodidad que a veces
+estorba: edición en línea, por ejemplo, se pide con `autoResetPageIndex: false`.
+
+<Pregunta id="tablas-data-inestable" />
+
+Con la segunda queja del ticket (tres tablas, tres criterios) también ocurre algo parecido: la diferencia
+entre «una librería headless» y «tres funciones propias» es que el orden filtrar → ordenar → paginar, el
+estado, el ciclo de las cabeceras y los modos manuales están escritos **una vez**. Antes de usar una librería
+conviene entender el modelo: por eso el primer ejercicio te pide la versión mínima.
+
+<Ejercicio id="tablas-calcular-vista" />
+
+---
+
+## Componentes genéricos: una tabla para cualquier dato
+
+Si la tabla es lógica sin marcado, el siguiente paso es un **componente genérico** que la use con cualquier
+forma de dato. El compilador es el que se asegura de que las columnas encajen con las filas: con
+`createColumnHelper` el nombre de la propiedad fija el tipo de la celda.
+
+```tsx
+import { createColumnHelper, type ColumnDef, type RowData } from "@tanstack/react-table";
+
+type Features = typeof features;
+
+type DataTableProps<TData extends RowData> = {
+  data: TData[];
+  columns: ColumnDef<Features, TData, any>[];
+};
+
+export function DataTable<TData extends RowData>({ data, columns }: DataTableProps<TData>) {
+  const table = useTable({ features, columns, data });
+  // ...el JSX de la tabla anterior
+}
+
+type Tarea = { id: number; titulo: string; prioridad: number };
+const helper = createColumnHelper<Features, Tarea>();
+const columns = helper.columns([
+  helper.accessor("titulo", { header: "Título" }),
+  helper.accessor("prioridad", {
+    header: "Prioridad",
+    cell: (info) => info.getValue().toFixed(0), // info.getValue() es number
+  }),
+]);
+
+<DataTable data={tareas} columns={columns} />;
+```
+
+Compilado con TypeScript 5.9.3 y la librería instalada: `helper.accessor("nombre", …)` es un error `TS2345`
+(la clave no existe en `Tarea`), `info.getValue().toUpperCase()` en la columna `prioridad` es `TS2339`, y pasar a
+`DataTable` columnas definidas para otro tipo de fila da `TS2322` en `data`. Ese `any` del tercer argumento no es
+descuido: es el que usa la propia declaración de `helper.columns` para admitir una lista de columnas con tipos de
+celda distintos.
+
+<Pregunta id="tablas-tipos-del-column-helper" />
+
+El ejercicio de tipos te pide construir la versión pequeña de esa idea, sin librería: un tipo `Columna<T>` en el que la
+clave solo puede ser una propiedad de `T` y `formato` recibe el tipo **de esa propiedad**. Es un tipo mapeado que se
+indexa con `keyof T` y produce una unión discriminada por `clave`, la misma técnica que verás en
+`reactts.componentes-genericos`.
+
+<Ejercicio id="tablas-columnas-tipadas" />
+
+<Profundiza titulo="¿Y si la tabla tiene 100 000 filas? Virtualizar y paginar no son lo mismo">
+
+Paginar reduce lo que **se muestra y se renderiza**, pero con la paginación en cliente la tabla sigue teniendo en memoria
+todas las filas y recalcula filtros y ordenaciones sobre todas. La virtualización reduce el coste de **renderizar**, pero no
+el de procesar todas las filas en el cliente: cuando el conjunto es muy grande, el servidor debe hacer ese trabajo.
+La combinación habitual es: servidor para volúmenes enormes (`manual*`), paginación o virtualización de las filas
+visibles (la virtualización con TanStack Virtual del mismo módulo) y `useMemo` para que los datos y las columnas sean estables. Antes de
+decidir cuál de ellas, mide (React Profiler, panel Performance): optimizar sin medir es adivinar.
+
+</Profundiza>
+
+---
+
+## El operario único: respondiendo al timbre
+
+Pasamos a las quejas (3) y (4). Una **tarea larga** es, según web.dev, cualquier tarea de más de 50 ms. Durante ella
+el operario no puede atender un timbre. El **INP** mira el recorrido completo de una interacción: web.dev lo descompone en
+**retraso de entrada** (hasta que empiezan a ejecutarse los handlers), **duración del procesamiento** (los handlers) y
+**retraso de presentación** (hasta que se pinta el siguiente fotograma). Solo cuentan clics, toques y teclas (no hover ni
+scroll). Con pocas interacciones, el INP es la más lenta; web.dev califica «bueno» hasta 200 ms y «malo» por encima de
+500 ms, medido en el percentil 75 de las visitas reales.
+
+<Pregunta id="resp-inp-que-cuenta" />
+
+<Callout type="cuidado">
+
+En esta lección **no medimos rendimiento real**: el sandbox donde se ejecutan los ejercicios no tiene un navegador que
+mida INP, y no te daremos cifras de milisegundos. Lo que sí podemos comprobar es el **orden** y el **número** de
+renders (y lo hacemos ejecutando React 19.3). El INP real se mide en el navegador, en el panel Performance de
+DevTools o con las métricas de campo.
+
+</Callout>
+
+### Dos estados: uno urgente y otro que puede esperar
+
+El buscador del ticket tiene un solo estado, `consulta`, que alimenta el campo **y** la lista. El campo debe
+actualizarse ya; la lista puede esperar. Una de las dos salidas es separar la urgencia en dos estados y marcar el segundo
+como transición con `useTransition`:
+
+```tsx
+const [texto, setTexto] = useState("");
+const [filtro, setFiltro] = useState("");
+const [pendiente, startTransition] = useTransition();
+
+function onChange(e: ChangeEvent<HTMLInputElement>) {
+  const valor = e.target.value;
+  setTexto(valor); // urgente: el campo
+  startTransition(() => setFiltro(valor)); // puede esperar: la tabla
+}
+```
+
+Escribiendo una «a» registramos con React 19.3 estos renders: `texto=a filtro= pendiente=true` y después
+`texto=a filtro=a pendiente=false`. Primero el campo (urgente), luego la lista (la transición), y
+`isPending` te da el aviso para pintar un indicador. La función que pasas a `startTransition` se ejecuta
+de inmediato; lo que se difiere es el **render** de lo que programa.
+
+<Pregunta id="resp-dos-estados-con-transicion" />
+
+### Un solo estado: `useDeferredValue`
+
+Cuando no tienes acceso al `set` (viene por props o de otro hook), o simplemente quieres el menor cambio posible,
+`useDeferredValue` te da una **copia retrasada** de un valor: ante un cambio, React primero re-renderiza con el
+valor viejo y luego intenta, en segundo plano, otro render con el nuevo. La documentación precisa que no hay
+retraso fijo (a diferencia de un debounce), que el render de fondo se puede **interrumpir** si llega otra
+pulsación, y que no evita por sí mismo peticiones de red.
+
+<AntesDeSeguir>
+
+Un buscador usa `const diferida = useDeferredValue(consulta)` y registra `consulta|diferida` en cada render.
+Se escribe «a» en el campo (que empezó vacío). ¿Qué se registra?
+
+```tsx
+function Buscador() {
+  const [consulta, setConsulta] = useState("");
+  const diferida = useDeferredValue(consulta);
+  log.push(consulta + "|" + diferida);
+  return (
+    <>
+      <input value={consulta} onChange={(e) => setConsulta(e.target.value)} />
+      <Lista consulta={diferida} />
+    </>
+  );
+}
+```
+
+<Respuesta>
+
+```
+a|
+a|a
+```
+
+Lo registramos con React 19.3: dos renders de `Buscador` por pulsación. En el primero la consulta ya es «a» pero `diferida`
+sigue siendo la vieja (cadena vacía); en el segundo, el de fondo, las dos valen «a». Es lo que dice la documentación:
+«React will first attempt a re-render with the old value, and then try another re-render in the background with the new
+value».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esto tiene una consecuencia práctica que la propia documentación destaca en un aviso. Si `Lista` es un componente normal, el
+primer render (con el valor viejo) **también la renderiza**, porque sus padres se han re-renderizado: pagas la lista dos veces.
+Hace falta `memo`: con las mismas props, el render urgente se la salta.
+
+<Pregunta id="resp-diferido-necesita-memo" />
+
+```tsx
+const Lista = memo(function Lista({ consulta, tareas }: Props) {
+  /* ...filtrar y renderizar... */
+});
+
+function Buscador({ tareas }: { tareas: Tarea[] }) {
+  const [consulta, setConsulta] = useState("");
+  const diferida = useDeferredValue(consulta);
+  const desactualizado = consulta !== diferida;
+  return (
+    <>
+      <input value={consulta} onChange={(e) => setConsulta(e.target.value)} />
+      <div aria-busy={desactualizado} style={{ opacity: desactualizado ? 0.5 : 1 }}>
+        <Lista consulta={diferida} tareas={tareas} />
+      </div>
+    </>
+  );
+}
+```
+
+Dos detalles de ese código. `consulta !== diferida` es la forma de avisar al usuario de que lo que ve va un paso por
+detrás, igual que hace la documentación con la opacidad. Y `tareas` tiene que ser estable (un `useMemo` o un estado), o
+`memo` no sirve de nada: una prop nueva en cada render rompe el memo exactamente igual que le rompía la
+paginación a la tabla.
+
+Este patrón se lleva a la tabla de la misma forma: `Buscador` guarda el texto y la tabla va dentro de un componente
+`memo` que recibe el **filtro diferido** y lo convierte en estado de columnas con `useMemo(() => [{ id: "titulo", value: filtro }], [filtro])`.
+Lo ejecutamos con la librería real: por pulsación la tabla se renderizó una vez (dos si la página actual no era la
+primera, porque el filtro además reinicia la página y eso es otro render) y la página se ajustó a 1.
+
+### Lo que `useTransition` no hace
+
+No hay magia: **ni las transiciones ni `useDeferredValue` hacen más rápido el render**. La documentación dice que la lista
+«se queda atrás» del campo y luego lo alcanza. Y tienen sus límites:
+
+- Una actualización marcada como transición se **interrumpe** si llega otra urgente, y React reinicia el trabajo de la
+  transición. Un bucle de JavaScript tuyo, en cambio, no se interrumpe: solo se interrumpe el trabajo de render de React.
+- Si ya estás dentro de una transición, `useDeferredValue` devuelve el valor nuevo y no genera un render diferido (la
+  actualización ya está diferida).
+- Los `set` que ocurren **tras un `await`** dentro de la función pasada a `startTransition` no se marcan como transición:
+  hay que envolverlos en otro `startTransition` (limitación reconocida en la documentación).
+- **No pongas el estado del campo dentro de una transición.** Es el error del siguiente caso.
+
+<Pregunta id="resp-input-dentro-de-transicion" />
+
+<Callout type="clave">
+
+El patrón es siempre el mismo: lo que el usuario toca (el campo) es **urgente**; lo que se calcula a partir de eso (la
+lista, la tabla) es lo que se **difiere**. Las dos herramientas se eligen por acceso: `useTransition` cuando controlas
+el `set`, `useDeferredValue` cuando solo tienes el valor.
+
+</Callout>
+
+<Ejercicio id="resp-buscador-diferido" />
+
+---
+
+## Cuando el trabajo no es de React: trocear
+
+Las transiciones solo pueden interrumpir el **render de React**. «Recalcular informe», la queja (4), es un bucle de JavaScript
+tuyo: 20 000 elementos y ninguna oportunidad de pausa. Una tarea larga se arregla **troceándola** y cediendo el hilo entre
+trozos, para que el navegador pueda atender el timbre y pintar entre medias.
+
+```js
+const ceder = () => new Promise((resolver) => setTimeout(resolver, 0));
+
+async function recalcular(items) {
+  const resultados = [];
+  let inicio = performance.now();
+  for (const item of items) {
+    resultados.push(calcular(item));
+    if (performance.now() - inicio >= 12) {
+      await ceder();            // el navegador atiende lo pendiente
+      inicio = performance.now();
+    }
+  }
+  return resultados;
+}
+```
+
+`setTimeout` es la manera más compatible de ceder: según web.dev, pospone el callback a **otra tarea** aunque
+pongas 0, con el inconveniente de que la continuación va al final de la cola. Hay una alternativa moderna,
+`scheduler.yield()`, que devuelve una promesa que se resuelve en una tarea futura y cuya continuación se
+**prioriza** frente a otras tareas pendientes. Su soporte es limitado (web.dev indicaba Chrome 129, Edge 129 y
+Firefox 142; Safari no) y MDN la marca como no Baseline, así que se usa con detección:
+
+```js
+function ceder() {
+  if (globalThis.scheduler?.yield) return scheduler.yield();
+  return new Promise((resolver) => setTimeout(resolver, 0));
+}
+```
+
+La API `isInputPending()` ya no se recomienda: web.dev dice que puede devolver `false` después de una interacción.
+Su consejo es ceder siempre que haya trabajo de cara al usuario, sin esperar a saber si hay una entrada pendiente.
+
+<AntesDeSeguir>
+
+Un compañero propone ceder con `await Promise.resolve()` en vez de `setTimeout`. Mismo reparto de lotes, un temporizador que
+representa el clic. ¿Qué imprime?
+
+```js
+const log = [];
+async function procesar(items, tam) {
+  for (let i = 0; i < items.length; i += tam) {
+    log.push("lote " + items.slice(i, i + tam).join("+"));
+    await Promise.resolve();
+  }
+  log.push("fin");
+}
+setTimeout(() => log.push("clic"), 0);
+procesar([1, 2, 3, 4, 5], 2).then(() => setTimeout(() => console.log(log.join(" | ")), 5));
+```
+
+<Respuesta>
+
+```
+lote 1+2 | lote 3+4 | lote 5 | fin | clic
+```
+
+Una promesa ya resuelta pone la continuación en la cola de **microtareas**, que se vacía por completo antes de que el
+navegador atienda un evento o pinte. Es el mismo comportamiento que viste en el event loop: el clic (una tarea de
+temporizador) espera a que termine todo el procesamiento. `await Promise.resolve()` no cede: solo parece que sí.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La pregunta que sigue es la versión con temporizador: ahora sí, el clic se cuela entre lotes.
+
+<Pregunta id="resp-ceder-entre-lotes" />
+
+<Pregunta id="resp-como-ceder-el-hilo" />
+
+¿Cuánto debe durar un lote? Es una decisión de medición, no una cifra mágica: web.dev define tarea larga como más de 50 ms,
+así que conviene que cada lote dure bastante menos de eso. Ceder tiene un precio: la continuación vuelve al final de la cola, de modo que
+lotes minúsculos alargan el total; ajusta el presupuesto midiendo. El ejercicio te pide el esqueleto con el reloj y el cesor inyectados, para que se pueda probar sin
+depender del navegador.
+
+<Ejercicio id="resp-procesar-por-lotes" />
+
+<Profundiza titulo="Por qué el INP es más que «hacer menos en el handler»">
+
+web.dev (guía de optimización del INP) reparte el problema en las tres fases: reducir el **retraso de entrada**
+(evita tareas largas durante la carga), reducir el **procesamiento** (haz poco trabajo en los handlers; ceder justo después de
+actualizar la interfaz permite pintar antes, y evita «layout thrashing», que es escribir estilos y leerlos en la misma tarea) y reducir el
+**retraso de presentación** (DOM más pequeño, `content-visibility` para lo que está fuera de pantalla). La guía no habla de React:
+`useTransition` y `useDeferredValue` son *cómo* aplicas la segunda fase cuando el trabajo es renderizar, y por eso una tabla gigante necesita además la
+tercera (menos nodos: virtualización, paginación).
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1873 con las cuatro quejas.
+
+**(1) La página que salta.** `data` se construía con `tareas.filter(...)` dentro del render: referencia nueva en cada pasada,
+modelos recalculados y `autoResetPageIndex` devolviendo la paginación a 0. Arreglo: `useMemo` (o estado) para `data` y `columns`.
+
+**(2) Tres tablas, tres criterios.** Una sola configuración de `features` y un `DataTable` genérico con columnas tipadas: filtrar →
+ordenar → paginar sobre **todas** las filas, el estado de ordenación y de paginación declarados una vez, y los errores de clave
+de columna detectados al compilar.
+
+**(3) El campo que se atasca.** La consulta se separa en lo urgente (el campo) y lo que se difiere (`useDeferredValue` hacia una
+lista o tabla envuelta en `memo`, con `aria-busy` para indicar que el contenido va un paso por detrás). Y nunca el estado del
+propio campo dentro de una transición.
+
+**(4) El informe que congela.** Ese trabajo no es render de React, así que no se interrumpe: se trocea en lotes con presupuesto de tiempo y se
+cede entre ellos con `scheduler.yield()` o `setTimeout`.
+
+Y una última tarea: nada de esto se da por bueno sin medirlo. Antes y después, perfil en DevTools; el INP real, en el campo.
+
+---
+
+## Lo que ahora puedes explicar
+
+Si alguien te dice «la tabla va lenta, pongamos `useMemo` en todo», sabes preguntar primero **dónde** está el tiempo: en
+la cadena de montaje (modelos de filas recalculados por un `data` inestable), en el render (algo que React puede interrumpir con una
+transición o un valor diferido) o en un bucle de JavaScript (que solo se arregla troceándolo). Sabes en qué orden trabaja una
+tabla, qué estado guarda y cuándo el servidor debe hacer el trabajo; sabes que `useDeferredValue` sin `memo` no gana nada, que no
+se pone un input controlado en una transición, y qué mide realmente el INP.
+
+Lo que queda del módulo cuida el otro extremo de la página: no solo lo que ocurre cuando el usuario interactúa, sino lo que ocurre antes, cuando el
+navegador todavía está cargando imágenes, fuentes y recursos.

@@ -1,0 +1,364 @@
+## El botón que no se oía
+
+El lunes llega este ticket, escrito por una persona que usa un lector de pantalla:
+
+> **#905 — "El aviso de cookies no se puede cerrar".** Navego con un lector de pantalla. Cuando aparece el
+> aviso, el lector dice solo "botón" y no sé qué hace. Tuve que adivinar. Además, esto lleva así desde la última
+> versión y nadie lo había visto.
+
+Abres el componente y aquí está:
+
+```tsx
+export function BotonCerrar({ onCerrar }: { onCerrar: () => void }) {
+  return (
+    <button onClick={onCerrar}>
+      <svg width="12" height="12" />
+    </button>
+  );
+}
+```
+
+Un botón con solo un icono: no tiene texto ni `aria-label`, así que su nombre accesible está vacío. Lo
+incómodo es la segunda frase del ticket. El proyecto tiene tests, tiene CI, y esta regresión pasó. Cuatro
+preguntas, que esta lección va a responder:
+
+1. ¿Qué puede detectar un test automático de accesibilidad y qué no? ¿Habría pillado este bug?
+2. ¿Cómo se mete axe en tus tests, y en qué entornos funciona cada regla?
+3. ¿Qué aportan Storybook (accesibilidad e interacciones) y las pruebas visuales, y por qué dan tantos falsos
+   positivos?
+4. ¿Cómo se arregla el bug escribiendo **primero** el test (TDD), de modo que ese test sirva de verdad?
+
+---
+
+## Un corrector ortográfico para la accesibilidad
+
+Para esta lección usarás una sola imagen: **un corrector ortográfico**. Un corrector subraya las palabras mal
+escritas, y lo hace sin leer tu texto de verdad: no sabe si lo que has escrito tiene sentido. Una herramienta
+de accesibilidad automática es igual:
+
+- Subraya faltas **objetivas y mecánicas**: un botón sin nombre, una imagen sin `alt`, un campo sin etiqueta.
+- No puede decidir si lo que escribiste **tiene sentido**: si el `alt` describe la imagen o si el nombre de un
+  botón dice lo que hace.
+- Y como un corrector, es muy útil si lo pasas **siempre**, y peligroso si te fías de él como si fuera un revisor.
+
+La herramienta de referencia es **axe-core**, el motor de Deque Systems que usan la mayoría de integraciones
+(la extensión de navegador, Storybook, `@axe-core/playwright`…). Se ejecuta sobre un trozo de DOM y devuelve un
+objeto con cuatro listas: `violations` (incumplimientos), `passes`, `incomplete` («necesita revisión»: reglas
+que no se han podido decidir) e `inapplicable` (reglas que no aplican a ese contenido). Cada violación trae el
+`id` de la regla, su `impact` (minor, moderate, serious o critical), un `helpUrl` y los `nodes` afectados con su
+selector (`target`).
+
+### Qué detecta y qué no, comprobado
+
+Estas son las respuestas reales de axe-core 4.14.1, ejecutado sobre jsdom para los fragmentos estructurales y
+sobre Chromium (con `@axe-core/playwright`) donde se indica:
+
+| Fragmento | Resultado de axe |
+|---|---|
+| `<button><svg/></button>` | Violación `button-name` (critical) |
+| `<img src="a.png">` | Violación `image-alt` (critical) |
+| `<input type="text">` sin etiqueta | Violación `label` (critical) |
+| `<div role="boton">` | Violación `aria-roles` (critical) |
+| `<button tabindex="5">` | Violación `tabindex` (serious) |
+| `<h1>` seguido de `<h4>` | Violación `heading-order` (moderate) |
+| `<button aria-label="Button">X</button>` | **Pasa** (queda en `incomplete`: `label-content-name-mismatch`) |
+| `<img alt="imagen">` | **Pasa** |
+| `<div onclick="x()">Pulsar</div>` | **Pasa** (jsdom y Chromium) |
+| Texto `#999` sobre blanco | jsdom: `incomplete`, sin violación. Chromium: violación `color-contrast` (serious) |
+
+Lee las filas que pasan con el corrector en la cabeza. Axe comprueba que **existe** un nombre, no que sea
+**bueno**. No sabe que un `div` con `onclick` es un botón de mentira. Y el contraste, que necesita layout y
+colores reales, no se decide en jsdom. Esto explica por qué el ticket #905 *sí* habría sido atrapado (es una
+falta mecánica, `button-name`) y por qué no por eso podemos dejar de probar con lector de pantalla y teclado:
+la guía de accesibilidad de Playwright lo dice así, que muchos problemas de accesibilidad solo se descubren
+con pruebas manuales, y recomienda combinar pruebas automáticas, revisiones manuales y pruebas con usuarios.
+La documentación de Storybook dice que axe-core detecta automáticamente «hasta el 57 %» de los problemas WCAG
+(paráfrasis): es un máximo de lo que se automatiza, no una garantía de cobertura.
+
+<Pregunta id="a11y-axe-nombre-malo-pasa" />
+
+<Pregunta id="a11y-predecir-nombre-accesible" />
+
+<Pregunta id="a11y-axe-contraste-jsdom-navegador" />
+
+---
+
+## El falso verde del div clicable
+
+Un caso que hace daño de verdad. Este componente «funciona»:
+
+```tsx
+<div onClick={cerrar}>Cerrar</div>
+```
+
+Un test con Testing Library y user-event que hace `click` sobre el texto y comprueba que `cerrar` se llamó, pasa.
+Axe no da violaciones. Y sin embargo, ejecutándolo con React 19.3: `queryByRole("button")` no lo encuentra, con
+Tab el foco no llega a él y pulsar Enter no llama al manejador. Con un `<button>` real, Tab seguido de Enter
+sí lo activa y `getByRole("button", { name: "Pulsar" })` lo encuentra.
+
+Moraleja: los tests que consultan **por rol y nombre accesible** (`getByRole`) y los que usan **el teclado**
+son parte de los tests de accesibilidad, aunque no se llamen así. La documentación de Storybook también aconseja
+consultas por rol en lugar de `data-testid`.
+
+<Pregunta id="a11y-div-onclick-falso-verde" />
+
+---
+
+## Cómo se mete axe en tus tests
+
+Hay dos sitios donde correr axe, y no son equivalentes:
+
+**En tests de componentes (Vitest + jsdom + Testing Library).** Renderizas el componente y pasas el contenedor a
+`axe.run`. Es rápido y valioso para las reglas estructurales (nombres, `alt`, etiquetas, roles ARIA).
+
+```js
+import axe from "axe-core";
+
+export async function auditar(contenedor) {
+  const r = await axe.run(contenedor, { rules: { "color-contrast": { enabled: false } } });
+  return r.violations.map((v) => v.id);
+}
+```
+
+Aquí desactivamos `color-contrast` porque jsdom no puede calcularlo (queda en `incomplete`) y no quieres ruido.
+Eso significa que **este test no protege el contraste**.
+
+**En E2E con un navegador real (Playwright + `@axe-core/playwright`).** Aquí sí hay layout, colores y foco
+reales, así que `color-contrast` y otras reglas funcionan. Detalles de la documentación de Playwright:
+
+- `AxeBuilder.analyze()` escanea la página **en su estado actual**: para auditar un diálogo, ábrelo y espera a que
+  sea visible antes de llamar; si no, según la guía, axe podría no encontrar los elementos que esperas.
+- `withTags()` limita a reglas ligadas a criterios WCAG (para igualar a Accessibility Insights: `wcag2a`, `wcag2aa`,
+  `wcag21a`, `wcag21aa`).
+- `exclude()` omite el elemento **y todos sus descendientes**; `disableRules()` es para suprimir problemas
+  conocidos de forma temporal.
+- Comparar el array entero de `violations` con una instantánea es frágil (trae fragmentos de HTML). La guía
+  propone una **huella** por violación: id de la regla más selectores.
+
+<Pregunta id="a11y-predecir-huellas-violaciones" />
+
+<Pregunta id="a11y-playwright-analyze-estado" />
+
+---
+
+## Storybook: accesibilidad e interacciones por componente
+
+Si tu proyecto tiene Storybook, cada story es un estado de un componente, y se puede comprobar en el propio
+navegador de Storybook, que es un navegador real.
+
+**El addon de accesibilidad** (`@storybook/addon-a11y`) ejecuta axe-core sobre el DOM de la story abierta y
+muestra los resultados en tres pestañas: violaciones, pasan e incompletas (que requieren revisión manual). Para
+automatizarlo, el addon de Vitest las ejecuta también en CI. El parámetro `a11y.test` de cada story admite tres
+valores, según su documentación:
+
+| Valor | Efecto |
+|---|---|
+| `"error"` | Las violaciones hacen fallar la prueba en la interfaz y en CI |
+| `"todo"` | Se muestran como avisos en la interfaz; no fallan CI |
+| `"off"` | No se ejecuta (para historias que no deben ser accesibles, como demos de antipatrones) |
+
+Limitaciones que reconoce la propia documentación: los componentes asíncronos (Suspense, Server Components) pueden
+renderizarse después de que corran las comprobaciones y dar falsos negativos; la regla `region` está desactivada
+por defecto; y los resultados pueden variar según la versión y la configuración del navegador.
+
+**Las pruebas de interacción** son una función `play` adjunta a una story. Se ejecuta en el navegador, después de
+renderizar, simula lo que haría un usuario y afirma el resultado:
+
+```tsx
+import { expect, fn } from "storybook/test";
+
+export const Cerrar: Story = {
+  args: { onCerrar: fn() },
+  play: async ({ canvas, userEvent, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Cerrar aviso" }));
+    await expect(args.onCerrar).toHaveBeenCalled();
+  },
+};
+```
+
+Notas de la documentación: las consultas vienen de Testing Library (y se prefieren las de rol); `userEvent` y
+`expect` se esperan siempre con `await`; para restablecer estado se usa la función de limpieza que devuelve
+`beforeEach` y no `afterEach`; y el addon de Vitest, que las ejecuta en CI, necesita un framework basado en Vite.
+La propia documentación avisa de que las pruebas de interacción pueden ser costosas de mantener si se aplican a
+todos los componentes, y recomienda combinarlas con pruebas visuales.
+
+<Callout type="nota">
+
+El sandbox de esta plataforma no ejecuta Storybook ni un navegador de verdad. Lo que aquí se cuenta de Storybook
+procede de su documentación oficial vigente; los ejercicios modelan el comportamiento con código propio.
+
+</Callout>
+
+<Pregunta id="a11y-storybook-a11y-test-modos" />
+
+<Pregunta id="a11y-storybook-play-function" />
+
+---
+
+## Pruebas visuales: comparar fotos
+
+Un test visual saca una captura de un componente o página y la compara con una **referencia aprobada**
+(*baseline*). Detecta lo que ni axe ni los tests de comportamiento ven: un botón desplazado, un color distinto, un
+texto que se sale de su caja. Storybook lo ofrece a través de Chromatic, un servicio en la nube del equipo de
+Storybook (con el addon `@chromatic-com/storybook`); Playwright lo trae de serie con `toHaveScreenshot()`.
+
+Con Playwright, el flujo real que se ha ejecutado para esta lección es:
+
+1. **Primera ejecución**: no hay imagen de referencia, el test **falla** diciendo que no existe y escribe la captura
+   actual como referencia.
+2. **Segunda ejecución**: compara contra la referencia y pasa.
+3. Si el cambio es intencionado, se actualiza con `npx playwright test --update-snapshots`.
+
+Las fuentes de falsos positivos, según la documentación de Playwright: el renderizado y las fuentes **varían entre
+navegadores y plataformas**, así que cada combinación necesita su propia referencia (el nombre del archivo incluye
+la plataforma), y para capturas consistentes hay que ejecutar los tests en **el mismo entorno donde se generaron**
+las referencias. Hay también tolerancias configurables (`threshold`, `maxDiffPixels`) y se pueden ocultar con una hoja de
+estilos los elementos volátiles. Storybook compara este enfoque con las pruebas de instantáneas del marcado y dice
+que estas pueden dar más falsos positivos porque un cambio de código no siempre cambia lo que se ve.
+
+<Callout type="cuidado">
+
+Una prueba visual no te dice si el cambio está **bien**, sino si **cambió**. Alguien tiene que mirar la diferencia y
+decidir; y si se aprueban por inercia las referencias nuevas, el test deja de proteger nada.
+
+</Callout>
+
+<Pregunta id="a11y-visual-primera-ejecucion" />
+
+---
+
+## TDD en la práctica: rojo, verde, refactor
+
+TDD (desarrollo guiado por tests) consiste en escribir el test **antes** que el código, en ciclos cortos de tres
+pasos. Kent Beck lo popularizó con su libro *Test-Driven Development: By Example*:
+
+1. **Rojo**: escribe un test pequeño de un comportamiento que aún no existe y comprueba que **falla**, y que falla
+   por la razón correcta.
+2. **Verde**: escribe el código **mínimo** que lo pone en verde, aunque sea feo.
+3. **Refactor**: con todos los tests en verde, mejora el código sin cambiar su comportamiento.
+
+Con el corrector ortográfico en la cabeza: ver el rojo es ver el subrayado antes de corregir. Si el corrector no
+subraya la falta, o no sabe encontrarla o no es esa. Un test que nunca estuvo en rojo es un corrector que no
+has comprobado.
+
+Vamos a arreglar el ticket #905 así. Estas son ejecuciones reales (Vitest 5, jsdom, Testing Library, axe-core 4.14).
+
+**Rojo.** El primer test:
+
+```jsx
+test("el botón de cerrar tiene nombre accesible", async () => {
+  const { container } = render(<BotonCerrar onCerrar={() => {}} />);
+  expect(await auditar(container)).toEqual([]);
+});
+```
+
+Con el componente del ticket, Vitest dice: `expected [ 'button-name' ] to deeply equal []`. Falla, y por la regla
+que esperábamos. Ahora el test tiene permiso para existir.
+
+**Verde.** El código mínimo: `aria-label="Cerrar"` en el botón. El test pasa.
+
+**¿Ya está?** Todavía no. Axe habría aceptado cualquier nombre. Un segundo test, más exigente, **triangula**: pide un
+nombre concreto y distinto del que acabamos de escribir.
+
+```jsx
+test("el nombre describe lo que cierra", () => {
+  render(<BotonCerrar etiqueta="Cerrar aviso de cookies" onCerrar={() => {}} />);
+  expect(screen.getByRole("button", { name: "Cerrar aviso de cookies" })).toBeDefined();
+});
+```
+
+**Rojo otra vez**: `Unable to find an accessible element with the role "button" and name "Cerrar aviso de cookies"`.
+El valor fijo «Cerrar» ya no basta. **Verde**: la etiqueta pasa a ser una prop con valor por defecto.
+
+**Refactor.** Con los dos tests en verde, ocultas el icono decorativo (`aria-hidden="true"` en el `svg`) y vuelves a
+ejecutar: siguen en verde.
+
+```jsx
+export function BotonCerrar({ etiqueta = "Cerrar", onCerrar }) {
+  return (
+    <button onClick={onCerrar} aria-label={etiqueta}>
+      <svg width="12" height="12" aria-hidden="true" />
+    </button>
+  );
+}
+```
+
+<AntesDeSeguir>
+
+Un compañero escribe un test nuevo para el botón y lo ejecuta antes de cambiar nada. Pasa. «Perfecto, está
+resuelto», dice. ¿Qué le contestas?
+
+<Respuesta>
+
+Que un test que nunca ha estado en rojo no ha demostrado que pueda fallar. Quizá el caso no es el del bug, o la
+herramienta no lo cubre (por ejemplo, el elemento no está en el DOM que se audita). Se vuelve a poner el bug a
+propósito (quitar el `aria-label`), se comprueba que falla por la regla correcta y solo entonces se arregla.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="a11y-tdd-test-nunca-rojo" />
+
+<Pregunta id="a11y-tdd-predecir-triangulacion" />
+
+### Lo que TDD no es
+
+- No garantiza buen diseño por sí solo: el refactor existe para eso, y exige tests que describan **comportamiento**, no
+  detalles de implementación (los tests acoplados a la estructura interna se rompen con cada refactor).
+- Un test verde prueba que los casos que escribiste no rompen el código, no que el código sea correcto. En los
+  ejercicios verás la idea inversa: tomas unos casos y compruebas si **detectan** versiones defectuosas del código
+  (mutantes).
+- No sustituye a las pruebas manuales ni a las de accesibilidad con usuarios.
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #905.
+
+1. **¿Lo habría pillado un test automático?** Sí: `button-name` es una falta mecánica y axe la detecta. Pero la
+   pasó porque nadie había metido axe en los tests del componente. Y habría dejado pasar un `aria-label="Button"`,
+   un `div` clicable o un contraste insuficiente en jsdom.
+2. **Dónde correr axe.** En tests de componentes (jsdom) para reglas estructurales, con el contraste desactivado; y en
+   E2E con un navegador real para contraste, foco y estados que requieren interacción (`analyze()` en el estado
+   que quieras comprobar).
+3. **Storybook y visuales.** El addon a11y y `play` comprueban cada componente en un navegador real; las pruebas visuales
+   detectan cambios de aspecto, con el coste de los falsos positivos y de aprobar referencias por inercia.
+4. **TDD.** El bug se arregló con un test que primero falló por `button-name`, un segundo test que obligó a un nombre
+   real (triangulación) y un refactor con los dos en verde.
+
+---
+
+## Práctica: tu corrector y tus ciclos
+
+Las herramientas reales (axe, Storybook, Playwright) no están en el sandbox, así que construyes **modelos
+simplificados** de su comportamiento. Primero, el corrector en sí: un auditor de tres reglas.
+
+<Ejercicio id="test-a11y-auditor-dom" />
+
+Ahora, con un auditor ya hecho, arregla lo que señala sin perder el comportamiento y con los nombres que importan.
+
+<Ejercicio id="test-a11y-arreglar-cabecera" />
+
+Pasamos a TDD: una función de la tienda con sus tests escritos por ciclos, para que los hagas pasar de uno en uno.
+
+<Ejercicio id="test-tdd-calcular-envio" />
+
+Y el ejercicio inverso, el más revelador: tú escribes los casos y el sistema comprueba si cazan bugs escondidos.
+
+<Ejercicio id="test-tdd-mutantes" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decir qué es un test automático de accesibilidad y hasta dónde llega: axe subraya faltas mecánicas
+(botones sin nombre, imágenes sin `alt`, campos sin etiqueta) y deja pasar lo que requiere juicio, como un nombre
+inútil o un `div` que finge ser botón. Sabes correrlo en jsdom (sin contraste) y en un navegador real (con
+`analyze()` en el estado correcto), cómo usan `a11y.test` y `play` en Storybook, por qué las pruebas visuales fallan
+la primera vez y dan falsos positivos, y cómo trabajar en ciclos rojo-verde-refactor viendo el rojo por la razón
+correcta y triangulando.
+
+Te queda la otra mitad de la calidad de una aplicación, que no se ve en una captura ni en un auditor: **cuánto
+tarda y cuánto trabajo hace**. En el siguiente módulo, *Performance*, empieza por aprender a medir antes de optimizar.

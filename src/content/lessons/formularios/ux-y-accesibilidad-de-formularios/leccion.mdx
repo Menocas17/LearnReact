@@ -1,0 +1,440 @@
+## Un registro que falla en silencio
+
+Jueves por la tarde. Llega un ticket con una nota de QA:
+
+> **#1207 — "El registro no dice nada cuando falla".** Con el formulario vacío pulso «Crear cuenta» y no
+> pasa nada visible: el botón sigue ahí. Con teclado y lector de pantalla, nada se anuncia. Y si el
+> servidor tarda, mi compañero pulsó dos veces y se crearon dos cuentas.
+
+Abres el componente. Alguien lo escribió con cuidado: cada campo tiene su `<label>`, los errores se
+enlazan con `aria-invalid` y `aria-describedby` (lo que ya viste en la lección de formularios nativos), y hay
+validación propia con `noValidate`. Axe da cero violaciones. Y sin embargo el ticket es real.
+
+Tienes cuatro preguntas, y las cuatro son de **comportamiento**, no de atributos:
+
+1. Cuando la validación falla, ¿adónde debe ir el foco y por qué un `focus()` aparentemente correcto no hace nada?
+2. ¿Cómo se entera de los errores quien no los ve: qué se anuncia, y cuándo?
+3. ¿Cómo se evita el doble envío sin dejar a quien usa teclado sin su posición?
+4. ¿Por qué, con las Actions de React 19, el campo puede quedar vacío justo cuando aparece el error?
+
+Esta lección **no repite** la base: las etiquetas, `aria-invalid`, `aria-describedby` y la validación nativa
+están en la lección de formularios nativos, y el foco, `tabIndex`, `flushSync` y los límites de axe están en
+la de accesibilidad avanzada. Aquí se juntan en el momento más delicado de un formulario: **el envío que sale mal**.
+
+---
+
+## Por qué el navegador ya no te avisa
+
+Si un formulario lleva `required` o `type="email"` y no tiene `novalidate`, el navegador valida al enviar.
+Si algo no es válido, **no se dispara el evento `submit`**: se dispara `invalid` en cada control inválido,
+se enfoca el primero (en el orden del documento) y se muestra un aviso nativo. Lo comprobamos en Chromium 158:
+con dos campos `required` vacíos, el registro de eventos mostró `invalid` en los dos, ningún `submit`, y el
+foco acabó en el primer campo.
+
+Ese comportamiento es bueno, pero tiene un coste: el aviso nativo no se puede estilar ni traducir a tu
+gusto, no admite un resumen y su texto lo decide el navegador. Por eso casi todos los equipos acaban poniendo
+`noValidate` y escribiendo su propia validación. Con `noValidate`, `submit` llega a tu manejador… y el foco se
+**queda donde estaba**, en el botón. Es lo que midimos. Todo lo que el navegador hacía por ti (llevar el foco
+al primer error, avisar de que hay un problema) pasa a ser **tu** trabajo.
+
+<Pregunta id="uxform-validacion-nativa" />
+
+### Qué pide WCAG, y qué no pide
+
+Tres criterios cubren esta lección, y conviene tener claro el nivel de cada uno:
+
+- **3.3.1 Error Identification (A):** si un error se detecta automáticamente, se identifica el campo y se
+  describe el error **en texto**.
+- **3.3.3 Error Suggestion (AA):** si se conoce la corrección, se **sugiere**, salvo que ello comprometa la
+  seguridad o el propósito del contenido.
+- **4.1.3 Status Messages (AA):** los mensajes de estado deben poder determinarse mediante un rol o una
+  propiedad para que las tecnologías de apoyo los presenten **sin mover el foco**.
+
+Ninguno dice «lleva el foco al primer error»: eso es una práctica de diseño, no un criterio. Pero el
+criterio 4.1.3 es el motivo de que existan las regiones vivas, y el 3.3.3 es el motivo de que «Correo
+inválido» sea peor mensaje que «Escribe un correo con formato nombre@dominio.es».
+
+<Pregunta id="uxform-mensaje-criterio" />
+
+---
+
+## El mostrador de facturación
+
+Para el resto de la lección vas a usar un modelo mental: **el mostrador de facturación de un aeropuerto**.
+Quien factura el equipaje tiene que hacer cuatro cosas cuando algo no cuadra:
+
+1. **Decirte qué maleta y qué problema** («esta maleta pesa 3 kilos de más»), no solo «hay un problema».
+2. **Señalarte el sitio** (adónde ir ahora), en vez de dejarte mirando el mostrador sin saber qué hacer.
+3. **Avisarte por megafonía** si no puedes verlo (lo anunciado debe llegar a quien no lee el panel).
+4. **No dejarte facturar dos veces la misma maleta**, ni quedarte con tu equipaje en una cinta que se
+   lleva lo que escribiste.
+
+Esas cuatro cosas son las capas de esta lección: **el mensaje** (qué dice), **el foco** (adónde señala),
+**la megafonía** (qué se anuncia) y **la puerta** (el estado del envío y la conservación de lo escrito).
+Al final añadirás una quinta: **la inspección** (cómo se prueba).
+
+---
+
+## Capa 1: adónde señala el foco
+
+Después de un envío fallido, hay dos patrones razonables. Ambos mueven el foco **por código**, porque con
+`noValidate` nadie más lo hará:
+
+- **Foco en el primer campo con error.** Sencillo y directo para formularios cortos.
+- **Foco en un resumen de errores** al principio del formulario, con un enlace a cada campo con error. Es
+  lo que recomienda el sistema de diseño de GOV.UK: colocarlo arriba, con el encabezado «There is a problem»,
+  enlazar cada error con el campo (en radios o casillas, con la primera opción) y mostrarlo siempre que haya un
+  error, incluso si solo hay uno. Cada campo con error además lleva su mensaje al lado.
+
+En ambos casos, el «primero» es el primero **en el orden del documento**, que es el orden en que se recorre
+con Tab. El objeto de errores guarda las claves en el orden en que se rellenaron, que casi nunca es el mismo.
+
+<AntesDeSeguir>
+
+Un objeto de errores se rellena en el orden en que acaban las comprobaciones. ¿Qué imprime esto?
+
+```js
+const errores = {};
+errores.clave = "Muy corta";
+errores.nombre = "Falta el nombre";
+console.log(Object.keys(errores).join(","));
+```
+
+<Respuesta>
+
+```text
+clave,nombre
+```
+
+Las claves de un objeto se recorren en el orden de inserción (las que no son índices numéricos). Si el
+formulario muestra «nombre» antes que «clave», `Object.keys(errores)[0]` te llevaría al campo equivocado.
+Recorre la **lista de campos en orden del DOM** y quédate con el primero que tenga error.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="uxform-orden-del-dom" />
+
+### El `focus()` que no hace nada
+
+Esta es la versión con resumen, tal como la escribiría casi cualquiera:
+
+```tsx
+const resumen = useRef<HTMLDivElement>(null);
+
+function alEnviar(e: FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+  const nuevos = validar(new FormData(e.currentTarget));
+  setErrores(nuevos);
+  if (Object.keys(nuevos).length > 0) resumen.current?.focus();
+}
+
+<div ref={resumen} tabIndex={-1} hidden={!hayErrores}>…</div>
+```
+
+Funciona en el campo y falla en el resumen. La razón es que `setErrores` **solo encola** la actualización:
+en la línea siguiente el resumen sigue con `hidden`, y `focus()` sobre un elemento que no se muestra no
+hace nada. Lo medimos en Chromium 158 con React 19.3: el foco se quedó en el botón. Con un campo `<input>`
+que ya está en el DOM, el mismo `focus()` sí funciona al instante, y por eso el bug se esconde en la
+revisión.
+
+<Pregunta id="uxform-foco-en-oculto" />
+
+Hay dos arreglos, y los dos se midieron en el mismo formulario:
+
+```tsx
+// 1) Un efecto después del commit, con un contador de intentos como dependencia.
+const [intentos, setIntentos] = useState(0);
+useEffect(() => {
+  if (intentos > 0) resumen.current?.focus();
+}, [intentos]);
+// en el manejador, si hay errores: setIntentos((n) => n + 1);
+
+// 2) flushSync: obliga a React a actualizar el DOM antes de seguir.
+flushSync(() => setErrores(nuevos));
+resumen.current?.focus();
+```
+
+El contador existe para que un segundo intento con los **mismos** errores también devuelva el foco al
+resumen (en nuestra medición, así ocurrió). El resumen lleva `tabIndex={-1}` para poder recibir el foco por
+código sin entrar en el orden de Tab, y le damos `role="group"` con `aria-labelledby` apuntando a su
+encabezado, para que tenga nombre accesible (en el árbol de accesibilidad de Chromium apareció como
+`group "Hay 3 problemas"`). Qué dice exactamente cada lector de pantalla al recibir el foco **no lo
+medimos**: depende del lector y del navegador.
+
+Los enlaces del resumen son enlaces normales `href="#correo"`. En la medición, pulsar el segundo enlace
+llevó el foco al campo «correo»; y con Tab desde el resumen se recorren los enlaces por orden.
+
+<Callout type="cuidado">
+
+Si el foco ya estaba dentro del formulario y el resumen aparece **encima**, quien usa teclado salta hacia
+arriba. Eso es lo que queremos aquí, pero avisa de que no debe hacerse con errores que aparecen mientras
+se escribe: robar el foco a quien está tecleando es mucho peor que un error tardío.
+
+</Callout>
+
+---
+
+## Capa 2: la megafonía
+
+El foco al resumen o al campo ya anuncia algo, porque el lector de pantalla lee lo que recibe el foco. Pero
+hay mensajes que llegan **sin** mover el foco: «Creando cuenta…», «Cuenta creada», «El servidor no responde».
+Para eso existen las regiones vivas (criterio 4.1.3).
+
+- `role="status"`: mensajes de estado (resultado de una acción). Equivale a una región viva educada
+  (`aria-live="polite"`).
+- `role="alert"`: errores o avisos urgentes. Equivale a `aria-live="assertive"` y `aria-atomic="true"`.
+  MDN pide usarlo con moderación, solo cuando se requiere la atención inmediata de la persona.
+
+Y hay tres reglas de MDN que explican la mayoría de «mi alerta no suena»:
+
+1. **El contenedor debe existir antes** de que cambie su contenido. Añadir un `role="alert"` que ya trae el
+   mensaje generalmente no produce un anuncio.
+2. **Un mismo mensaje repetido no es un cambio.** Para repetirlo, vacía el contenedor y escribe el mensaje
+   después.
+3. **No uses `display: none`** en un contenedor que quieras que se anuncie, y no pongas el rol en el botón
+   que lo desencadena: va en el contenedor del mensaje.
+
+<AntesDeSeguir>
+
+¿Qué crees que se «leería» con este modelo (no es un lector real, solo la idea de MDN)?
+
+```js
+let contenido = "";
+const leidos = [];
+const poner = (t) => { if (t !== "" && t !== contenido) leidos.push(t); contenido = t; };
+poner("Falta el correo");
+poner("Falta el correo");
+console.log(leidos.length);
+```
+
+<Respuesta>
+
+```text
+1
+```
+
+La segunda vez el contenido no cambia, así que no hay nada nuevo que anunciar. Si el usuario vuelve a
+fallar con el mismo error, el aviso puede quedar mudo: por eso conviene vaciar el contenedor antes de
+volver a escribir el mensaje.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="uxform-region-viva-modelo" />
+
+<Pregunta id="uxform-alerta-persistente" />
+
+<Callout type="nota">
+
+Todo lo que dice esta capa es lo que **documentan** WCAG y MDN. Cómo se comporta cada combinación de
+lector de pantalla y navegador varía y no está medido en esta lección: el sandbox no tiene lectores de
+pantalla. Lo medible es lo que expone el navegador: en nuestro formulario, el árbol de accesibilidad de
+Chromium mostraba la región `status` con su rol y el campo con `invalid` y su descripción
+(`describedby`) resuelta al texto del error.
+
+</Callout>
+
+### Un matiz sobre `aria-errormessage`
+
+`aria-errormessage` enlaza un campo con su mensaje de error y MDN indica usarlo solo con `aria-invalid="true"`.
+Es una alternativa a `aria-describedby`, pero con axe 4.14.1 medimos algo que conviene saber: un
+`aria-errormessage="e"` hacia un `<p id="e">` normal (ni región viva ni incluido en `aria-describedby`)
+produjo una violación de `aria-valid-attr-value`, y desapareció al añadir `role="alert"`, `aria-live="polite"`
+o el mismo id en `aria-describedby`. En esta lección usamos `aria-describedby`, que no tiene esa restricción
+en axe y que ya conoces.
+
+---
+
+## Capa 3: la puerta que no se cierra dos veces
+
+Un envío tiene estados: **inactivo**, **enviando**, **error** y **ok**. Casi todo el UX del envío es decidir
+qué hace el formulario en cada uno.
+
+### El doble clic
+
+La guarda más natural es leer el estado:
+
+```tsx
+if (estado === "enviando") return;
+```
+
+Funciona con dos clics reales, porque entre uno y otro React ya ha actualizado el componente. Pero si dos
+envíos llegan en la **misma tarea** (un doble clic muy rápido, `Enter` repetido, un `click()` programático,
+un bug que llama dos veces al manejador), los dos ven todavía `"inactivo"`. Lo medimos en Chromium 158: llamar
+dos veces a `boton.click()` en la misma tarea hizo **2 envíos** con la guarda por estado y **1** con una
+referencia (`useRef`) que se cambia al instante. Con dos clics reales, las dos guardas dieron 1.
+
+<AntesDeSeguir>
+
+Una guarda con una variable que se cambia al instante, llamada dos veces seguidas. ¿Qué imprime?
+
+```js
+let enviando = false;
+function enviar() {
+  if (enviando) return "ignorado";
+  enviando = true;
+  return "enviado";
+}
+console.log([enviar(), enviar()].join(","));
+```
+
+<Respuesta>
+
+```text
+enviado,ignorado
+```
+
+Una variable (o un `ref`) cambia en el acto; el estado de React se aplica en el siguiente render. Para una
+guarda que debe bloquear llamadas que llegan en la misma tarea, usa una referencia y mantén el estado solo para
+**mostrar** «Enviando…».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="uxform-doble-envio-modelo" />
+
+### `disabled` o `aria-disabled`
+
+La tentación es poner `disabled` en el botón mientras se envía. Hay un coste. Si el botón tenía el foco
+(acabas de pulsar Enter), **lo pierde**: en Chromium 158 `document.activeElement` pasó a `<body>`. Quien
+navega con teclado vuelve a empezar desde el principio de la página.
+
+La alternativa es `aria-disabled="true"`: según MDN, solo expone el estado a las tecnologías de apoyo, **no
+cambia la focusabilidad** ni suprime la funcionalidad. El botón conserva el foco, el árbol de accesibilidad lo
+muestra como deshabilitado y los clics siguen llegando: por eso necesitas la guarda del apartado anterior (y MDN
+recuerda que debes cambiar tú el aspecto). El texto del botón puede pasar a «Creando cuenta…».
+
+<Pregunta id="uxform-disabled-foco" />
+
+Y el resultado del envío se comunica sin mover el foco con una región `status` que siempre está en la página
+(«Creando cuenta…», «Cuenta creada.») y, para un fallo del servidor, con la `alert` persistente de la capa
+anterior.
+
+---
+
+## Capa 4: no tires el equipaje
+
+Si el servidor devuelve un error de validación, **la persona no debería tener que escribir otra vez lo que
+ya escribió**. Con React 19 hay un matiz importante cuando se usa `<form action={fn}>`:
+
+> Cuando una función pasada a `action` termina sin lanzar, React restablece los campos no controlados a su
+> valor por defecto. Devolver un error de validación en vez de lanzar también lo provoca.
+
+Es (traducido) lo que dice la página de `<form>` de react.dev, y lo medimos: con un campo no controlado sin `defaultValue`,
+tras escribir «ana.com» y recibir `{ error: "Falta la arroba." }`, el campo quedó **vacío** con el mensaje
+visible. La misma acción con `defaultValue={estado.correo}` (el valor enviado, devuelto en el estado de la
+acción) dejó el campo con «ana.com».
+
+<Pregunta id="uxform-reset-action" />
+
+Hay otra salida documentada: gestionar el envío con `onSubmit`, llamar a `e.preventDefault()` y lanzar la
+acción dentro de `startTransition`. Como la `action` del formulario no se ejecuta, React no restablece el
+formulario. Elige una de las dos y sé coherente: lo importante es que lo escrito sobreviva al error.
+
+<Profundiza titulo="useFormStatus: el estado de envío sin props">
+
+`useFormStatus` (de `react-dom`) devuelve `{ pending }` del formulario padre y solo funciona en un
+componente que está **dentro** del `<form>`: sirve para un botón «Enviando…» reutilizable sin pasar props. Lo
+medimos con `useActionState`: mientras la acción estaba pendiente, el botón mostró «Enviando…». No sustituye
+la guarda de doble envío con un `ref` si tu envío no pasa por `action`, ni controla el reinicio del
+formulario: eso lo decide si la acción termina sin lanzar.
+
+</Profundiza>
+
+---
+
+## Capa 5: la inspección
+
+¿Qué comprueba axe en un formulario así, y qué no? Con axe-core 4.14.1 en Chromium, las dos versiones
+(foco en campo y foco en resumen) dieron **0 violaciones y 0 incompletos** en el estado con errores. Pero
+la misma herramienta dio también 0 violaciones con un enlace del resumen a `#nada` (un id que no existe),
+y no puede saber adónde va el foco ni cuántos envíos hace un doble clic. Sí detectó un `aria-invalid="yes"`
+(valor no válido) y un `<input>` sin nombre aunque tuviera `aria-describedby`.
+
+<Pregunta id="uxform-axe-limites" />
+
+El reparto sensato:
+
+- **axe**, para lo mecánico: nombres, ids enlazados, valores de ARIA válidos.
+- **Una prueba de comportamiento** para lo que axe no ve: tras un envío vacío, `document.activeElement` es
+  el resumen (o el primer campo); un doble clic produce una sola petición; el campo conserva lo escrito.
+  Es el tipo de prueba que se escribe con Playwright o con Testing Library (verás ambos en el módulo de testing).
+- **Una pasada con teclado y lector de pantalla**, porque lo que se anuncia solo lo puede decir un lector.
+
+Y un detalle de React que sale en cualquier revisión: `aria-invalid={error ? true : false}` escribe
+`aria-invalid="false"` cuando no hay error; con `undefined` el atributo desaparece.
+
+<Pregunta id="uxform-aria-invalid-react" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1207.
+
+**¿Adónde va el foco y por qué un `focus()` correcto no hacía nada?** Con `noValidate`, el navegador ya no
+lleva el foco al primer error: lo haces tú. El resumen estaba `hidden` cuando se llamaba a `focus()`; el
+arreglo es mover el foco después del commit (efecto con contador de intentos o `flushSync`), con el primer
+campo con error elegido en **orden del DOM**.
+
+**¿Cómo se entera quien no lo ve?** El foco al resumen (con nombre accesible y enlaces a cada campo), los
+mensajes en texto con una sugerencia de corrección (3.3.1 y 3.3.3) y una región `status`/`alert` que existe
+desde el principio para lo que llega sin mover el foco (4.1.3).
+
+**¿Cómo se evita el doble envío?** Con una guarda basada en `ref` (no solo en el estado), mostrando
+«Creando cuenta…» y usando `aria-disabled` en lugar de `disabled` para no soltar el foco.
+
+**¿Por qué se vaciaba el campo?** Porque React 19 restablece los campos no controlados tras una Action que no
+lanza, incluso con un error de validación; se guarda lo enviado en el estado y se pasa a `defaultValue`.
+
+---
+
+## Práctica: el registro, otra vez
+
+Cuatro ejercicios para dejar el formulario cerrado. Los de lógica modelan el comportamiento con código propio;
+el foco real del navegador y los lectores de pantalla no se pueden simular en el runner.
+
+Primero la lógica que decide a quién señala el foco y qué dice el resumen:
+
+<Ejercicio id="uxform-resumen-de-errores" />
+
+Después el campo con su error bien enlazado, en un componente de React:
+
+<Ejercicio id="uxform-campo-accesible" />
+
+La puerta del envío, con la guarda que aguanta dos llamadas en la misma tarea:
+
+<Ejercicio id="uxform-guarda-de-envio" />
+
+Y por último los estados del formulario como una unión de tipos, para que ningún estado imposible compile:
+
+<Ejercicio id="uxform-estado-de-envio-tipos" />
+
+<Callout type="clave">
+
+Un formulario accesible no termina en las etiquetas: termina cuando **falla bien**. Con `noValidate` el foco,
+el anuncio y el estado de envío son tuyos: foco al primer error (o al resumen) **después del commit**, mensajes
+en texto con corrección sugerida, regiones vivas que existen desde el principio, guarda de envío con `ref`,
+`aria-disabled` para no soltar el foco y valores conservados tras un error.
+
+</Callout>
+
+---
+
+## Lo que ahora puedes explicar
+
+Puedes explicar por qué el navegador deja de llevarte al primer error cuando pones `noValidate`, por qué el
+primer error se elige en el orden del documento y no en el del objeto de errores, y por qué un `focus()` sobre
+un resumen oculto no hace nada hasta que React confirma el cambio. Sabes qué anuncia una región viva y por qué
+conviene que exista antes, qué diferencia a `status` de `alert`, por qué una guarda por estado no basta si dos
+envíos llegan en la misma tarea, por qué `aria-disabled` conserva el foco y `disabled` no, y por qué una Action
+de React 19 puede dejar vacío un campo cuando devuelve un error. También sabes qué comprueba axe y qué debe
+comprobar una prueba de comportamiento.
+
+Con esto cierras el lado de **experiencia** de los formularios. En el módulo de testing escribirás justo esas
+pruebas: primero, la estrategia que decide qué merece la pena probar y dónde, y los tests unitarios con
+dobles de prueba que hacen posible probar sin red ni reloj.

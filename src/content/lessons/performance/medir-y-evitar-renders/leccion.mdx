@@ -1,0 +1,396 @@
+## Un buscador que va a trompicones
+
+Llega este ticket un martes:
+
+> **#812 — "Escribir en el buscador del catálogo se siente pesado".** Al teclear en el buscador, las letras
+> aparecen con retraso en el portátil de Marta, sobre todo cuando el catálogo tiene muchas filas. En mi
+> ordenador no se nota. He oído que hay que "meter `memo` en todo". ¿Podéis mirarlo?
+
+Abres el componente y es lo que cualquiera escribiría:
+
+```tsx
+export function Catalogo({ filas }: { filas: Fila[] }) {
+  const [q, setQ] = useState("");
+  return (
+    <div>
+      <input value={q} onChange={(e) => setQ(e.target.value)} />
+      <Cabecera />
+      <TablaPesada filas={filas} />
+    </div>
+  );
+}
+```
+
+La tentación es abrir cada componente y envolverlo en `memo`, `useMemo` y `useCallback` "por si acaso". Antes de
+hacerlo, conviene preguntarse cuatro cosas, que esta lección va a responder:
+
+1. ¿Cómo sabes que de verdad hay un problema de renders y no otra cosa? ¿Qué herramientas miden y qué miden?
+2. Cuando cambia un estado, ¿qué componentes se ejecutan de nuevo, y por qué `TablaPesada` entre ellos?
+3. ¿Qué arreglos cortan la cascada sin `memo`, y cuándo sí compensa `memo`?
+4. ¿Por qué `memo` a veces no hace nada?
+
+---
+
+## Por qué React vuelve a ejecutar tanto
+
+React describe la interfaz con funciones: cada componente se **ejecuta** (renderiza) para devolver lo que
+debe mostrar, y después React compara y toca el DOM solo donde hay diferencias. La guía oficial de renderizado
+lo resume en dos fases: **render** (ejecutar tus componentes) y **commit** (aplicar al DOM). Y dice dos cosas
+que explican el ticket:
+
+- Un componente se renderiza la primera vez y cada vez que su estado (o el de un ancestro) se actualiza.
+- El proceso es **recursivo**: React ejecuta el componente cuyo estado cambió y, después, todos los componentes
+  que este devuelve, y los que devuelven esos, y así hasta el final. La propia documentación admite que este
+  comportamiento por defecto «no es óptimo» si el componente actualizado está muy arriba del árbol.
+
+Para la lección usarás una imagen: **una cascada con compuertas**. El estado es un grifo; cuando se abre, el agua
+cae por todo lo que está **debajo** de él (nunca sube ni va a los lados). `memo` es una compuerta que solo deja
+pasar el agua si las props son distintas de las de la vez anterior. Y, como verás, hay una forma de que el agua
+no pase por ciertos componentes sin ninguna compuerta: construir la tubería de otro modo.
+
+La imagen tiene un límite que conviene anotar ya: lo que React ahorra al saltarse un componente es **ejecutar su
+función**. El DOM, de todos modos, solo cambia donde hay diferencias: el commit no repinta lo que no cambió.
+Evitar renders no es evitar escrituras en el DOM, es evitar trabajo de JavaScript.
+
+<AntesDeSeguir>
+
+En el catálogo, el usuario teclea dos letras. Con el código del ticket, ¿cuántas veces se ejecuta `TablaPesada`
+en total, contando el montaje? ¿Y `Cabecera`?
+
+<Respuesta>
+
+**Tres veces** cada una: una al montar y una por cada cambio de `q`. `Catalogo` se re-renderiza en cada pulsación y
+`TablaPesada` y `Cabecera` son hijas suyas, así que se ejecutan aunque ninguna lea `q`. Se ha comprobado ejecutando
+React 19.3 con un DOM simulado.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="perf-predecir-render-recursivo" />
+
+<Pregunta id="perf-estado-arriba-cuenta" />
+
+---
+
+## Medir antes de tocar
+
+La primera regla del trabajo de rendimiento es incómoda: **no hay problema hasta que lo mides**. La documentación
+de `memo` lo dice sin rodeos: optimizar con `memo` solo vale la pena cuando el componente se re-renderiza a
+menudo con las mismas props **y** su renderizado es costoso; si no hay un retraso perceptible, `memo` es
+innecesario. Medir te dice dos cosas: si hay un problema, y si tu cambio lo arregló.
+
+Tienes tres instrumentos, que responden a preguntas distintas.
+
+### 1. Un contador de renders, para saber *cuántas veces*
+
+Para responder «¿cuántas veces se ejecuta este componente?» basta una variable que se incremente en el cuerpo. Es
+lo que han hecho los experimentos de esta lección:
+
+```tsx
+let renders = 0;
+function TablaPesada({ filas }: { filas: Fila[] }) {
+  renders++; // solo para el experimento
+  // ...
+}
+```
+
+Tiene trampas. Mutar una variable durante el render es una **impureza**: sirve para un experimento, no para dejarlo
+en el código. Y en **desarrollo con `<StrictMode>`** React ejecuta los componentes dos veces para ayudarte a detectar
+impurezas, así que el número absoluto engaña (la documentación de `useMemo` lo usa como razón para medir tiempos en
+una build de producción). Para comparar «antes y después» sirve; como cifra absoluta, no.
+
+<Pregunta id="perf-strictmode-contador" />
+
+### 2. El componente `<Profiler>`, para saber *cuándo* y *cuánto*
+
+React trae un componente para medir de forma programática una parte del árbol:
+
+```tsx
+import { Profiler } from "react";
+
+function onRender(id, phase, actualDuration, baseDuration, startTime, commitTime) {
+  // anota lo que quieras
+}
+
+<Profiler id="tabla" onRender={onRender}>
+  <TablaPesada filas={filas} />
+</Profiler>
+```
+
+Los dos props (`id` y `onRender`) son obligatorios. React llama a `onRender` cada vez que los componentes del
+árbol perfilado se actualizan, y le pasa:
+
+| Parámetro | Qué es |
+|---|---|
+| `id` | El `id` del `<Profiler>` que acaba de hacer commit (para distinguir varios) |
+| `phase` | `"mount"` (primer montaje), `"update"` (nuevo render por props, estado o hooks) o `"nested-update"` |
+| `actualDuration` | Milisegundos que se tardó en renderizar el `<Profiler>` y sus descendientes en esta actualización: indica cuánto ayuda la memoización |
+| `baseDuration` | Estimación, en milisegundos, de lo que costaría re-renderizar todo el subárbol sin optimizaciones |
+| `startTime`, `commitTime` | Marcas de tiempo del inicio del render y del commit |
+
+La guía de React sugiere comparar `actualDuration` con `baseDuration`: tras el montaje, el primero debería bajar
+mucho si la memoización funciona. Dos advertencias de la referencia oficial: cada `<Profiler>` añade algo de CPU y
+memoria, así que úsalo solo cuando haga falta; y **está desactivado en la build de producción por defecto**: para
+perfilar producción hay que usar la build de profiling de React (`react-dom/profiling` en lugar de
+`react-dom/client`).
+
+<Callout type="cuidado">
+
+Esta plataforma ejecuta tus ejercicios en un sandbox que no mide rendimiento real del navegador. Los ejercicios
+cuentan **fases y ejecuciones** (que es determinista) y solo comprueban que `actualDuration` es un número. Las
+duraciones reales hay que medirlas en tu navegador, con una build realista.
+
+</Callout>
+
+<AntesDeSeguir>
+
+Hay dos `<Profiler>` hermanos, "A" y "B", dentro de un `App` con un botón que cambia su estado. "A" envuelve un
+hijo con `memo` (que se salta) y "B" uno sin `memo`. Tras montar y pulsar el botón una vez, ¿cuántas veces y con
+qué fase se llamó a `onRender` de cada uno?
+
+<Respuesta>
+
+Cada uno recibió una llamada `mount` y una `update`. Observado ejecutando React 19.3: aunque el hijo con `memo` se
+salta, `onRender` de "A" también se llamó con `"update"`, porque `App` volvió a ejecutarse y el `<Profiler>` forma
+parte de su resultado. No lo uses para razonar sobre `memo` solo con las fases: mira `actualDuration` frente a
+`baseDuration`, o cuenta ejecuciones de los componentes concretos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="perf-profiler-fases-produccion" />
+
+### 3. El panel Performance del navegador, para saber *dónde se va el tiempo*
+
+React te dice qué componentes se ejecutaron; el navegador te dice qué hizo el hilo principal. Siguiendo la guía de
+Chrome DevTools: abre una ventana de **incógnito** (sin extensiones que añadan ruido), abre DevTools, ve a
+**Performance**, deja activadas las capturas de pantalla y, en la configuración de captura, pon la **CPU a 4x slowdown**
+para aproximar un móvil (tu máquina probablemente es más rápida que la de tus usuarios). Pulsa Grabar, haz la
+interacción que falla, espera unos segundos y detén. Verás gráficos de FPS y CPU y un **gráfico de llamas** del hilo
+principal (eje horizontal = tiempo, vertical = pila de llamadas; más ancho = más largo) con marcas rojas en las
+tareas largas. Antes de sacar conclusiones, haz zoom en un solo evento.
+
+La documentación de React añade las **pistas de rendimiento de React** (tracks): en desarrollo aparecen en ese mismo
+panel una pista Scheduler (con fases Update, Render, Commit y efectos restantes) y una pista Components con la
+duración de cada componente. En la build de profiling solo se activan por defecto las del Scheduler, y la de
+componentes incluye los que están dentro de un `<Profiler>`; en producción están desactivadas.
+
+<Pregunta id="perf-devtools-grabar" />
+
+El método completo: **mide antes, cambia una sola cosa, mide después**. Si la cifra no mejora, el cambio sobra.
+
+---
+
+## Primera palanca: mover el estado hacia abajo
+
+Volvamos a la cascada. El grifo (`q`) está en `Catalogo`, y `TablaPesada` y `Cabecera` cuelgan de él sin necesitar
+esa agua. La solución más barata y más robusta es **mover el grifo**: si solo el input y su contador usan `q`, el
+estado debe vivir en un componente que contenga solo eso.
+
+```tsx
+function Buscador() {
+  const [q, setQ] = useState("");
+  return <input value={q} onChange={(e) => setQ(e.target.value)} />;
+}
+
+export function Catalogo({ filas }: { filas: Fila[] }) {
+  return (
+    <div>
+      <Buscador />
+      <Cabecera />
+      <TablaPesada filas={filas} />
+    </div>
+  );
+}
+```
+
+Ahora, cuando cambia `q`, el agua cae solo por `Buscador`. `TablaPesada` y `Cabecera` están en el mismo nivel que
+`Buscador`, no debajo de él.
+
+<AntesDeSeguir>
+
+Con `Buscador` separado, el usuario teclea dos letras. ¿Cuántas veces se ejecuta `Buscador` (contando el montaje) y
+cuántas `TablaPesada`?
+
+<Respuesta>
+
+`Buscador` se ejecuta **3** veces (montaje y una por letra) y `TablaPesada`, **1** (solo el montaje). Comprobado con
+React 19.3. Es la misma regla de antes aplicada al revés: el re-render baja desde donde está el estado, y la tabla
+ya no cuelga de él.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La documentación de `memo` lo formula como una recomendación general: **prefiere el estado local y no lo subas más
+de lo necesario**. Es la primera optimización que debes intentar porque no tiene coste de mantenimiento: no hay
+dependencias que mantener ni comparaciones que ejecutar.
+
+---
+
+## Segunda palanca: composición con `children`
+
+A veces el estado no se puede mover porque envuelve visualmente a lo pesado (un panel plegable, un tema, un
+layout con un menú abierto/cerrado). Entonces se usa la otra forma de construir la tubería: el envoltorio recibe lo
+pesado como `children`.
+
+```tsx
+function Plegable({ children }: { children: React.ReactNode }) {
+  const [abierto, setAbierto] = useState(true);
+  return (
+    <section>
+      <button onClick={() => setAbierto(!abierto)}>Alternar</button>
+      {abierto && children}
+    </section>
+  );
+}
+
+export function Catalogo({ filas }: { filas: Fila[] }) {
+  return (
+    <Plegable>
+      <TablaPesada filas={filas} />
+    </Plegable>
+  );
+}
+```
+
+El elemento `<TablaPesada filas={filas} />` lo crea `Catalogo`, no `Plegable`. Cuando cambia el estado de
+`Plegable`, `Catalogo` no se ejecuta, así que `children` es el **mismo objeto** que en el render anterior y React
+sabe que no ha cambiado: no vuelve a ejecutar `TablaPesada`. La documentación de `memo` lo recomienda (paráfrasis):
+que el componente acepte JSX como `children`, para que cuando actualice su estado sus hijos no se re-rendericen.
+
+<Pregunta id="perf-children-composicion" />
+
+<Profundiza titulo="¿Por qué se reutiliza el mismo elemento?">
+
+Un elemento de React (lo que produce el JSX) es un objeto inmutable que describe qué renderizar. La documentación
+de `useMemo` lo explica en un recuadro: si React ve el mismo objeto de elemento que en el render anterior, se salta
+el re-render de ese elemento. Con `children`, el objeto lo crea quien se ejecuta más arriba, y por eso no cambia
+cuando se actualiza el estado del envoltorio. La misma página recuerda que también puedes memoizar un nodo JSX con
+`useMemo`, pero que no se puede hacer de forma condicional y que, por eso, normalmente se prefiere envolver el
+componente en `memo`.
+
+</Profundiza>
+
+---
+
+## Tercera palanca: `memo`, con las props bien estables
+
+Cuando el estado no se puede mover y la composición no encaja, queda la compuerta: `memo(Componente)` hace que
+React se salte el componente si **todas** sus props son iguales a las del render anterior. La igualdad es
+`Object.is` prop a prop: los números y cadenas se comparan por valor, pero objetos, arrays y funciones, **por
+referencia**.
+
+Y aquí está la trampa que responde la cuarta pregunta del ticket. Mira cómo se comporta con cuatro formas de pasar
+una prop (tras pulsar dos veces un botón del padre que solo cambia su propio estado):
+
+| Prop pasada a un componente con `memo` | Ejecuciones tras montar y 2 pulsaciones |
+|---|---|
+| Un valor que ya existía (`rows` de las props del padre) | 1 |
+| `rows.filter(() => true)` (array nuevo en cada render) | 3 |
+| `onPick={() => {}}` (función nueva en cada render) | 3 |
+| `onPick` creada con `useCallback(..., [])` | 1 |
+
+(Medido contando ejecuciones con React 19.3.) Un único valor «siempre nuevo» basta para anular `memo`. La
+documentación te da tres salidas, en este orden de preferencia:
+
+1. **Pasar lo mínimo**: en vez de un objeto `persona`, pasa `nombre` y `edad`, o un booleano derivado en lugar de
+   un array entero.
+2. **Estabilizar con `useMemo`** los objetos y arrays que se crean al renderizar, y con **`useCallback`** las
+   funciones (o declararlas fuera del componente si no usan nada de él).
+3. **Un comparador propio** como segundo argumento de `memo` solo en casos raros: debe comparar todas las props,
+   funciones incluidas, o el componente verá props y estado obsoletos, y una comparación profunda puede ser lentísima.
+
+```tsx
+const baratos = useMemo(() => productos.filter((p) => p.precio < 50), [productos]);
+const elegir = useCallback((nombre: string) => setElegido(nombre), []);
+return <Lista items={baratos} onElegir={elegir} />;
+```
+
+<Pregunta id="perf-predecir-object-is-props" />
+
+<Pregunta id="perf-memo-props-inestables" />
+
+<Pregunta id="perf-predecir-memo-simulado" />
+
+### Lo que `memo` no cubre
+
+`memo` solo mira las props que llegan del padre. Aunque esté memoizado, un componente se vuelve a renderizar
+cuando cambia **su propio estado** o un **contexto** que use. Para el contexto, la documentación sugiere partir el
+componente en dos: el exterior lee lo que necesita del contexto y lo pasa como prop a un hijo memoizado.
+
+<Pregunta id="perf-memo-estado-propio" />
+
+Y recuerda que `memo` es **solo una optimización**: si tu código deja de funcionar sin él, el problema es otro. Lo
+mismo vale para `useMemo`: la documentación aconseja medir el cálculo con `console.time` y plantearse memoizar si
+suma algo como 1 ms o más, con la CPU ralentizada, y avisa de que `useMemo` no acelera el primer render, solo
+evita trabajo en las actualizaciones.
+
+---
+
+## ¿Y el compilador?
+
+React Compiler es una herramienta de compilación que memoiza automáticamente componentes, hooks y valores. Según su
+introducción, es opcional hoy, se instala mediante la herramienta de compilación y depende de que tu código siga las
+Reglas de React. Para código nuevo recomiendan confiar en él y reservar `useMemo`/`useCallback` para control
+preciso (por ejemplo, un valor memoizado como dependencia de un efecto); en código existente, dejar la memoización
+o quitarla con pruebas cuidadosas. La página de `memo` añade que con el compilador normalmente no necesitas
+`React.memo`.
+
+Nada de esto cambia el método: **si tu problema es una cascada de renders, la forma en que estructuras el estado
+sigue importando**, y medir sigue siendo lo que te dice si hay problema.
+
+<Pregunta id="perf-compiler-y-memo" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #812.
+
+1. **¿Hay un problema de renders?** Se comprueba con las herramientas: un contador de renders (sabiendo lo de
+   StrictMode), el `<Profiler>` alrededor de `TablaPesada` (fases y duraciones, en una build donde esté activo) y el
+   panel Performance con CPU ralentizada y en incógnito. Y no se acepta «mete `memo` en todo» sin una medición antes y
+   otra después.
+2. **¿Por qué se ejecuta la tabla?** Porque `q` vive en `Catalogo`, y el re-render baja por todo lo que cuelga de
+   él: `Cabecera` y `TablaPesada` entre ellos, aunque no lean `q`.
+3. **¿Qué lo corta?** En orden: mover `q` a un `Buscador` (la tabla deja de colgar del estado); si el estado tiene que
+   envolver, pasar la tabla como `children`; y si no queda otra, `memo` con props estables.
+4. **¿Por qué `memo` a veces no hace nada?** Porque compara por referencia y un array o una función creados en el
+   render son nuevos cada vez; y porque no cubre estado propio ni contexto.
+
+---
+
+## Práctica: el ticket, por partes
+
+Primero, arregla de raíz el síntoma del ticket moviendo el estado.
+
+<Ejercicio id="perf-estado-abajo" />
+
+Ahora el caso en el que sí hace falta `memo`, con las props que lo rompen.
+
+<Ejercicio id="perf-memo-props-estables" />
+
+Para medir, construye tu propio envoltorio con el componente `<Profiler>` real.
+
+<Ejercicio id="perf-medido-profiler" />
+
+Y para cerrar, lee un perfil con datos de ejemplo: tipos exactos y un criterio explícito de «el memo funciona».
+
+<Ejercicio id="perf-resumen-perfil" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decir por qué un cambio de estado arriba del árbol ejecuta tantos componentes (el re-render baja en
+cascada desde el estado), medir antes de optimizar con un contador, con `<Profiler>` y con el panel Performance del
+navegador (con CPU ralentizada, en incógnito y sabiendo que StrictMode duplica ejecuciones en desarrollo y que el
+`<Profiler>` está desactivado en producción por defecto), y elegir la palanca más barata primero: mover el estado
+hacia abajo, componer con `children`, y solo después `memo` con props estables.
+
+Te queda una pregunta que el tiempo de ejecución de tus componentes no responde: **¿qué percibe el usuario?** Un
+render rápido no garantiza una página que cargue deprisa ni que responda bien a un clic. Para eso existen métricas
+estandarizadas que se miden en el navegador del usuario: los **Core Web Vitals**, el siguiente concepto del módulo.

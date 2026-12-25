@@ -1,0 +1,497 @@
+## Un pedido cancelado que no se va
+
+Te llega este ticket de la tienda, con un vídeo adjunto:
+
+> **#1187 — "Cancelo un pedido y sigue en la lista".** En "Mis pedidos" pulso *Cancelar* en uno
+> pendiente, sale el aviso "Pedido cancelado", pero la lista lo sigue mostrando hasta que recargo
+> la página. Además, el globito del menú que cuenta los pedidos pendientes parpadea (se re-renderiza)
+> cada vez que escribo en el buscador de productos, y eso no tiene nada que ver con los pedidos.
+
+La tienda usa Redux Toolkit desde hace años. Abres el código y encuentras esto, que alguien copió de un
+tutorial y fue añadiendo:
+
+```ts
+// ordersSlice.ts
+export const fetchOrders = createAsyncThunk("orders/fetch", async () => {
+  const res = await fetch("/api/orders");
+  return (await res.json()) as Order[];
+});
+
+const ordersSlice = createSlice({
+  name: "orders",
+  initialState: { items: [] as Order[], status: "idle", error: null as string | null },
+  reducers: {},
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchOrders.pending, (s) => { s.status = "loading"; })
+      .addCase(fetchOrders.fulfilled, (s, a) => { s.status = "ok"; s.items = a.payload; })
+      .addCase(fetchOrders.rejected, (s, a) => { s.status = "error"; s.error = a.error.message ?? null; });
+  },
+});
+
+// Badge.tsx
+const pendientes = useAppSelector((s) => s.orders.items.filter((o) => o.status === "pendiente"));
+```
+
+Dos cosas raras. Un `s.status = "loading"` que **parece** mutar el estado en un framework cuyo
+primer mandamiento es "no mutes el estado". Y un globito que se renderiza por acciones de un slice
+que ni lee. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué `createSlice` te deja "mutar" y dónde es peligroso hacerlo?
+2. ¿Por qué el globito se re-renderiza, y cómo se arregla un selector?
+3. ¿Qué hace de verdad `createAsyncThunk` y qué te deja a ti?
+4. ¿Cómo evita RTK Query escribir a mano la carga, la caché y la invalidación?
+
+---
+
+## Por qué Redux, y por qué "Toolkit"
+
+Redux es una idea pequeña: **un solo store** con el estado de la aplicación; los cambios se describen
+con **acciones** (objetos planos con un `type`) y los calcula una función pura, el **reducer**, que
+recibe el estado y la acción y devuelve el estado nuevo. Según su propia documentación, el núcleo
+es deliberadamente mínimo y deja casi todo en manos de quien lo usa.
+
+Esa libertad se pagó con boilerplate: constantes de tipos, creadores de acciones, `switch` con
+copias a mano. Por eso nació Redux Toolkit (RTK), y hoy la documentación oficial de Redux dice sin
+rodeos que si escribes lógica Redux deberías usar RTK. La guía de migración lo llama "Redux
+moderno": `configureStore`, `createSlice` y los hooks de react-redux en lugar de `createStore` y
+`connect`. En esta lección el código usa Redux Toolkit 2 y react-redux 9.
+
+> No hace falta elegir Redux por defecto. Un store global compensa cuando muchas partes lejanas de la
+> app comparten estado y quieres trazabilidad (cada cambio es una acción visible en las
+> DevTools). Si no, `useState`, `useReducer` o un store más ligero como Zustand bastan. Lo que
+> sí tiene sentido es saber leerlo: está en muchísimo código de empresa.
+
+## El libro de actas
+
+Para toda la lección usarás una sola imagen: el store es **un libro de actas**.
+
+- Solo se escribe en él **añadiendo una página nueva** (el estado nuevo). Las páginas anteriores no
+  se corrigen: si alguien las tocara, nadie podría saber si algo cambió.
+- Quien escribe es **el secretario** (el reducer): recibe la última página y una petición (la
+  acción) y devuelve la página siguiente. Copia lo que no cambia y reescribe lo que sí.
+- Quien consulta son **los lectores** (los selectores): miran una línea concreta y, para saber si
+  cambió, no releen todo: **comparan si es el mismo papel** (`===`).
+- Cada vez que se escribe una página, **suena una campana** para todos los lectores
+  (`subscribe` se avisa tras cada `dispatch`).
+
+La pregunta del libro de actas es siempre la misma: ¿esa línea es **el mismo papel** que antes, o
+un papel nuevo?
+
+### El estado nuevo reutiliza lo que no tocó
+
+<AntesDeSeguir>
+
+Un mini store con un reducer puro. ¿Qué imprime?
+
+```js
+function crearStore(reducer) {
+  let state = reducer(undefined, { type: "@@init" });
+  const listeners = [];
+  return {
+    getState: () => state,
+    dispatch(action) {
+      state = reducer(state, action);
+      listeners.forEach((l) => l());
+    },
+    subscribe: (l) => listeners.push(l),
+  };
+}
+
+const reducer = (state = { a: [1], b: [2] }, action) =>
+  action.type === "tocar-a" ? { ...state, a: [...state.a, 9] } : state;
+
+const store = crearStore(reducer);
+let campana = 0;
+store.subscribe(() => campana++);
+
+const antes = store.getState();
+store.dispatch({ type: "nada" });
+console.log(store.getState() === antes, campana);
+store.dispatch({ type: "tocar-a" });
+console.log(store.getState().b === antes.b, store.getState().a === antes.a, campana);
+```
+
+<Respuesta>
+
+```
+true 1
+true false 2
+```
+
+Con una acción desconocida el reducer devuelve **el mismo objeto**: no hay página nueva, pero la campana suena
+igualmente. La documentación de `store.subscribe` dice que el listener se llama cada vez que se despacha una
+acción y que, para saber si algo cambió, compares referencias. Con `tocar-a` hay un estado nuevo en el que
+`a` es un array nuevo y `b` es **el mismo papel** que antes. Eso es lo que hará `useSelector` por ti.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba las tres cosas a la vez: qué se renueva, qué se conserva y cuándo suena la campana.
+
+<Pregunta id="rtk-store-referencias" />
+
+### "Mutar" sin romper nada: Immer
+
+Escribir a mano `{ ...state, items: state.items.map(...) }` en reducers anidados es tedioso y
+propenso a errores. La solución de RTK: **`createSlice` ejecuta tus reducers sobre un borrador**
+(un *draft*) de la librería Immer. Tú escribes `state.items.push(...)` o `t.done = !t.done`; Immer
+anota qué tocaste y construye un estado nuevo e inmutable donde solo cambian las ramas afectadas.
+
+En el libro de actas: el secretario no escribe sobre la página vigente, sino sobre **papel de calco**
+puesto encima; al terminar, Immer compara el calco con la página y redacta la página siguiente
+con lo que cambió (y reutiliza, tal cual, las zonas que no se tocaron).
+
+```ts
+const todos = createSlice({
+  name: "todos",
+  initialState: { items: [{ id: 1, done: false }], filtro: "todos" },
+  reducers: {
+    toggle(state, action: PayloadAction<number>) {
+      const t = state.items.find((t) => t.id === action.payload)!;
+      t.done = !t.done;
+    },
+    setFiltro(state, action: PayloadAction<string>) {
+      state.filtro = action.payload;
+    },
+  },
+});
+```
+
+Fíjate en lo que genera: `todos.actions.toggle(1)` es solo el objeto `{ type: "todos/toggle", payload: 1 }`
+(el tipo une el nombre del slice con el del reducer) y `todos.reducer` es el reducer que se
+pasa al store.
+
+<Pregunta id="rtk-createslice-inmutable" />
+
+<Callout type="cuidado">
+
+La sintaxis mutable solo es segura **dentro de `createSlice` y `createReducer`**. Esos son los únicos
+sitios donde hay un borrador. En un reducer a mano, en un thunk o en un componente, `state.n++` modifica
+el estado de verdad: la referencia no cambia y react-redux no ve nada que re-renderizar.
+
+</Callout>
+
+<AntesDeSeguir>
+
+Un reducer a mano con la sintaxis de `createSlice`, sin Immer. ¿Qué imprime?
+
+```js
+function reducer(state = { n: 0 }, action) {
+  if (action.type === "inc") {
+    state.n++;
+    return state;
+  }
+  return state;
+}
+const previo = reducer(undefined, { type: "@@init" });
+const nuevo = reducer(previo, { type: "inc" });
+console.log(previo === nuevo, previo.n);
+```
+
+<Respuesta>
+
+```
+true 1
+```
+
+El objeto es el mismo y su contenido ya cambió: ni siquiera existe "el estado de antes" con el
+que comparar. Los lectores del libro creen que no hay página nueva.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtk-mutar-sin-immer" />
+
+`configureStore` te protege del descuido: en desarrollo añade dos comprobaciones (middleware) por defecto,
+una de mutaciones accidentales y otra de valores no serializables, y también el soporte para thunks y
+las DevTools.
+
+<Pregunta id="rtk-mutacion-detectada" />
+
+La comprobación de serializabilidad es más blanda: avisa por consola, no lanza. El estado de Redux
+debería ser datos planos (strings, números, arrays, objetos): así se puede guardar, enviar a las
+DevTools y reproducir. Una fecha se guarda como string ISO o timestamp.
+
+<Pregunta id="rtk-no-serializable" />
+
+## Los lectores: selectores
+
+Un selector es cualquier función que recibe el estado y devuelve un dato derivado. Encapsula la forma
+del estado (si mueves algo, cambias el selector y no cada componente) y se usa con
+`useSelector`, que lo ejecuta **tras cada acción despachada** y vuelve a renderizar el componente solo
+si el resultado cambió por `===`.
+
+Con las versiones modernas se tipan los hooks una sola vez:
+
+```ts
+export const useAppDispatch = useDispatch.withTypes<AppDispatch>();
+export const useAppSelector = useSelector.withTypes<RootState>();
+```
+
+Y `RootState` y `AppDispatch` se **derivan** del store (`ReturnType<typeof store.getState>`,
+`typeof store.dispatch`), no se escriben a mano: así el tipo nunca se desincroniza.
+
+Y aquí está la causa del globito parpadeante del ticket. Mira qué devuelve esto:
+
+<AntesDeSeguir>
+
+¿Qué imprime?
+
+```js
+const state = { items: [{ done: true }, { done: false }] };
+const hechas = (s) => s.items.filter((i) => i.done);
+const total = (s) => s.items.length;
+console.log(hechas(state) === hechas(state), total(state) === total(state));
+```
+
+<Respuesta>
+
+```
+false true
+```
+
+`filter` crea un array nuevo en cada llamada, aunque el contenido sea idéntico. Para un lector que
+solo compara "¿mismo papel?", cada acción despachada hace que `hechas` parezca otro papel. El
+número, en cambio, es el mismo valor.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtk-selector-array-nuevo" />
+
+El arreglo es memoizar el selector con `createSelector` (de Reselect, que RTK reexporta): si las
+entradas no cambiaron, devuelve el resultado cacheado. La guía de Redux avisa de no abusar: los
+selectores que solo leen una propiedad (`s => s.todos.items`) no necesitan memoización; los que
+devuelven una referencia nueva (filtros, mapas, objetos) sí.
+
+```ts
+const selectPendientes = createSelector(
+  [(s: RootState) => s.orders.items],
+  (items) => items.filter((o) => o.status === "pendiente"),
+);
+```
+
+### Efectos asíncronos: createAsyncThunk
+
+Falta el código que carga los pedidos. Un *thunk* es una función que `dispatch` acepta además de
+objetos y que recibe `dispatch` y `getState`: sirve para lógica asíncrona. `createAsyncThunk` envuelve
+el patrón: despacha `pending` al empezar y `fulfilled` o `rejected` al terminar, pero **no guarda nada
+por ti**. Tú escribes el slice que convierte esas acciones en `status`, `items` y `error`.
+
+<AntesDeSeguir>
+
+Un modelo de ese ciclo, ¿en qué orden se escribe el libro?
+
+```js
+const log = [];
+const despachar = (a) => log.push(a);
+
+async function thunk(id) {
+  despachar("pending");
+  try {
+    if (id === 0) throw new Error("red");
+    await null;
+    despachar("fulfilled");
+  } catch {
+    despachar("rejected");
+  }
+}
+
+const p = thunk(1);
+log.push("tras despachar");
+await p;
+console.log(log.join(" > "));
+```
+
+<Respuesta>
+
+```
+pending > tras despachar > fulfilled
+```
+
+`pending` se escribe de inmediato, antes de que termine la parte asíncrona; `fulfilled` llega cuando la
+promesa se resuelve. Si la función lanza, en lugar de `fulfilled` se escribe `rejected`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtk-asyncthunk-ciclo" />
+
+Ahora entiendes por qué el ticket no se arregla con más código del mismo estilo. Para que la lista se
+actualice tras cancelar, tendrías que escribir otro thunk `cancelOrder`, y en su `fulfilled` volver a
+despachar `fetchOrders` (o parchear `items` a mano), y repetir por cada endpoint: estado de carga,
+errores, "¿ya lo pedí?", "¿se está pidiendo dos veces?", cuándo borrar los datos. Es mucha fontanería
+para algo que ya es siempre igual.
+
+---
+
+## RTK Query: un archivero con etiquetas
+
+La documentación de RTK lo plantea así: la comunidad de React ha llegado a ver la obtención y caché de
+datos del servidor como un problema distinto de la gestión de estado, y `createAsyncThunk` solo
+abstrae el patrón de acciones sin escribir los reducers por ti. **RTK Query** es un complemento
+incluido en el paquete `@reduxjs/toolkit`, construido sobre `createSlice` y `createAsyncThunk`,
+que se encarga de la carga, la caché y la invalidación.
+
+Sigamos con el libro de actas: RTK Query añade **un archivero con etiquetas**. Cada respuesta del
+servidor se guarda en un cajón identificado por *endpoint + argumentos*; cada cajón puede llevar
+**etiquetas adhesivas** (qué datos contiene); y cuando alguien modifica algo, anuncia qué etiquetas
+quedan viejas y el archivero vuelve a pedir lo que aún se esté mirando.
+
+Se define una vez, con `createApi`:
+
+```ts
+export const api = createApi({
+  reducerPath: "api",
+  baseQuery: fetchBaseQuery({ baseUrl: "/api" }),
+  tagTypes: ["Order"],
+  endpoints: (build) => ({
+    getOrders: build.query<Order[], void>({
+      query: () => "orders",
+      providesTags: (result) =>
+        result ? [...result.map(({ id }) => ({ type: "Order" as const, id })), "Order"] : ["Order"],
+    }),
+    cancelOrder: build.mutation<Order, number>({
+      query: (id) => ({ url: `orders/${id}/cancel`, method: "POST" }),
+      invalidatesTags: (result, error, id) => [{ type: "Order", id }],
+    }),
+  }),
+});
+
+export const { useGetOrdersQuery, useCancelOrderMutation } = api;
+```
+
+Y se monta en el store: el reducer del api en `api.reducerPath` y su middleware añadido con
+`getDefaultMiddleware().concat(api.middleware)`. De cada endpoint sale un hook:
+`useGetOrdersQuery()` pide al montarse, vuelve a pedir si cambian los argumentos y devuelve `data`,
+`isLoading`, `isFetching`, `error`. (Para que `refetchOnFocus` y `refetchOnReconnect` funcionen hay
+que llamar además a `setupListeners(store.dispatch)`.)
+
+### Un cajón por clave, y quien lo mira lo mantiene vivo
+
+El cajón se identifica por endpoint más argumentos serializados. Cada componente que usa el hook
+**se suscribe** a ese cajón: es un contador de referencias. Dos componentes con el mismo hook y los
+mismos argumentos comparten un solo cajón y una sola petición. Cuando el último se desmonta,
+arranca un temporizador (`keepUnusedDataFor`, por defecto 60 segundos) y, si nadie vuelve, el cajón se
+vacía.
+
+<Pregunta id="rtkq-misma-clave" />
+
+<Callout type="nota">
+
+La caché no está normalizada (la documentación la llama «document cache»): `getOrders()` y `getOrder(1)` guardan cada uno su copia del pedido 1.
+Por eso existen las etiquetas: para saber qué cajones hay que refrescar cuando algo cambia.
+
+</Callout>
+
+### Etiquetas: lo que "provee" una query y lo que "invalida" una mutación
+
+Una query declara con `providesTags` qué etiquetas lleva su cajón. Una mutación declara con
+`invalidatesTags` cuáles quedan obsoletas. Según la documentación, cuando una mutación invalida
+etiquetas que una query proporcionó, esa caché se considera invalidada y **se vuelve a pedir si
+hay una suscripción activa**; si nadie la usa, se elimina de la caché.
+
+<Pregunta id="rtkq-invalidar-refetch" />
+
+La granularidad la decide la forma de la etiqueta. Una etiqueta solo con tipo (`"Order"`) invalida
+todas las de ese tipo; una con tipo e id (`{ type: "Order", id: 3 }`) invalida solo las que tengan ese
+tipo e id (los ids se comparan como strings).
+
+<Pregunta id="rtkq-etiqueta-con-id" />
+
+<AntesDeSeguir>
+
+Predice el resultado de un modelo de esa regla (no es RTK Query real, solo la regla documentada):
+
+```js
+function coincide(invalidante, proporcionada) {
+  const t = typeof invalidante === "string" ? { type: invalidante } : invalidante;
+  const p = typeof proporcionada === "string" ? { type: proporcionada } : proporcionada;
+  if (t.type !== p.type) return false;
+  if (t.id === undefined) return true;
+  return String(t.id) === String(p.id);
+}
+console.log(coincide({ type: "Order", id: 3 }, "Order"));
+console.log(coincide("Order", { type: "Order", id: 3 }));
+```
+
+<Respuesta>
+
+```
+false
+true
+```
+
+Una etiqueta con id **no** invalida la proporcionada solo con tipo: por eso `getOrders` provee, además
+de una etiqueta por id, la etiqueta `"Order"`: así se refresca cuando hay altas o bajas y la mutación
+invalida `"Order"` sin id. Y la etiqueta sin id sí invalida todas las del tipo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtkq-modelo-etiquetas" />
+
+<Profundiza titulo="¿RTK Query o TanStack Query?">
+
+Resuelven el mismo problema (datos del servidor en caché con estados de carga). RTK Query tiene
+sentido si **ya usas Redux Toolkit** y quieres que esos datos vivan en el mismo store, visibles en
+las mismas DevTools. TanStack Query funciona sin Redux. Si no tienes Redux, añadirlo solo para esto
+rara vez compensa. El modelo mental (clave de caché, suscriptores, invalidación) es casi el mismo en ambas.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvamos al ticket #1187:
+
+1. **¿Por qué `createSlice` deja "mutar"?** Porque ejecuta el reducer sobre un borrador de Immer y
+   produce un estado nuevo; es seguro solo ahí. Fuera de `createSlice`/`createReducer`, mutar rompe la
+   comparación por referencia, y `configureStore` lo detecta en desarrollo.
+2. **¿Por qué parpadeaba el globito?** Su selector hacía `filter` y devolvía un array nuevo tras cada
+   acción, incluidas las del buscador. Con `createSelector` (o seleccionando un número) deja de
+   renderizar.
+3. **¿Qué hace `createAsyncThunk`?** Solo despacha `pending`/`fulfilled`/`rejected` en torno a tu
+   promesa. Guardar la carga, los datos y los errores era trabajo tuyo.
+4. **¿Y la lista que no se refresca?** Con RTK Query, `getOrders` provee etiquetas `Order` y la mutación
+   `cancelOrder` invalida `{ type: "Order", id }`: la lista, que está suscrita, se vuelve a pedir
+   sola. Se acabó el thunk que se acordaba de recargar.
+
+## Práctica
+
+La tienda sigue en pie y tu equipo quiere entender lo que hay debajo. Cuatro ejercicios, en el
+orden del libro de actas: primero el libro, luego el calco, luego los tipos y, por último, el archivero.
+
+Primero, el libro: un store de Redux (simplificado) con estado, `dispatch` y la campana.
+
+<Ejercicio id="rtk-mini-store" />
+
+Ahora el calco: un `createSlice` simplificado cuyos reducers "mutan" un borrador sin tocar el original.
+
+<Ejercicio id="rtk-mini-slice" />
+
+Los tipos de los lectores: deriva `RootState` de los reducers, como hace Redux Toolkit con `ReturnType`.
+
+<Ejercicio id="rtk-root-state-tipos" />
+
+Y el archivero, un modelo de la caché de RTK Query con suscriptores y etiquetas (no es la librería).
+
+<Ejercicio id="rtkq-cache-etiquetas" />
+
+## Lo que ahora puedes explicar
+
+Sabes por qué Redux pide estados nuevos en lugar de mutaciones, qué hace Immer dentro de `createSlice`
+y por qué un selector que devuelve una referencia nueva cuesta renders. Sabes que `createAsyncThunk` es
+solo el ciclo de acciones, y que RTK Query reemplaza esa fontanería con una caché indexada por
+argumentos, suscriptores y etiquetas.
+
+Pero todavía hemos tratado el estado como algo que vive en un store enorme. La siguiente lección da
+un giro: estado **atómico** con Jotai, que se compone de piezas pequeñas sin un store central lleno de
+reducers, y estado que ni siquiera vive en JavaScript sino en la **URL**.

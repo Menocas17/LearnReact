@@ -1,0 +1,398 @@
+## Cien por cien de cobertura y un cupón que se aplica dos veces
+
+Viernes, 18:10. Soporte reenvía una captura: un cliente tenía un cupón del 50% y el carrito le cobró un
+50% **sobre el 50%**. El ticket llega con una nota del equipo de QA que, por la hora, nadie quiere leer:
+
+> **#2210 — "El cupón se aplica dos veces".** La CI estaba en verde. El informe de cobertura marca 100% en
+> `carrito.ts`. Además, cada vez que alguien refactoriza ese módulo se rompen unos treinta tests que
+> «no tienen nada que ver con el bug».
+
+Abres el archivo de tests y lo que encuentras es peor que un hueco: hay **muchos** tests. Algunos llaman a la
+función y no comprueban nada. Otros comprueban que se llamó a una función interna con cierto argumento. Y uno
+sustituye a mano `fetch` y `Date.now()` con una maraña de parches que nadie se atreve a tocar.
+
+Tienes cuatro preguntas, y son de las que decide quien escribe el siguiente test:
+
+1. ¿Qué merece un test, y en qué **capa**? ¿Por qué hay tantos tests y tan poca protección?
+2. ¿Qué mide realmente «100% de cobertura», y qué no?
+3. ¿Cómo se prueba una función que llama a la red y mira la hora, sin red ni reloj de verdad?
+4. ¿Cuándo `vi.fn`, cuándo `vi.spyOn` y cuándo `vi.mock`, y qué trampas tiene cada uno?
+
+La lección siguiente (Testing Library) probará **componentes** como los ve un usuario. Aquí se pone la base:
+la estrategia y la herramienta de los tests de lógica.
+
+---
+
+## De dónde viene el reparto de tests
+
+Una guía clásica es la **pirámide de tests**: muchos tests unitarios (rápidos, baratos, precisos), menos de
+integración y pocos de extremo a extremo (lentos y caros, pero los que más se parecen al uso real). Es una
+heurística de coste: cuanto más arriba, más confianza por test, pero más tiempo y más fragilidad.
+
+En 2018, Kent C. Dodds propuso otra forma, el **testing trophy** (el trofeo de testing), con cuatro capas de
+abajo arriba: **estática** (comprobación de tipos y linter), **unitarios**, **integración** y **E2E**. En su
+descripción, el trofeo es una guía de retorno de inversión, donde «retorno» es confianza e «inversión» es
+tiempo, y su idea de fondo es que cuanto más se parecen tus tests a cómo se usa el software, más confianza dan
+(de ahí «mayormente integración»). Añadió la capa estática porque, en JavaScript, comprobar tipos no es algo que
+venga dado. Sus definiciones de trabajo: una **unidad** es una función, clase u objeto con lógica; un test
+unitario prueba una unidad **sin dependencias o con ellas sustituidas**; uno de integración prueba **varias
+unidades colaborando**. Él mismo aclara que son definiciones suyas, entre muchas posibles.
+
+Lo importante no es la forma del dibujo, sino lo que obliga a preguntarte: **¿qué fallo quiero que este test
+detecte, y cuál es la forma más barata y fiable de detectarlo?** Un error de tipos lo caza el compilador sin
+ejecutar nada; una regla de negocio con ramas se prueba bien con tests unitarios; que dos piezas encajen se
+prueba con integración; que el flujo de compra funcione en un navegador, con E2E.
+
+<Pregunta id="testunit-trofeo" />
+
+---
+
+## El banco de pruebas
+
+Para el resto de la lección vas a usar un modelo mental: **el banco de pruebas de una fábrica**. Antes de
+montar el coche entero, una pieza (un freno, un sensor) se prueba en un banco donde se controla todo lo demás:
+en lugar del motor real hay un motor de pruebas que da siempre las mismas vueltas, y en lugar de la carretera
+hay un rodillo. El banco permite probar la pieza **rápido, sin azar y sin romper nada**.
+
+Esos sustitutos son los **dobles de prueba**, y el banco te da tres instrumentos: un **sustituto** que da
+siempre la misma respuesta (el motor de pruebas), un **sensor** que apunta cada vez que alguien usa la pieza
+(el espía) y un **banco completo** que reemplaza una pieza entera de la fábrica (el mock de un módulo).
+
+Y el banco tiene una advertencia que aprenderás a respetar: **el banco no es el coche**. Una pieza que pasa en
+el banco con un motor de pruebas mal calibrado puede fallar en la carretera. Cuantos más dobles uses, más
+confianza depositas en que se parecen a lo real.
+
+---
+
+## Capa 1: qué probar y qué no
+
+Una guía práctica para decidir:
+
+- **Prueba el comportamiento que alguien observa**: lo que devuelve una función, lo que muestra un
+  componente, lo que se envía a una API. Es el contrato; no cambia con un refactor.
+- **Prueba lo que puede romperse y duele**: reglas de negocio (descuentos, límites, caducidades), casos
+  límite, errores de red. Cuanto más ramificada la lógica, más rentable es probarla con tests unitarios.
+- **Deja que las herramientas estáticas hagan lo suyo**: no escribas un test para comprobar que un parámetro
+  es un número si TypeScript ya lo comprueba.
+- **No pruebes la implementación**: qué función interna se llamó, en qué orden, con qué argumentos
+  intermedios. Si renombras una función privada y el test se rompe sin que cambie nada visible, el test no
+  protegía nada, solo congelaba el código.
+- **No pruebes la librería ajena**: que `Array.prototype.map` funcione no es cosa tuya.
+
+<Pregunta id="testunit-test-atado-a-implementacion" />
+
+### La cobertura mide lo que se ejecuta, no lo que se comprueba
+
+La **cobertura** (en Vitest, con el proveedor `v8` —el predeterminado— o `istanbul`) cuenta qué sentencias,
+ramas y funciones se ejecutaron durante los tests. Es útil para encontrar **lo que ningún test toca**. Pero no
+dice nada sobre lo que se comprobó.
+
+Lo medimos con Vitest 5.1.2 y esta función:
+
+```ts
+export function descuento(subtotal: number, esSocio: boolean): number {
+  if (esSocio) return subtotal * 0.9;
+  return subtotal;
+}
+```
+
+Con este test, que **no tiene ninguna aserción**:
+
+```ts
+test("ejecuta todo", () => {
+  descuento(100, true);
+  descuento(100, false);
+});
+```
+
+El informe fue: sentencias 100%, ramas 100%, funciones 100%, líneas 100%. El test pasa. Si mañana alguien cambia
+`0.9` por `0.1`, sigue pasando.
+
+<Pregunta id="testunit-cobertura-sin-aserciones" />
+
+Una forma de medir si la suite protege de verdad es el **mutation testing**: se introducen pequeños errores
+(*mutantes*: cambiar `0.9` por `0.1`, quitar el `if`) y se mira si algún test falla. Un mutante que **sobrevive**
+es un error que tus tests no habrían visto. El ejercicio final de la lección lo modela en pequeño.
+
+<AntesDeSeguir>
+
+`toBe` en Vitest compara con `Object.is`. ¿Qué imprime esto, que es exactamente lo que decidiría `toBe`?
+
+```js
+console.log(Object.is(NaN, NaN), Object.is(0, -0), Object.is({ a: 1 }, { a: 1 }));
+```
+
+<Respuesta>
+
+```text
+true false false
+```
+
+`NaN` es igual a `NaN` para `Object.is` (con `===` no lo sería), `0` y `-0` se distinguen, y dos objetos
+distintos no son el mismo objeto aunque tengan el mismo contenido. Lo comprobamos con Vitest 5.1.2:
+`expect(NaN).toBe(NaN)` pasa, `expect(0).toBe(-0)` y `expect({a:1}).toBe({a:1})` fallan. Para comparar
+contenido se usa `toEqual`; para decimales, `toBeCloseTo`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="testunit-mutantes-modelo" />
+
+---
+
+## Capa 2: un test unitario con Vitest
+
+Un test unitario tiene tres pasos, que conviene dejar visibles: **preparar** (arrange), **actuar** (act) y
+**comprobar** (assert). Los bloques son `describe` (agrupa), `test` o `it` (un caso) y `expect` (la
+comprobación). `test.each` repite el mismo test con una tabla de casos, y `beforeEach` prepara el estado
+común. El mismo código sirve para funciones puras, que son lo más fácil de probar: misma entrada, misma salida,
+sin efectos.
+
+```ts
+import { describe, expect, test } from "vitest";
+import { descuento } from "./descuento";
+
+describe("descuento", () => {
+  test.each([
+    [100, true, 90],
+    [100, false, 100],
+    [0, true, 0],
+  ])("descuento(%i, %s) = %i", (subtotal, esSocio, esperado) => {
+    expect(descuento(subtotal, esSocio)).toBe(esperado);
+  });
+});
+```
+
+Cuando hay decimales, ten cuidado con la aritmética de coma flotante: `0.1 + 0.2 === 0.3` es `false` en
+JavaScript. Para dinero, redondea tu cálculo (`Math.round(x * 100) / 100`) y compara el resultado redondeado, o
+usa `toBeCloseTo` si no redondeas.
+
+<AntesDeSeguir>
+
+¿Qué imprime esto?
+
+```js
+console.log(0.1 + 0.2 === 0.3, Math.abs(0.1 + 0.2 - 0.3) < 1e-9);
+```
+
+<Respuesta>
+
+```text
+false true
+```
+
+La suma da 0.30000000000000004. Comparar con una tolerancia es lo que hace `toBeCloseTo`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Hasta aquí todo es lógica pura. El problema del ticket empieza cuando la función **habla con el mundo**: llama
+a `fetch` y mira `Date.now()`. Ahí entran los dobles.
+
+---
+
+## Capa 3: los instrumentos del banco
+
+### `vi.fn`: el sensor y el sustituto
+
+`vi.fn()` crea una función espía. Sin implementación, devuelve `undefined`; con una, la ejecuta. Registra todo
+lo que le ocurre:
+
+```ts
+const f = vi.fn((x: number) => x * 2);
+f(2);
+f(3);
+f.mock.calls;    // [[2], [3]]
+f.mock.results;  // [{ type: "return", value: 4 }, { type: "return", value: 6 }]
+```
+
+`mock.calls` guarda los argumentos de cada llamada; `mock.results` guarda `{ type, value }` con `type` igual a
+`"return"`, `"throw"` o `"incomplete"` (una promesa rechazada se registra como `"return"`, porque la función sí
+devolvió algo). Lo configuras con `mockReturnValue(v)` (siempre devuelve `v`), `mockImplementationOnce(fn)`
+(la próxima llamada, y se encadenan), `mockResolvedValue(v)` y `mockRejectedValue(e)` para promesas. Y compruebas
+con `toHaveBeenCalledWith`, `toHaveBeenNthCalledWith`, `toHaveBeenLastCalledWith` o `toHaveBeenCalledTimes`.
+
+Hay una trampa que aparece más de lo que parece: `mock.calls` guarda **referencias**, no copias.
+
+<Pregunta id="testunit-calls-por-referencia" />
+
+### Limpiar, reiniciar, restaurar
+
+Tres operaciones con nombres parecidos y efectos distintos. Lo que dice la documentación y lo que medimos en
+Vitest 5.1.2:
+
+| Operación | Historial | Implementación |
+|---|---|---|
+| `mockClear()` | se borra | se conserva |
+| `mockReset()` | se borra | vuelve a la original: `vi.fn(impl)` vuelve a `impl`; `vi.fn()` queda devolviendo `undefined`; se descartan las «una vez» |
+| `mockRestore()` | se borra | como `mockReset()`; además, en un `vi.spyOn`, se restaura el método original |
+| `vi.restoreAllMocks()` | **no se borra** | restaura los originales de los espías creados con `vi.spyOn` (no toca `vi.fn()`) |
+
+<Pregunta id="testunit-mockreset" />
+
+<Pregunta id="testunit-restoreallmocks" />
+
+La guía de Vitest insiste en que **siempre** limpies o restaures los mocks entre tests (por ejemplo, en un
+`afterEach`): un espía que sigue instalado hace que el test siguiente dependa del anterior.
+
+### `vi.spyOn`: espiar lo que ya existe
+
+`vi.spyOn(objeto, "metodo")` envuelve un método existente: por defecto **llama al original** y registra la
+llamada; puedes cambiar su comportamiento con `mockImplementation` o `mockReturnValue`, y lo devuelves a su
+estado con `mockRestore()`. Si el método no existe, lanza un error (medimos: «The property … is not defined on
+the object»).
+
+Hay un límite que conviene conocer: el espía solo afecta a quien accede **desde fuera**. Si en el mismo archivo
+`a()` llama a `b()`, y espías `b` desde el test, `a()` sigue usando el `b` original. La guía de mocking de Vitest
+lo avisa, y lo medimos.
+
+<Pregunta id="testunit-llamada-interna" />
+
+### Tiempo y red
+
+Para el reloj, `vi.useFakeTimers()` sustituye los temporizadores y también `Date`; `vi.setSystemTime(fecha)`
+fija la hora, `vi.advanceTimersByTime(ms)` avanza el reloj falso y ejecuta lo que toque, y `vi.useRealTimers()`
+vuelve a lo real (`setSystemTime` no se restablece solo). Para globales como `fetch`, `vi.stubGlobal("fetch", f)`
+los sustituye y `vi.unstubAllGlobals()` los devuelve.
+
+<Pregunta id="testunit-reloj-falso" />
+
+### `vi.mock`: sustituir un módulo entero
+
+`vi.mock("./cupones", fábrica)` reemplaza un módulo por lo que devuelva la fábrica. Con `importOriginal` en la
+fábrica puedes quedarte con el original y cambiar solo una parte:
+
+```ts
+vi.mock("./cupones", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./cupones")>();
+  return { ...real, obtenerCupon: vi.fn(real.obtenerCupon) };
+});
+```
+
+La regla que sorprende: **las llamadas a `vi.mock` se elevan** al principio del archivo, antes de los imports y
+de cualquier otro código. Por eso la fábrica no puede usar variables que declares en el archivo (todavía no
+existen). Las que necesites compartir se crean con `vi.hoisted`, que también se ejecuta al principio:
+
+```ts
+const { obtenerCupon } = vi.hoisted(() => ({ obtenerCupon: vi.fn() }));
+vi.mock("./cupones", () => ({ obtenerCupon }));
+```
+
+<Pregunta id="testunit-hoisting-modelo" />
+
+<Pregunta id="testunit-vi-mock-hoisted" />
+
+<Callout type="cuidado">
+
+Cada `vi.mock` es una promesa que haces sobre cómo se comporta la otra pieza, y **nadie comprueba que sea
+cierta**. Si `obtenerCupon` cambia (devuelve `descuento` en porcentaje en lugar de fracción), tu mock seguirá
+diciendo lo de antes y el test pasará en verde. Por eso se prefiere sustituir **menos y mejor**: lo que
+cruza una frontera (red, reloj, azar) y poco más.
+
+</Callout>
+
+---
+
+## Diseñar para poder probar
+
+El tipo de código del ticket (que llama a `fetch` y a `Date.now()` dentro de una función) obliga a parchear el
+mundo. Una salida más simple, y más resistente a los refactors, es **recibir las dependencias como
+parámetros**: la lógica se separa de la red y del reloj, y el test pasa funciones falsas.
+
+```ts
+export function crearCarrito({ obtenerCupon, ahora }: Dependencias) {
+  return {
+    async total(subtotal: number, codigo?: string) {
+      /* reglas: sin código, cupón inexistente, caducado, descuento válido */
+    },
+  };
+}
+```
+
+Y el test no necesita `vi.mock` ni parches globales:
+
+```ts
+test("aplica el cupón sin tocar la red ni el reloj reales", async () => {
+  const obtenerCupon = vi.fn().mockResolvedValue({ descuento: 0.5, caduca: AHORA + 1 });
+  const carrito = crearCarrito({ obtenerCupon, ahora: () => AHORA });
+
+  expect(await carrito.total(100, "HALF")).toEqual({ total: 50, aviso: null });
+  expect(obtenerCupon).toHaveBeenCalledExactlyOnceWith("HALF");
+});
+```
+
+Este test lo ejecutamos con Vitest 5.1.2 junto con los casos de cupón caducado, inexistente, red caída y sin
+código. Fíjate en qué se comprueba: **el resultado** (lo que ve quien usa el carrito) y **una sola llamada** al
+borde (la consulta del cupón). No se comprueba cómo se calcula por dentro.
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #2210.
+
+**¿Por qué tantos tests y tan poca protección?** Porque se escribieron para ejecutar líneas (cobertura) y para
+congelar la implementación (espías sobre funciones internas), no para comprobar el comportamiento. Los
+primeros pasan aunque el cálculo esté mal; los segundos se rompen en cada refactor.
+
+**¿Qué mide el 100%?** Que todo se ejecutó; no que algo se comprobara. Lo medimos con un test sin ninguna
+aserción. Para saber si la suite detecta errores, se pueden introducir mutantes y ver cuáles sobreviven.
+
+**¿Cómo se prueba sin red ni reloj?** Pasando `obtenerCupon` y `ahora` como dependencias y comprobando el
+resultado con funciones falsas, o con relojes falsos si no se puede inyectar.
+
+**¿Qué instrumento y cuándo?** `vi.fn` para sustitutos y sensores que tú pasas; `vi.spyOn` para observar o
+sustituir un método existente (y restaurarlo siempre); `vi.mock` para sustituir un módulo entero, sabiendo que se
+eleva, que no afecta a llamadas internas y que no comprueba su propia fidelidad.
+
+Y el bug de verdad (el cupón aplicado dos veces) se cierra con un test que falla antes del arreglo: dado un
+subtotal de 100 y un cupón del 50%, el total es 50, no 25.
+
+---
+
+## Práctica: tu propio banco de pruebas
+
+El runner del curso no incluye Vitest, así que construyes lo esencial a mano. Cada ejercicio declara qué
+simplifica.
+
+Primero el sensor y el sustituto, con tipos que eviten usos erróneos:
+
+<Ejercicio id="testunit-espia-tipado" />
+
+Después el espía de un método existente, con su restauración:
+
+<Ejercicio id="testunit-espiar-metodo" />
+
+La función del ticket, rediseñada para poder probarse con dependencias falsas:
+
+<Ejercicio id="testunit-servicio-inyectable" />
+
+Y por último, una medición de si una suite detecta errores, en pequeño:
+
+<Ejercicio id="testunit-mutantes-supervivientes" />
+
+<Callout type="clave">
+
+Prueba **comportamiento**, no implementación; usa la capa más barata que detecte el fallo (tipos, unitarios,
+integración, E2E); y recuerda que la cobertura dice qué se ejecutó, no qué se comprobó. Los dobles de prueba
+sirven para cortar fronteras (red, reloj, azar): sustituye lo mínimo, restáuralo siempre y prefiere inyectar
+dependencias a parchear módulos.
+
+</Callout>
+
+---
+
+## Lo que ahora puedes explicar
+
+Puedes explicar la pirámide y el trofeo de testing como guías de coste y confianza (y por qué ninguno es una
+norma), qué merece un test unitario y por qué un test atado a la implementación se rompe sin proteger nada, qué
+mide y qué no la cobertura, y cómo el mutation testing detecta una suite que solo ejecuta código. Sabes crear
+y configurar un `vi.fn`, la diferencia entre `mockClear`, `mockReset`, `mockRestore` y `restoreAllMocks`, por qué
+un `vi.spyOn` no afecta a las llamadas internas del mismo módulo, por qué `vi.mock` se eleva y cómo `vi.hoisted`
+lo resuelve, y cómo un reloj falso permite probar caducidades sin esperar.
+
+Con esto tienes la base para el siguiente paso: probar **componentes** de React como los usaría una persona,
+buscando por rol y por texto en lugar de por la estructura interna, que es justo la versión para interfaces de
+«prueba el comportamiento, no la implementación».

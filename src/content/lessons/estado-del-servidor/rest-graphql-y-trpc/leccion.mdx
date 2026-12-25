@@ -1,0 +1,420 @@
+## Una pantalla de perfil que tarda y miente
+
+Este ticket llega al tablero del equipo con una captura de la pestaña Network:
+
+> **#1180 — "El perfil tarda en pintar y a veces muestra `undefined`".** La cabecera del perfil
+> solo enseña el nombre del usuario y el nombre de su equipo. En la pestaña Network veo tres
+> peticiones una detrás de otra: `GET /users/1`, luego `GET /teams/7` y luego
+> `GET /teams/7/members`. Cada respuesta trae un montón de campos que la pantalla no usa. Además,
+> si el usuario no existe, la pantalla se rompe sin mensaje, y el título a veces sale como
+> `undefined`. Alguien propone "pasarlo todo a GraphQL"; otra persona, "a tRPC, que va con tipos".
+
+Abres el componente y encuentras esto:
+
+```tsx
+async function cargarPerfil(id: number) {
+  const usuario = await (await fetch(`/users/${id}`)).json();
+  const equipo = await (await fetch(`/teams/${usuario.equipoId}`)).json();
+  const miembros = await (await fetch(`/teams/${usuario.equipoId}/members`)).json();
+  return { titulo: usuario.fullName.toUpperCase(), equipo: equipo.name, miembros };
+}
+```
+
+El backend nunca devolvió `fullName` (el campo se llama `name`), y nada en el código lo avisa.
+Tres estilos de API compiten por la solución, y cada uno la plantea de un modo distinto.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué problema concreto del ticket resuelve cada estilo (REST, GraphQL, tRPC) y cuál no?
+2. ¿Qué trampas tiene cada uno que un cliente debe conocer (errores, estados HTTP, tipos)?
+3. ¿Qué significa realmente «tipado de extremo a extremo» y dónde se rompe?
+4. ¿Cómo se elige?
+
+---
+
+## Trasfondo: tres respuestas a la misma pregunta
+
+Los tres comparten la pregunta de fondo: ¿cómo habla un cliente (el navegador) con un servidor?
+
+- **REST** viene de la tesis doctoral de Roy Fielding, «Architectural Styles and the Design of
+  Network-based Software Architectures» (Universidad de California en Irvine, 2000), cuyo capítulo 5
+  se titula «Representational State Transfer (REST)». En la práctica, lo que casi todo el mundo llama
+  «API REST» es: recursos con URL (`/users/1`) y los métodos HTTP (`GET`, `PUT`, `POST`, `DELETE`…)
+  como verbos. No hay un formato obligatorio de respuestas: la forma de cada recurso la decide el
+  servidor.
+- **GraphQL**, según su especificación, se creó en 2012 y el desarrollo como estándar
+  abierto empezó en 2015. Sustituye «un recurso por URL» por **un único punto de entrada** al que el
+  cliente envía una consulta que dice qué campos quiere, sobre un esquema tipado.
+- **tRPC** se presenta en su documentación como una implementación de RPC (llamar a funciones de un
+  servidor desde un cliente) «diseñada para monorepos TypeScript»; si inspeccionas el tráfico, verás
+  peticiones y respuestas HTTP bastante estándar. No
+  define un lenguaje de consulta ni un formato de recursos: expone **procedimientos**.
+
+<Callout type="nota">
+
+En esta lección todo lo que afirmo de comportamiento se ha ejecutado: un servidor REST mínimo con
+`node:http`, uno GraphQL con `graphql` 17.1.0 y uno tRPC con `@trpc/server` 11.37.2, y los tipos se
+han comprobado con el compilador de TypeScript 5.9.3. Las librerías (`graphql`, `@trpc/*`, `zod`)
+no vienen en el proyecto: puedes reproducirlo instalándolas en una carpeta aparte. Los ejercicios
+de esta lección modelan la **idea** de cada estilo con código propio; no ejecutan las librerías.
+
+</Callout>
+
+## La comanda del restaurante
+
+Una sola imagen para toda la lección: **pedir en un restaurante**.
+
+- **REST** es la carta con platos numerados. Cada plato (cada recurso) tiene su número (su URL) y la
+  cocina decide cómo lo sirve: viene con su guarnición, la pidas o no. Para una cena de tres platos,
+  tres pedidos al camarero, y a veces el segundo solo lo sabes cuando llega el primero.
+- **GraphQL** es una comanda a medida: escribes en un papel **qué quieres de cada cosa** («el nombre
+  del usuario y, de su equipo, el nombre») y la cocina responde con un único plato que tiene
+  exactamente esa forma. La cocina sigue teniendo que cocinar cada ingrediente.
+- **tRPC** es el pase de la cocina de un local donde sala y cocina son del mismo equipo y
+  comparten la **misma hoja de pedidos** (los tipos de TypeScript): si la cocina cambia un plato, la
+  sala ve el cambio al instante porque la hoja es la misma. Pero otros locales (otros lenguajes) no
+  leen esa hoja.
+
+La imagen tiene un límite claro: habla de forma y de viajes, no de cachés ni de seguridad. Cuando
+llegue ese terreno lo diré.
+
+---
+
+## REST: recursos y verbos
+
+### Un servidor mínimo
+
+Este es el servidor completo de usuarios y equipos, con solo `node:http`:
+
+```ts
+import http from "node:http";
+
+const users = [{ id: 1, name: "Ana", email: "a@x.com", bio: "…", teamId: 7 }];
+const teams = [{ id: 7, name: "Core" }];
+
+http.createServer((req, res) => {
+  const url = new URL(req.url!, "http://x");
+  res.setHeader("content-type", "application/json");
+  if (req.method === "GET" && url.pathname === "/users/1") return void res.end(JSON.stringify(users[0]));
+  if (req.method === "GET" && url.pathname === "/teams/7") return void res.end(JSON.stringify(teams[0]));
+  res.statusCode = 404;
+  res.end(JSON.stringify({ error: "no" }));
+}).listen(4001);
+```
+
+Al ejecutarlo, `GET /users/1` devolvió el usuario entero (`id`, `name`, `email`, `bio`, `teamId`) con
+estado 200, y `GET /users/9` devolvió 404 con `{"error":"no"}`. Es el comportamiento del ticket:
+la pantalla solo quería el nombre, y el plato viene con todo.
+
+### Los verbos importan
+
+Los métodos HTTP no son decoración: llevan promesas. Según MDN, `GET` es **seguro** (no cambia nada)
+y **cacheable**, y `PUT` y `DELETE` son **idempotentes**: repetirlos tiene el mismo efecto previsto
+que hacerlos una vez. `POST` y `PATCH` no garantizan idempotencia. Eso decide, por ejemplo, qué
+peticiones puede reintentar un cliente por su cuenta cuando hay un timeout.
+
+<Pregunta id="rgt-reintento-idempotente" />
+
+### La trampa de fetch
+
+La segunda mitad del ticket («si el usuario no existe, la pantalla se rompe») viene de una trampa
+famosa. MDN lo dice sin rodeos: una promesa de `fetch()` **no se rechaza** si el servidor responde
+con un código de error HTTP (404, 504…); solo se rechaza ante fallos de red u otras causas que
+impiden la petición. Quien quiera tratar el 404 como un error debe mirar `response.ok` o
+`response.status` él mismo.
+
+<AntesDeSeguir>
+
+En `cargarPerfil` del ticket, el usuario `9` no existe y el servidor responde `404` con
+`{"error":"no"}`. ¿Qué vale `usuario.equipoId` y qué se pide en la segunda llamada?
+
+<Respuesta>
+
+`usuario` es `{ error: "no" }`, así que `usuario.equipoId` es `undefined` y la segunda llamada pide
+`/teams/undefined`. Nada lanzó una excepción en la primera: el error aparece **dos peticiones
+después**, lejos de su causa. Un cliente decente comprueba `ok` justo al recibir la respuesta.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rgt-fetch-404" />
+
+### Dos problemas de REST que el ticket enseña
+
+- **Cascada.** Para pintar el perfil hacen falta el usuario, su equipo y los miembros, y el id del
+  equipo solo se sabe tras la primera respuesta. Son idas y vueltas de red encadenadas.
+- **Forma fija.** El servidor decide los campos de `/users/1`. Si la pantalla solo necesita dos, el
+  resto viaja de más.
+
+REST tiene salidas razonables a ambas cosas: un endpoint pensado para la pantalla
+(`/profile/1`) o parámetros para elegir campos o incluir relaciones. Son decisiones de diseño del
+servidor y cada API las resuelve a su manera; no hay una convención única.
+
+<Pregunta id="rgt-cascada" />
+
+---
+
+## GraphQL: la comanda a medida
+
+### Qué cambia
+
+En GraphQL el cliente envía una **consulta** que describe exactamente qué campos quiere,
+incluidos los de objetos relacionados, y la respuesta tiene la **misma forma** que la consulta. La
+documentación oficial lo resume así: se pueden recorrer objetos relacionados y traer mucho
+en una petición, en vez de varias idas y vueltas como en una arquitectura REST clásica.
+
+Un servidor mínimo con `graphql` (el esquema declara los tipos y cada campo se resuelve con una
+función):
+
+```ts
+import { buildSchema, graphql } from "graphql";
+
+const schema = buildSchema(`
+  type Team { id: Int! name: String! }
+  type User { id: Int! name: String! email: String! bio: String! team: Team! }
+  type Query { user(id: Int!): User }
+`);
+const root = {
+  user: ({ id }: { id: number }) => {
+    const u = users.find((x) => x.id === id);
+    return u && { ...u, team: () => teams.find((t) => t.id === u.teamId) };
+  },
+};
+
+await graphql({ schema, rootValue: root, source: "{ user(id: 1) { name team { name } } }" });
+```
+
+El resultado de esa ejecución fue exactamente `{"data":{"user":{"name":"Ana","team":{"name":"Core"}}}}`:
+una petición, solo dos campos de dos objetos distintos. Las variables (`$id`) se pasan aparte en
+lugar de pegarlas en el texto de la consulta; la documentación advierte contra construir
+consultas con interpolación de cadenas con datos del usuario.
+
+<Pregunta id="rgt-seleccion-campos" />
+
+<Callout type="cuidado">
+
+Pedir solo dos campos no hace que la base de datos lea solo dos columnas. Qué se lee lo deciden
+los **resolvers**, las funciones del servidor que calculan cada campo. GraphQL reduce el
+transporte; si el servidor es descuidado, el coste real se queda igual (o crece, si cada campo
+anidado hace su propia consulta).
+
+</Callout>
+
+### Lo que una consulta mal escrita devuelve
+
+<AntesDeSeguir>
+
+Con ese esquema, ¿qué devuelve `{ user(id: 1) { name nope } }`? ¿Y `{ user(id: 2) { name } }`, cuando
+el usuario 2 no existe (el esquema declara `user` como `User`, que admite `null`)?
+
+<Respuesta>
+
+La primera es inválida respecto al esquema: la respuesta fue solo `errors`, con el mensaje
+`Cannot query field "nope" on type "User". Did you mean "name"?` y **sin** `data`. La segunda
+es válida y devolvió `{"data":{"user":null}}`: «no hay usuario» no es un error de GraphQL, es
+un valor `null`. Dos casos, dos formas distintas de respuesta, y ninguno es un 404 de recurso.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### El 200 que lleva errores dentro
+
+La guía «Serving over HTTP» define la respuesta como un objeto con `data`, `errors` y `extensions`.
+Si hay errores antes de empezar a ejecutar (una consulta inválida), `errors` va sin `data`. Si hay
+`data` no nulo, el servidor **debería** responder con un 2xx aunque haya `errors`: HTTP no tiene un
+código para «éxito parcial». Un campo que falla (por ejemplo, por autorización) deja `null` en su
+hueco y un error en la lista, mientras el resto de la respuesta es válido.
+
+La consecuencia para el cliente es la contraria a la de `fetch`: aquí el estado HTTP **no basta**;
+hay que mirar `errors`.
+
+<Pregunta id="rgt-graphql-200-errores" />
+
+<Pregunta id="rgt-graphql-estado-http" />
+
+### Dónde viaja la consulta
+
+Para consultas y mutaciones, un servidor debe soportar `POST` con un JSON que lleva `query` y, si
+hace falta, `variables` y `operationName`. Opcionalmente puede aceptar `GET` **solo para consultas**
+(las mutaciones van por POST), lo que permite cachés HTTP y CDN, con el límite de la longitud de la
+URL para consultas largas; la guía propone para eso «documentos persistidos» donde el cliente envía
+un identificador corto. De modo que la afirmación «GraphQL no se puede cachear por HTTP» es
+demasiado fuerte: depende de cómo se sirva.
+
+---
+
+## tRPC: la misma hoja de pedidos
+
+### Un servidor y un cliente mínimos
+
+Con tRPC no hay URLs de recursos ni lenguaje de consulta: defines **procedimientos** en un router
+y el cliente los llama como funciones.
+
+```ts
+import { initTRPC } from "@trpc/server";
+import { z } from "zod";
+
+const t = initTRPC.create();
+export const appRouter = t.router({
+  userById: t.procedure
+    .input(z.number())
+    .query(({ input }) => ({ id: input, name: "Ana" })),
+  rename: t.procedure
+    .input(z.object({ id: z.number(), name: z.string() }))
+    .mutation(({ input }) => input),
+});
+export type AppRouter = typeof appRouter;
+```
+
+```ts
+// En el cliente: solo se importa el TIPO del router.
+import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import type { AppRouter } from "../server/appRouter";
+
+const client = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: "/trpc" })] });
+const u = await client.userById.query(1);   // u: { id: number; name: string }
+await client.rename.mutate({ id: 1, name: "Ana" });
+```
+
+No hay generación de código (la introducción de tRPC lo presenta «sin esquemas ni generación de
+código», paráfrasis): el servidor exporta el tipo del router y el cliente lo importa con `import type`,
+como en el inicio rápido; esa importación se borra en la compilación. Con el compilador real (strict), `client.userById.query("1")`
+da error, `client.rename.mutate({ id: 1 })` da error, `client.nope.query()` da error y
+`u.email` da error. El inicio rápido recomienda con fuerza `"strict": true` y dice que no da soporte oficial al modo no estricto.
+
+<Pregunta id="rgt-trpc-llamada-invalida" />
+
+### Por debajo sigue siendo HTTP
+
+Al ejecutar el servidor con el adaptador `standalone`, vi esto con `fetch` directo:
+
+- `GET /userById?input=1` → 200 con `{"result":{"data":{...}}}`.
+- `POST /rename` con el cuerpo JSON → 200.
+- `GET /rename?input={}` (una mutación por GET) → **405**, con el mensaje «Unsupported GET-request
+  to mutation procedure».
+- `GET /userById?input="x"` (el parser exige un número) → **400**.
+- `GET /nope` → 404; y una query que lanza una excepción → **500**.
+
+De modo que, en este adaptador, las queries van por GET y las mutaciones por POST, y el `input` se **valida en ejecución** con un parser (aquí zod).
+
+<Pregunta id="rgt-trpc-mutation-get" />
+
+---
+
+## Tipado de extremo a extremo: qué es y dónde se rompe
+
+«Tipado de extremo a extremo» significa que el compilador conecta lo que acepta y devuelve el
+servidor con lo que escribe el cliente, de modo que renombrar un campo en el servidor rompe la
+compilación del cliente en vez de producir un `undefined` en producción. Con REST y `fetch` no
+ocurre por defecto: en las definiciones de `lib.dom` que usa TypeScript 5.9.3, `Response.json()`
+devuelve `Promise<any>`. Se comprobó: el código del ticket (`usuario.fullName.toUpperCase()`)
+**compila sin errores** con `strict`.
+
+<Pregunta id="rgt-rest-json-any" />
+
+Hay tres maneras de cerrar esa brecha, con costes distintos:
+
+| Estilo | De dónde sale el tipo | Qué hay que añadir |
+|---|---|---|
+| REST | De una descripción aparte (contrato escrito a mano, esquema) o de una validación en el cliente | Código o herramientas que unan el contrato con los tipos del cliente |
+| GraphQL | Del **esquema** del servidor | La consulta es un texto: sin herramientas que lean el esquema, el resultado de `graphql()` es `ObjMap<unknown> \| null \| undefined`, no la forma pedida (comprobado con graphql 17.1.0) |
+| tRPC | Del **tipo TypeScript del router** | Que el cliente sea TypeScript y pueda importar ese tipo |
+
+Los tipos de TypeScript se borran al compilar. Un tipo que no se valida en ejecución es una
+promesa del programador, no una garantía: si el servidor de un tercero manda `"5"` donde el tipo dice
+`number`, el programa sigue funcionando hasta que alguien suma.
+
+<Pregunta id="rgt-tipos-borrados" />
+
+Por eso tRPC **valida el `input` en el servidor** con un parser y por eso, en los límites del
+sistema (respuestas de APIs ajenas), conviene validar con un esquema (lo viste en la lección de
+zod). Los tipos de extremo a extremo protegen contra errores de **tu equipo**; la validación,
+contra datos que no controlas.
+
+<Callout type="clave">
+
+El tipo atraviesa la red solo mientras ambos lados comparten el mismo contrato: el tipo del router
+(tRPC), el esquema (GraphQL con herramientas) o una descripción escrita (REST). Y nunca sustituye
+a la validación en ejecución de lo que llega desde fuera.
+
+</Callout>
+
+---
+
+## Cómo elegir
+
+No hay un ganador: cada estilo resuelve mejor un caso.
+
+- **REST** encaja cuando la API es pública o la consumen muchos clientes distintos (otros lenguajes,
+  otras empresas), los recursos son claros y se quiere aprovechar el vocabulario de HTTP (verbos,
+  caché, estados) de forma directa.
+- **GraphQL** encaja cuando hay muchos clientes con necesidades de datos distintas sobre un modelo
+  rico y relacionado, y se quiere que cada pantalla pida su forma exacta con un esquema como contrato.
+  A cambio, el servidor necesita un trabajo extra en resolvers y el cliente debe tratar `errors`.
+- **tRPC** encaja cuando backend y frontend están en TypeScript en el mismo repositorio y los
+  consume solo tu equipo: el contrato es el propio código, sin generar nada. Su ventaja central
+  desaparece si el cliente no es TypeScript.
+
+<Pregunta id="rgt-trpc-contrato" />
+
+Y la pregunta que casi nunca se hace: la mayoría de las pantallas ya funcionan con REST bien diseñado.
+Cambiar de estilo cuesta; empieza por el problema que tienes (¿cascada?, ¿campos de más?,
+¿tipos que mienten?), no por la tecnología.
+
+<Profundiza titulo="Y los datos en React: dónde encaja TanStack Query">
+
+Nada de esto decide **cómo guardas la respuesta en el cliente**. Sea cual sea el transporte, los
+datos remotos necesitan caché, estados de carga y error y revalidación: es el tema de las siguientes
+lecciones del módulo. tRPC, por ejemplo, tiene una integración con TanStack Query, pero no la
+usaremos aquí; lo importante es que el estilo de API y la caché del cliente son dos decisiones
+separadas.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvemos al #1180 con las cuatro preguntas:
+
+1. **¿Qué resuelve cada uno?** La cascada y los campos de más se resuelven con una consulta GraphQL
+   anidada, con un procedimiento tRPC que devuelva el perfil entero o con un endpoint REST pensado
+   para esa pantalla. El `fullName` fantasma solo lo evita un contrato que el compilador
+   conozca: tRPC o GraphQL con herramientas, o una validación con esquema en el cliente REST.
+2. **Trampas.** REST: `fetch` no rechaza el 404, hay que mirar `ok`. GraphQL: un 200 puede llevar
+   `errors`. tRPC: los tipos se borran, la validación es del servidor y solo vale con clientes TypeScript.
+3. **Extremo a extremo.** Es tipos compartidos más validación en ejecución; ninguna de las dos
+   mitades sirve sola.
+4. **Elegir.** Se parte del problema, no del nombre: para un perfil dentro de un monorepo
+   TypeScript, un procedimiento tRPC o un endpoint REST bien pensado bastan; GraphQL se paga cuando
+   muchos clientes piden formas distintas.
+
+## Práctica
+
+El equipo acepta el cambio y te toca montar las piezas. Cada ejercicio modela con código propio la
+idea de un estilo (no ejecutan las librerías reales): primero, un cliente cuyos tipos salen del
+servidor.
+
+<Ejercicio id="rgt-cliente-deducido" />
+
+Después, la selección de campos de GraphQL, con resolvers que solo se ejecutan si se piden.
+
+<Ejercicio id="rgt-seleccion-graphql" />
+
+El tercero es el cliente que no se traga ni el 404 de `fetch` ni el 200 con `errors`.
+
+<Ejercicio id="rgt-cliente-http" />
+
+Y el último, un mini RPC con queries por GET, mutaciones por POST y validación del `input`.
+
+<Ejercicio id="rgt-mini-rpc" />
+
+## Lo que ahora puedes explicar
+
+Sabes decir qué le da cada estilo al ticket: REST, recursos y los verbos de HTTP; GraphQL, la
+selección de campos y un esquema; tRPC, procedimientos con los tipos del servidor. Sabes dónde falla
+cada uno si no lo vigilas: `fetch` y los 404, el `errors` dentro de un 200, los tipos que se borran.
+En la próxima lección, la otra mitad del problema: qué hace tu app con esos datos una vez llegan.
+Para eso existe el estado del servidor, con su caché, sus estados `stale` y sus mutaciones.

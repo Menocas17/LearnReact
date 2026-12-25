@@ -1,0 +1,438 @@
+## Un enlace que no lleva los filtros
+
+Marketing quiere enviar un correo con un enlace al listado de zapatillas ya filtrado. Te llega este ticket:
+
+> **#1342 — "El enlace a la tienda no conserva los filtros".** Aplico talla 42, orden por precio y
+> voy a la página 3. Copio la dirección y se la mando a una compañera: abre la tienda **sin filtros**,
+> en la página 1. Y si pulso *Atrás* después de cambiar de página, no vuelvo a la página anterior: me
+> sale de la tienda. Por cierto, el botón del carrito del menú y el panel del carrito rápido están
+> en ramas lejanas del árbol, y ya pasamos el `abierto` por cinco niveles de props.
+
+El código de la tienda es el de cualquiera que empieza:
+
+```tsx
+function Listado() {
+  const [talla, setTalla] = useState<number | null>(null);
+  const [orden, setOrden] = useState<"nombre" | "precio">("nombre");
+  const [page, setPage] = useState(1);
+  // ...
+}
+```
+
+Un compañero propone "pasarlo todo a Jotai, que es global". Otro dice que "eso va a la URL". Los dos
+tienen algo de razón, pero **para cosas distintas**. Cuatro preguntas que esta lección va a
+responder:
+
+1. ¿Qué es exactamente un átomo y dónde vive su valor?
+2. ¿Cuándo se re-renderiza un componente que usa átomos?
+3. ¿Qué estado debe vivir en la URL y por qué un átomo no sirve para eso?
+4. ¿Cómo se lee, tipa y valida el estado de la URL con nuqs?
+
+---
+
+## Dos sitios donde dejar una nota
+
+Para esta lección usarás una sola imagen: estado es **una nota que alguien necesita leer luego**, y
+hay dos lugares para dejarla.
+
+- **El corcho de la oficina** (un store de átomos): lo ven todas las personas que están en la sala,
+  rápido y sin papeleo. Pero es de esa sala: si recargas la pestaña, el corcho se vacía, y nadie
+  fuera de la sala lo ve.
+- **El sobre** (la URL): la nota va escrita en la dirección del sobre y **viaja con él**. Cualquiera
+  que reciba el enlace la lee, el botón Atrás recorre sobres anteriores y una recarga no la pierde.
+  Pero cabe poca cosa, y cualquiera puede reescribirla a mano.
+
+Durante años, el sitio por defecto para una nota compartida en React fue el contexto: `Context` pasa
+un valor a todo un subárbol sin props, pero según la documentación de React, **todos los
+componentes que leen ese contexto se re-renderizan** cuando el `value` cambia (se compara con
+`Object.is`), y `memo` no lo evita. Para estado que cambia mucho, eso es mucho trabajo.
+
+## Jotai: casillas en el corcho
+
+Jotai es una librería de estado para React que propone un enfoque atómico: en lugar de un objeto
+gigante, **muchas casillas pequeñas** (átomos) que se leen y escriben por separado. En su documentación
+se presenta como gestión de estado primitiva y flexible para React, con un núcleo de unos 2 KB y orientada a
+TypeScript. La vigente es la versión 3.
+
+Un átomo se crea con `atom()` y, según la documentación, **es solo una descripción**:
+
+> "An atom config is an immutable object. The atom config object doesn't hold a value. The atom value
+> exists in a store."
+
+En el corcho: el átomo es **la casilla rotulada** ("cantidad", "precio"); el valor es la nota que
+alguien clavó dentro, y está en el corcho, no en el rótulo. Eso tiene una consecuencia práctica: un
+mismo átomo puede tener valores distintos en stores distintos.
+
+```ts
+import { atom, createStore } from "jotai";
+
+const precio = atom(10);                       // primitivo
+const cantidad = atom(2);
+const total = atom((get) => get(precio) * get(cantidad)); // derivado, de solo lectura
+
+const store = createStore();
+store.get(total);        // 20
+store.set(cantidad, 5);
+store.get(total);        // 50
+```
+
+<AntesDeSeguir>
+
+Un modelo mínimo de esta idea. ¿Cuántas veces se ejecuta la lectura del derivado?
+
+```js
+function atom(x) {
+  return typeof x === "function" ? { read: x } : { init: x };
+}
+function createStore() {
+  const valores = new Map();
+  return {
+    get(a) {
+      if (a.read) return a.read((b) => this.get(b));
+      if (!valores.has(a)) valores.set(a, a.init);
+      return valores.get(a);
+    },
+    set(a, v) {
+      valores.set(a, v);
+    },
+  };
+}
+
+let evaluaciones = 0;
+const n = atom(1);
+const doble = atom((get) => {
+  evaluaciones++;
+  return get(n) * 2;
+});
+
+const a = createStore();
+const b = createStore();
+console.log(evaluaciones);
+a.set(n, 10);
+console.log(a.get(doble), b.get(doble), evaluaciones);
+```
+
+<Respuesta>
+
+```
+0
+20 2 2
+```
+
+Crear el átomo no calcula nada: el derivado se evalúa **cuando alguien lo lee**, y lo hace con los
+valores del store que lo pregunta. `a` ve `n = 10` y `b` conserva 1, porque el valor vive en el
+store, no en el átomo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba justo eso: que el átomo es la casilla, no el contenido.
+
+<Pregunta id="jotai-config-sin-valor" />
+
+### Tres tipos de átomo
+
+- **Primitivo**: `atom(0)`. Siempre se puede escribir, como el setter de `useState` (acepta también una
+  función `(prev) => nuevo`).
+- **Derivado de solo lectura**: `atom((get) => ...)`. Lo que lees con `get` se registra como
+  dependencia, y el derivado se recalcula cuando cambia alguna.
+- **Con escritura**: `atom(lectura, (get, set, ...args) => ...)`, o `atom(null, escritura)` si solo
+  quieres una acción. La función de escritura puede leer con `get` y escribir otros átomos con `set`.
+
+<Pregunta id="jotai-atomo-derivado-escritura" />
+
+### Hooks: quién se suscribe a qué
+
+En React, los átomos se usan con tres hooks:
+
+- `useAtomValue(a)` lee y se suscribe: el componente se re-renderiza cuando el valor cambia.
+- `useSetAtom(a)` solo devuelve la función de escritura y **no se suscribe**.
+- `useAtom(a)` es `[valor, set]`, igual que `useState`, y por tanto también se suscribe.
+
+Por eso la documentación recomienda `useSetAtom` en los componentes que solo escriben, como el botón
+que abre el panel del carrito. Para el caso del ticket, la bandera `abierto` pasa a ser un átomo: el
+botón del menú usa `useSetAtom(carritoAbierto)` y el panel usa `useAtomValue(carritoAbierto)`, sin
+props de por medio.
+
+<Pregunta id="jotai-renders-hooks" />
+
+<Callout type="nota">
+
+Los átomos se identifican **por referencia**: dos `atom(0)` son dos casillas distintas. Define los átomos a nivel de módulo (o memoízalos), no dentro del render, donde cada render crearía una casilla nueva.
+
+</Callout>
+
+### ¿Y dónde está el store?
+
+Si no usas `<Provider>`, Jotai usa un **store por defecto** (el llamado modo *provider-less*) y todo
+el que importe el átomo comparte su valor. `<Provider>` crea un store nuevo para su subárbol (o usa uno
+que le pases con `store={...}`), útil para aislar una parte de la app o para tests. Por dentro, cada hook de lectura se suscribe al store con `store.sub` y se re-renderiza cuando el valor
+cambia. React ofrece `useSyncExternalStore` para suscribirse a stores externos con `subscribe` (devuelve
+la baja) y `getSnapshot` (debe devolver un valor cacheado, el mismo mientras nada cambie); el ejercicio de
+hooks de abajo usa justo ese hook, como modelo simplificado (el Jotai 3 real implementa su propia
+suscripción y no es lo mismo que ese modelo).
+
+<Pregunta id="jotai-provider-store" />
+
+<Profundiza titulo="¿Átomos o Zustand?">
+
+Los dos son stores ligeros fuera de React. Zustand es un único objeto con selectores (te suscribes a
+trozos de ese objeto); Jotai es un conjunto de átomos independientes y derivados (te suscribes a la
+casilla exacta, y los derivados se recalculan solos). Para pocas casillas independientes y derivadas
+suele resultar más natural Jotai; para un objeto con acciones, Zustand. No es una guerra: ambos
+resuelven el "corcho". Lo que ninguno resuelve es el "sobre".
+
+</Profundiza>
+
+---
+
+## El sobre: la URL como estado
+
+Vuelve a la nota del ticket: talla 42, orden por precio, página 3. Si esa nota vive solo en el corcho
+(átomos, `useState`, un store), tu compañera la abre en **otro corcho**. Esta pregunta pone a prueba
+esa diferencia:
+
+<Pregunta id="estado-url-vs-atomo" />
+
+La regla práctica: si el estado debe sobrevivir a una recarga, poder compartirse por enlace o recorrerse
+con Atrás/Adelante, **va en la URL**: filtros, orden, página, pestaña activa, búsqueda. Si es
+efímero y solo importa a esta persona en esta sesión (panel abierto, borrador de un comentario, hover),
+va en el corcho.
+
+Los *search params* (`?talla=42&orden=precio&page=3`) son estado sin tipos: **siempre son strings**, y
+cualquiera puede escribir lo que quiera. Hacerlo a mano en Next.js con `useSearchParams` y `router.replace`
+es repetitivo y hay que convertir y validar cada valor.
+
+<AntesDeSeguir>
+
+¿Qué imprime esto con la API estándar `URLSearchParams`?
+
+```js
+const p = new URLSearchParams("?page=2&q=zapatillas rojas");
+console.log(p.get("page") + 1, Number(p.get("page")) + 1, p.get("nada"), p.toString());
+```
+
+<Respuesta>
+
+```
+21 3 null page=2&q=zapatillas+rojas
+```
+
+`get` devuelve un **string** (o `null` si la clave no está), así que `"2" + 1` concatena. Hay que
+convertir. Y `toString()` escribe los espacios como `+`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+## nuqs: `useState`, pero en la URL
+
+**nuqs** es una librería que te da un hook parecido a `useState` cuyo estado vive en un parámetro de
+la URL. La versión vigente es la 2 (la página de instalación muestra la 2.10.3); funciona con
+Next.js desde la 14.2, con SPAs de React y con otros routers. En Next App Router se instala con un
+adaptador en el layout raíz:
+
+```tsx
+// app/layout.tsx
+import { NuqsAdapter } from "nuqs/adapters/next/app";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="es">
+      <body>
+        <NuqsAdapter>{children}</NuqsAdapter>
+      </body>
+    </html>
+  );
+}
+```
+
+Y se usa así:
+
+```tsx
+"use client";
+import { useQueryState, parseAsInteger, parseAsStringLiteral } from "nuqs";
+
+const ordenes = ["nombre", "precio"] as const;
+
+function Filtros() {
+  const [page, setPage] = useQueryState("page", parseAsInteger.withDefault(1));
+  const [orden, setOrden] = useQueryState("orden", parseAsStringLiteral(ordenes));
+  // page: number · orden: "nombre" | "precio" | null
+  return <button onClick={() => setPage((p) => p + 1)}>Página {page}</button>;
+}
+```
+
+Sin parser, `useQueryState("q")` devuelve `string | null`. Con un parser, el estado tiene el tipo del
+parser. Dos reglas del hook que conviene aprenderse:
+
+<Pregunta id="nuqs-sin-parser-string" />
+
+### Lo que viene de fuera nunca es de fiar
+
+La URL la puede editar cualquiera. Un parser devuelve `null` si el texto no es válido; con
+`withDefault`, el hook devuelve el valor por defecto en su lugar (y el tipo deja de incluir `null`).
+Es validación gratis, pero no sustituye a validar en el servidor lo que el servidor use.
+
+<Pregunta id="nuqs-valor-invalido" />
+
+### Qué se escribe y cómo
+
+El setter acepta un valor, una función `(actual) => nuevo`, o `null` para quitar la clave. Por defecto,
+nuqs no escribe en la URL el valor por defecto (opción `clearOnDefault`, activa desde nuqs 2), así que
+la URL limpia es `/tienda` y no `/tienda?page=1&orden=nombre`:
+
+<Pregunta id="nuqs-limpiar-por-defecto" />
+
+<AntesDeSeguir>
+
+Un modelo con `URLSearchParams` de lo que hace nuqs al escribir. ¿Qué imprime?
+
+```js
+const porDefecto = { page: 1 };
+
+function aUrl(estado, actual = "") {
+  const p = new URLSearchParams(actual);
+  for (const [k, v] of Object.entries(estado)) {
+    if (v === null || v === porDefecto[k]) p.delete(k);
+    else p.set(k, String(v));
+  }
+  const s = p.toString();
+  return s ? "?" + s : "";
+}
+
+console.log(JSON.stringify(aUrl({ page: 2 }, "talla=42")));
+console.log(JSON.stringify(aUrl({ page: 1 }, "talla=42&page=2")));
+```
+
+<Respuesta>
+
+```
+"?talla=42&page=2"
+"?talla=42"
+```
+
+El resto de parámetros se conserva; el valor por defecto desaparece de la URL.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="nuqs-modelo-url" />
+
+Para varios parámetros a la vez existe `useQueryStates`, que recibe un objeto de parsers y te deja leer y cambiar
+varios parámetros a la vez.
+
+### El historial y el servidor
+
+Dos opciones resuelven los otros síntomas del ticket. Por defecto, cada cambio **reemplaza** la entrada
+actual del historial (`history: "replace"`); si quieres que Atrás recorra las páginas, usa
+`history: "push"`.
+
+<Pregunta id="nuqs-historial" />
+
+Y por defecto los cambios son **superficiales** (`shallow: true`): la URL cambia en el cliente y no
+se pide nada al servidor. En Next.js, la página recibe `searchParams` como **promesa** (hay que
+esperarla con `await` o `use`) y leerla hace la página dinámica. Si un Server Component depende de esos
+filtros, el cliente debe actualizar con `shallow: false`.
+
+<Pregunta id="nuqs-shallow-servidor" />
+
+<Callout type="cuidado">
+
+La comprobación de esta lección con nuqs se hizo con su adaptador de pruebas, no con un servidor Next
+real: lo que se dice de `shallow` y del servidor está tomado de la documentación de nuqs y de la de
+Next.js incluida en el proyecto.
+
+</Callout>
+
+<Profundiza titulo="Leer los mismos parámetros en el servidor">
+
+nuqs ofrece `createLoader`, que recibe un objeto de parsers y devuelve una función que convierte los
+`searchParams` (también una promesa) en estado tipado, y `createSearchParamsCache` para leerlos en
+Server Components anidados. Así el servidor y el cliente comparten los mismos parsers. Ninguno valida
+datos por ti más allá de lo que haga el parser.
+
+</Profundiza>
+
+---
+
+## Avisar solo si cambió
+
+Un detalle del corcho que explica por qué los derivados son baratos: "cambió" significa **cambió el valor**, no "se escribió algo". Un derivado de Jotai solo avisa a quien lo mira si su resultado cambia por `Object.is`.
+
+<AntesDeSeguir>
+
+Un derivado "es par" sobre una secuencia de escrituras. ¿Cuántas veces y con qué valores avisa?
+
+```js
+let ultimo = false;
+const avisos = [];
+for (const n of [1, 3, 4, 6, 7]) {
+  const par = n % 2 === 0;
+  if (!Object.is(par, ultimo)) {
+    ultimo = par;
+    avisos.push(par);
+  }
+}
+console.log(avisos.join(","));
+```
+
+<Respuesta>
+
+```
+true,false
+```
+
+Cambia de impar a par en 4 y de par a impar en 7; en 3 y 6 el valor derivado es el mismo, así que
+nadie recibe un aviso.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+## El caso, resuelto
+
+Con el ticket #1342:
+
+1. **¿Qué es un átomo?** Una casilla rotulada, no su contenido: el valor vive en un store (por defecto
+   o el de un `<Provider>`). Un derivado se calcula al leerlo y se recalcula cuando cambia una dependencia.
+2. **¿Cuándo se re-renderiza un componente?** Con `useAtomValue`/`useAtom`, cuando cambia el valor.
+   Con `useSetAtom`, nunca por cambios del átomo. El botón del carrito del menú solo escribe.
+3. **¿Qué va en la URL?** Talla, orden y página: sobreviven a la recarga, se comparten y los recorre
+   Atrás. El panel del carrito rápido, en un átomo.
+4. **¿Cómo se lee con tipos?** `useQueryState` con parsers: `parseAsInteger.withDefault(1)` da un
+   `number`, un literal inválido da `null`, y `history: "push"` hace que Atrás recorra las páginas.
+
+## Práctica
+
+Cuatro ejercicios: dos para el corcho y dos para el sobre. Todos modelan la librería con código propio
+(en el sandbox del curso no están Jotai ni nuqs), así que lo que practicas es **el mecanismo**.
+
+Primero, el corcho: átomos primitivos, derivados con caché, de escritura y un store con suscripciones.
+
+<Ejercicio id="jotai-mini-atomos" />
+
+Después, la conexión con React: los hooks de lectura y de escritura sobre ese store con `useSyncExternalStore`.
+
+<Ejercicio id="jotai-hooks-suscripcion" />
+
+Ahora el sobre: el tipo del estado según el parser (con y sin valor por defecto), comprobado por el compilador.
+
+<Ejercicio id="nuqs-estado-tipado" />
+
+Y por último, leer y escribir search params con parsers, valores por defecto y `clearOnDefault`.
+
+<Ejercicio id="nuqs-leer-y-escribir" />
+
+## Lo que ahora puedes explicar
+
+Sabes distinguir **dónde vive** cada pieza de estado: en el árbol de componentes, en un store
+(corcho) o en la URL (sobre), y qué se pierde o se gana con cada una. Sabes que un átomo es una
+descripción y que el store guarda los valores, que los hooks se suscriben o no según lo que usen, y
+que los search params son strings sin garantías que un parser tipa y valida.
+
+Queda un tipo de estado que ni el corcho ni el sobre modelan bien: los **flujos con pasos y reglas**
+(un asistente de pago, un pedido que pasa de pendiente a enviado). Para eso existen las máquinas de
+estado, el siguiente tema.

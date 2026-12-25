@@ -1,0 +1,219 @@
+## Un ticket que dice "a veces veo al usuario anterior"
+
+El panel de administración de una tienda tiene un perfil de cliente con tres piezas: una cabecera con el nombre, una barra lateral con el plan contratado y un panel de ajustes. Los tres componentes necesitan el cliente actual y los tres lo cargan igual:
+
+```tsx
+function Cabecera({ id }: { id: number }) {
+  const [cliente, setCliente] = useState<Cliente | null>(null);
+  useEffect(() => {
+    fetch("/api/clientes/" + id)
+      .then((r) => r.json())
+      .then(setCliente);
+  }, [id]);
+  return <h1>{cliente?.nombre ?? "Cargando…"}</h1>;
+}
+```
+
+Llega este ticket:
+
+> **#1208 — "Al cambiar de cliente a veces veo los datos del anterior, y el panel hace muchas peticiones".** Si navego rápido entre clientes, la cabecera a veces muestra el nombre de uno y los ajustes los de otro. En la pestaña de red salen tres peticiones idénticas a `/api/clientes/7` cada vez que entro, y si vuelvo al cliente 3 que acabo de ver, tengo que esperar otra vez el "Cargando…". Y cuando el servidor falla, la cabecera se queda en "Cargando…" para siempre.
+
+Aquí no hay un bug aislado, sino varios síntomas de una misma carencia. Esta lección va a responder cuatro preguntas:
+
+1. ¿Qué clase de dato es este y por qué `useState` + `useEffect` se queda corto con él?
+2. ¿Qué hace `useQuery` y qué es una *query key*?
+3. ¿Qué significan exactamente `pending`, `fetching`, `isLoading` y `error`?
+4. ¿Qué ocurre cuando el servidor falla, o cuando la respuesta no es lo que esperábamos?
+
+---
+
+## Dos tipos de estado
+
+Hasta ahora has usado `useState` para cosas como "el menú está abierto" o "lo que hay escrito en el buscador". Ese estado nace en el navegador, vive en el navegador y solo tú lo cambias. Los datos de un cliente no son así. La propia documentación de TanStack Query lo describe con cuatro rasgos: el **estado del servidor** (*server state*) se guarda remotamente en un sitio que quizá no controlas, requiere APIs asíncronas para leerlo y modificarlo, implica una propiedad compartida (otras personas pueden cambiarlo sin que lo sepas) y puede quedarse **desfasado** en tu aplicación si no tienes cuidado.
+
+<Pregunta id="query-estado-servidor" />
+
+La palabra clave es *copia*. En tu navegador nunca tienes el dato, tienes **una fotografía** del dato que el servidor tenía en cierto momento. Para el resto de la lección usaremos esa imagen: la caché es un **álbum de fotos** donde cada foto lleva una etiqueta (la clave) y una fecha (cuándo se hizo). Una foto puede estar muy bien o puede estar desfasada, pero sigue siendo una foto: la verdad está en el servidor.
+
+Con esa imagen, el ticket se lee de otra forma:
+
+- Tres componentes, tres fotos idénticas hechas a la vez: nadie sabe que las otras dos ya están en camino.
+- Al volver al cliente 3, la foto que acabas de hacer **se tiró** (el estado local se perdió) y hay que hacerla otra vez.
+- El servidor falla y nadie se enteró, porque nunca modelamos que el fallo existe.
+
+### Lo que `useEffect` no te da
+
+Ya viste en la lección sobre efectos que cargar datos en un efecto exige limpieza para evitar condiciones de carrera. Pero incluso con la limpieza bien hecha, falta mucho. TanStack Query (antes llamada React Query) enumera, entre los problemas del estado del servidor, el almacenamiento en caché, la deduplicación de peticiones, las actualizaciones en segundo plano, saber cuándo un dato está desfasado y la gestión de memoria. Un `useEffect` con un `fetch` no resuelve ninguno de ellos: cada componente trabaja solo.
+
+<Pregunta id="query-tres-componentes" />
+
+<AntesDeSeguir>
+
+Vamos a ver la idea más pequeña posible de la solución, en JavaScript puro. Un mapa de peticiones en curso indexado por clave, y tres llamadas seguidas. ¿Cuántas peticiones se crean y cuáles de las promesas devueltas son la misma?
+
+```js
+const enCurso = new Map();
+function cargar(clave) {
+  if (!enCurso.has(clave)) {
+    enCurso.set(clave, new Promise((ok) => setTimeout(() => ok("datos de " + clave), 10)));
+  }
+  return enCurso.get(clave);
+}
+const a = cargar("yo");
+const b = cargar("yo");
+const c = cargar("otro");
+```
+
+<Respuesta>
+
+Dos peticiones: `a` y `b` son **la misma promesa** (la segunda llamada la encuentra en el mapa) y `c` es otra distinta. Eso es el corazón de una caché de datos remotos: la clave identifica el dato y todos los que lo piden se cuelgan de la misma petición. La pregunta de abajo lo ejecuta de verdad.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="query-predecir-comparte-promesa" />
+
+El primer ejercicio es esta misma caché, con las reglas que le faltaban: qué pasa cuando la petición termina y qué pasa cuando falla.
+
+<Ejercicio id="query-ej-cache-de-peticiones" />
+
+<Callout type="clave">
+
+Los datos remotos no son tuyos: son una copia que alguien más puede cambiar. Una copia compartida necesita **dueño único** (la caché), **identidad** (la clave) y **fecha** (para saber si está desfasada). `useState` no tiene ninguna de las tres cosas.
+
+</Callout>
+
+---
+
+## useQuery: pedir una foto con etiqueta
+
+TanStack Query instala una caché en un `QueryClient` y la ofrece a toda la aplicación con un proveedor. Su instalación es `npm i @tanstack/react-query` y la versión 5 requiere React 18 o superior (aquí usamos la v5; la API cambió de nombre en algunas cosas respecto a la v4, como `cacheTime`, ahora `gcTime`, y el estado `loading`, ahora `pending`):
+
+```tsx
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+
+const queryClient = new QueryClient();
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <Perfil id={7} />
+    </QueryClientProvider>
+  );
+}
+
+function Cabecera({ id }: { id: number }) {
+  const { status, data, error } = useQuery({
+    queryKey: ["cliente", id],
+    queryFn: () => pedirCliente(id),
+  });
+
+  if (status === "pending") return <h1>Cargando…</h1>;
+  if (status === "error") return <h1>Error: {error.message}</h1>;
+  return <h1>{data.nombre}</h1>;
+}
+```
+
+`useQuery` recibe un objeto con dos cosas imprescindibles. La **`queryKey`** es la etiqueta de la foto: un array que identifica el dato. La **`queryFn`** es la función que va a hacerla: devuelve una promesa con los datos. Las otras dos piezas, `status` y `data`, son lo que ves en la pantalla.
+
+### La clave es la identidad y la dependencia
+
+La clave tiene dos trabajos a la vez. Es la **identidad**: dos componentes con la misma clave comparten la misma entrada de la caché (y por tanto la misma petición). Y es la **dependencia**: cuando cambia, `useQuery` trabaja con otra entrada (y la pide si no la tiene). Por eso la regla de la documentación es que toda variable de la que dependa la `queryFn` tiene que estar en la clave.
+
+<Pregunta id="query-clave-sin-variable" />
+
+La clave se compara por contenido, no por identidad: se serializa de forma determinista. El orden de las propiedades de un objeto no cambia la consulta, el orden de los elementos de un array sí. Las claves deben ser un array en el nivel superior y serializables con `JSON.stringify`.
+
+<AntesDeSeguir>
+
+¿Son la misma consulta `["tareas", { estado: "hechas", pagina: 1 }]` y `["tareas", { pagina: 1, estado: "hechas" }]`? ¿Y `["tareas", "hechas", 1]` frente a `["tareas", 1, "hechas"]`?
+
+<Respuesta>
+
+La primera pareja sí es la misma consulta: las propiedades de un objeto se ordenan al calcular el hash. La segunda pareja son consultas distintas: dentro de un array, la posición importa. Lo comprobamos con la librería real y con una simulación (pregunta siguiente).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="query-predecir-hash" />
+
+<Ejercicio id="query-ej-hash-de-clave" />
+
+### Volver a una foto que ya hiciste
+
+Aquí está la respuesta a la segunda queja del ticket. Con la caché, volver al cliente 3 no empieza de cero.
+
+<Pregunta id="query-volver-a-clave" />
+
+Esto funciona porque la foto se **conserva** aunque ya nadie la mire, durante un tiempo (la lección siguiente cuenta cuánto y por qué), y porque por defecto la librería considera que cualquier foto está algo vieja y la **rehace en segundo plano** mientras te enseña la anterior.
+
+---
+
+## Los estados: pending, fetching, error
+
+`useQuery` devuelve dos ejes distintos, y mezclarlos es el error más común:
+
+- **`status`** describe **los datos**: `pending` (todavía no hay), `error` (falló) o `success` (hay).
+- **`fetchStatus`** describe **la `queryFn`**: `fetching` (se está ejecutando), `paused` (querría ejecutarse pero está pausada, por ejemplo sin red) o `idle` (no hace nada).
+
+Una consulta con datos y sin hacer nada es `success`/`idle`. Una consulta con datos que se revalida es `success`/`fetching`. Una consulta sin datos que está pidiéndolos es `pending`/`fetching`. Y una consulta sin datos que no se está pidiendo (por ejemplo, con `enabled: false`) es `pending`/`idle`.
+
+Los booleanos derivados siguen esa lógica. `isPending` y `isError` y `isSuccess` son atajos de `status`. `isFetching` es true siempre que la `queryFn` se ejecuta, incluida una revalidación. Y `isLoading` es `isFetching && isPending`: solo la **primera carga**, cuando aún no hay nada que enseñar.
+
+<Pregunta id="query-enabled-false" />
+
+<Pregunta id="query-isloading-segundo-plano" />
+
+<Callout type="nota">
+
+Para una pantalla de carga inicial, mira `isPending` (o `status`). Para un indicador discreto de "actualizando…" sobre datos que ya se ven, mira `isFetching`. Para un hijo que solo debe pedir datos a veces, usa `enabled`, y recuerda que entonces `isPending` puede ser true sin que se esté pidiendo nada.
+
+</Callout>
+
+### Cuando el servidor falla
+
+La última queja del ticket: la cabecera se quedaba en "Cargando…" porque el `useState` solo conocía dos mundos, sin datos y con datos. Una consulta tiene un tercer estado, `error`, y se rige por una regla que sorprende al principio: una consulta solo falla si su función **lanza** o devuelve una promesa **rechazada**.
+
+<Pregunta id="query-fetch-no-lanza" />
+
+Si el estado es de error, la librería no se rinde a la primera: reintenta. Por defecto, una consulta fallida se reintenta 3 veces con una espera exponencial antes de mostrar el error, y todo ese tiempo `status` sigue en `pending`.
+
+<Pregunta id="query-reintentos-por-defecto" />
+
+<Profundiza titulo="Qué comprueba el tipo y qué no">
+
+`useQuery<Cliente>(…)` o una `queryFn` que devuelve `Promise<Cliente>` dan tipo a `data`, pero ese tipo se borra al compilar. Si `queryFn` termina en `res.json()`, el compilador ve `any` (`Response.json()` está declarado como `Promise<any>`), y a `any` se le puede asignar cualquier cosa. Ni TypeScript ni la librería validan que el servidor devuelva la forma prometida; si hace falta esa garantía, se valida dentro de la `queryFn`.
+
+</Profundiza>
+
+<Pregunta id="query-tipo-no-valida" />
+
+El resultado de una consulta es, en la práctica, una **unión discriminada** por `status`: cuando es `success`, `data` es del tipo prometido; mientras es `pending`, no existe. Es justo lo que te hace falta tipar a mano en el siguiente ejercicio (las firmas reales de TanStack Query son más ricas, y aquí se simplifican a tres variantes).
+
+<Ejercicio id="query-ej-tipo-resultado" />
+
+---
+
+## El caso, resuelto
+
+Volvamos al ticket #1208.
+
+1. **¿Qué clase de dato es?** Estado del servidor: una copia desfasada con el tiempo de algo que no es tuyo. Hace falta una caché con dueño único.
+2. **Datos del cliente anterior:** la clave `["cliente", id]` hace que cada cliente tenga su propia entrada en la caché: cuando `id` cambia, `useQuery` trabaja con otra clave y no se mezclan. Una clave que olvida `id` produciría el síntoma contrario: nunca se vuelve a pedir.
+3. **Tres peticiones iguales:** los tres componentes comparten clave, y la petición en curso es una sola.
+4. **Esperar al volver:** al volver al cliente 3 la foto sigue en el álbum y se enseña al instante mientras se revalida.
+5. **Servidor caído:** la consulta pasa a `error` tras los reintentos, y la interfaz tiene dónde pintarlo. Mientras el `fetch` no lance en un 500, eso sí, la librería lo trata como éxito: la `queryFn` tiene que comprobar `res.ok`.
+
+Para terminar, construye por dentro lo que acabas de usar: un `useQuery` mínimo con la clave como dependencia y sin condiciones de carrera.
+
+<Ejercicio id="query-ej-usequery-minimo" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora distingues el estado del servidor del estado de la interfaz y sabes por qué el primero pide una caché: es una copia que otros pueden cambiar. Sabes leer una consulta como una pareja de etiqueta (la clave, que es identidad y dependencia) y función, interpretar los dos ejes `status` y `fetchStatus`, y explicar por qué un 500 no es un error para `fetch` y por qué los reintentos retrasan la aparición del error.
+
+Te queda una pregunta que esta lección dejó abierta: la foto del álbum se rehace "por defecto" al volver, pero ¿cuándo exactamente se considera vieja, cuánto tiempo se guarda cuando nadie la mira y cómo se actualiza cuando **tú** cambias algo en el servidor? Es la siguiente lección: **caché y mutaciones**.
