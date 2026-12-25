@@ -119,7 +119,7 @@ export function toastActions(props: ToastProps): string[] {
 `,
   },
   hints: [
-    "Cada variante lleva su `tone` como tipo literal. Para prohibir una propiedad en una variante, decláraala opcional con tipo `never` (`onRetry?: never`).",
+    "Cada variante lleva su `tone` como tipo literal. Para prohibir una propiedad en una variante, declárala opcional con tipo `never` (`onRetry?: never`).",
     "Si no escribes `onRetry?: never` en las otras variantes, un objeto que llega por una variable con `onRetry` sí se acepta, y desestructurar `onRetry` da TS2339.",
     "En `toastActions` basta con `props.tone === \"error\"` y `props.tone === \"success\"`: dentro de cada rama el compilador ya conoce las propiedades.",
   ],
@@ -475,6 +475,8 @@ test("escribir: un entero se aplica acotado y el resto se ignora", async () => {
   await view.type(INPUT, "7");
   expect(view.value(INPUT)).toBe("7");
   await view.type(INPUT, "abc");
+  expect(view.value(INPUT)).toBe("7");
+  await view.type(INPUT, "");
   expect(view.value(INPUT)).toBe("7");
   await view.type(INPUT, "2.5");
   expect(view.value(INPUT)).toBe("7");

@@ -37,10 +37,10 @@ La propuesta del PR ya tiene once props. Cuatro preguntas que esta lección va a
 
 La documentación de React describe tres formas de que un componente padre y sus hijos cooperen: exponer
 varios componentes (`RowList` y `Row`), aceptar un array de objetos (como esta API de pestañas) o llamar a una
-*render prop*. Del array de objetos dice que, al ser un array normal, el componente puede usar datos de cada elemento (su
-ejemplo es justamente un `TabSwitcher` con `header` y `content`); pero cada vez que el consumidor quiere
-controlar algo del marcado, el array obliga a añadir una prop. En cambio, con varios componentes, el consumidor escribe el marcado que quiere
-y el padre solo coordina.
+*render prop*. Del array de objetos dice que permite asociar datos extra a cada elemento (su ejemplo es justamente un
+`TabSwitcher` con `header` y `content`). El inconveniente lo ponemos nosotros: cada vez que el consumidor
+quiere controlar algo del marcado, el array obliga a añadir una prop. En cambio, con varios componentes, el
+consumidor escribe el marcado que quiere y el padre solo coordina.
 
 HTML ya funciona así: un `select` con sus `option`, una `ul` con sus `li`, un `details` con su `summary`. Las
 piezas no se pasan nada por atributos; el navegador las relaciona por su posición. Los *compound components*
@@ -177,9 +177,9 @@ motivo ajeno (por ejemplo, un estado de hover propio) pero `selected` no cambia,
 
 Sí: el objeto es nuevo en cada render, y React compara el valor anterior y el nuevo con `Object.is` para
 decidir si re-renderiza a los consumidores. Con `useMemo` para el valor, el consumidor no se re-renderiza.
-(Comprobado con React 19.3: un `Tab` que cuenta sus renders pasa de 1 re-render por cada cambio del estado
-ajeno a 0 con el valor memoizado.) La propia documentación añade que, en aplicaciones pequeñas, esta
-optimización normalmente no hace falta.
+(Comprobado con React 19.3, con los `children` de `Tabs` llegando desde fuera: un `Tab` que cuenta sus renders pasa
+de 1 re-render por cada cambio del estado ajeno a 0 con el valor memoizado.) La documentación de `useContext` dice que en aplicaciones pequeñas esto no es un
+problema y presenta el `useMemo` como una optimización de rendimiento.
 
 </Respuesta>
 
@@ -416,6 +416,6 @@ Del lado headless, sabes separar el comportamiento (estado, teclado, foco, atrib
 devuelve prop getters, probar la lógica de teclado como función pura y reutilizar el mismo hook en dos
 presentaciones. Y conoces lo mínimo de accesibilidad del patrón de pestañas, y también lo que queda fuera.
 
-Te quedan dos patrones del mismo módulo: los que verás en código antiguo (render props y HOCs, que ya conoces
-de nombre por la página de `Children`) y la unión de todo en un **design system**, donde compound, headless,
+Te quedan dos patrones del mismo módulo: los que verás en código antiguo (render props, que ya viste en la página de
+`Children` como alternativa, y HOCs) y la unión de todo en un **design system**, donde compound, headless,
 variantes y tokens trabajan juntos.

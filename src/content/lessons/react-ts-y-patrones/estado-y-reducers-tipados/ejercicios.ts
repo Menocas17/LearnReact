@@ -2,7 +2,10 @@ import type { ExerciseDef } from "@/content/types";
 
 /** Tipos mínimos de `react` para los tests de tipos (en el sandbox no hay @types/react). */
 const MINI_REACT = `declare module "react" {
-  export function useState<S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void];
+  export type SetStateAction<S> = S | ((prev: S) => S);
+  export type Dispatch<A> = (value: A) => void;
+  export function useState<S>(initial: S | (() => S)): [S, Dispatch<SetStateAction<S>>];
+  export function useCallback<F extends (...args: never[]) => unknown>(callback: F, deps: readonly unknown[]): F;
 }
 `;
 
@@ -355,7 +358,7 @@ export const useLocalStorageGenerico: ExerciseDef = {
 - El par debe ser una **tupla** (no un array de unión): desestructurar debe dar \`T\` y el setter con sus tipos propios.
 - Sin \`any\`. \`Almacen\` ya está declarado (en el navegador sería \`localStorage\`; aquí se recibe por parámetro para poder probarlo).
 
-La lógica ya funciona; solo hay que tiparla. Simplificación: en el sandbox no hay \`@types/react\`, así que los tests de tipos usan una declaración mínima de \`useState\`; el hook real que ejecutan los tests es el de React 19.`,
+La lógica ya funciona; solo hay que tiparla. Simplificación: en el sandbox no hay \`@types/react\`, así que los tests de tipos usan una declaración mínima de \`useState\`, \`useCallback\`, \`Dispatch\` y \`SetStateAction\`; el hook real que ejecutan los tests es el de React 19.`,
   starter: {
     "/use-local-storage.ts": `import { useState } from "react";
 

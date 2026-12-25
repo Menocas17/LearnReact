@@ -66,7 +66,7 @@ export const preguntas: readonly Question[] = [
     concepts: ["ui.radix-shadcn"],
     difficulty: "trampa",
     prompt:
-      "Esta función copia la lógica con la que `Slot` (el mecanismo de `asChild`) fusiona las props del primitivo con las del hijo. ¿Qué imprime?",
+      "Esta función es una versión simplificada de la lógica con la que `Slot` (el mecanismo de `asChild`) fusiona las props del primitivo con las del hijo (la real también concatena `aria-describedby` y devuelve el resultado del manejador del hijo). ¿Qué imprime?",
     code: code("js", `
 function mergeProps(slotProps, childProps) {
   const merged = { ...childProps };
@@ -104,7 +104,7 @@ console.log(log.join(","));
     ),
     correct: "b",
     explanation:
-      "Es la misma lógica que el `mergeProps` de `@radix-ui/react-slot` (1.5.4): las clases se concatenan (primero las del Slot), los estilos se mezclan con el hijo ganando en los conflictos (`color` queda en azul y `margin` se conserva), los manejadores `on*` se encadenan (primero el del hijo y luego el del Slot) y cualquier otra prop, como `title`, la gana el hijo. Por eso un `className` pasado a un primitivo con `asChild` no pisa el del hijo: se suma.",
+      "Sigue la lógica del `mergeProps` de `@radix-ui/react-slot` (1.5.4), con las simplificaciones indicadas: las clases se concatenan (primero las del Slot), los estilos se mezclan con el hijo ganando en los conflictos (`color` queda en azul y `margin` se conserva), los manejadores `on*` se encadenan (primero el del hijo y luego el del Slot) y cualquier otra prop, como `title`, la gana el hijo. Por eso un `className` pasado a un primitivo con `asChild` no pisa el del hijo: se suma.",
   },
   {
     id: "ui-radix-trigger-cerrado",
@@ -176,7 +176,7 @@ clsx("a", 0, NaN, true, 1, { b: "x", c: 0, d: [] }, ["e", null, ["f"]], "");
     ),
     correct: "b",
     explanation:
-      "El orden de las clases dentro del atributo `class` no cuenta en CSS; cuenta el orden de las reglas en la hoja de estilos (con la misma especificidad, la regla posterior gana). Compilando Tailwind 4.3.3, `.px-2` se emite antes que `.px-3`, así que `px-3` gana aunque `px-2` esté al final de la cadena. Es justo lo que documenta `tailwind-merge`: \"el orden de las clases en la cadena no importa en absoluto\", por eso hay que eliminar la clase en conflicto en vez de confiar en el orden.",
+      "El orden de las clases dentro del atributo `class` no cuenta en CSS; cuenta el orden de las reglas en la hoja de estilos (con la misma especificidad, la regla posterior gana). Compilando Tailwind 4.3.3, `.px-2` se emite antes que `.px-3`, así que `px-3` gana aunque `px-2` esté al final de la cadena. Es justo lo que documenta `tailwind-merge`: \"The order of the classes in the `className` string doesn't matter at all\", por eso hay que eliminar la clase en conflicto en vez de confiar en el orden.",
   },
   {
     id: "ui-cva-null-undefined",

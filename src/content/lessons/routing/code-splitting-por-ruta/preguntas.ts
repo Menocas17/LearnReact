@@ -117,7 +117,7 @@ function Editor() {
     ),
     correct: "a",
     explanation:
-      "Cada ejecución de `Editor` crea un objeto `lazy` nuevo y la caché vive en ese objeto, así que `load` se llama otra vez en cada render del padre (medido: 1 llamada tras montar y 2 tras el re-render). La documentación de React lo prohíbe expresamente («declara los componentes lazy fuera de tus componentes, a nivel de módulo») y avisa de que provoca el reinicio del estado en cada re-render. En mi prueba con linkedom y `act` el estado del hijo sobrevivió porque `import()` devolvía la misma función de componente, pero el patrón sigue siendo incorrecto: repite la carga y, con un chunk lento, puede volver a suspender.",
+      "Cada ejecución de `Editor` crea un objeto `lazy` nuevo y la caché vive en ese objeto, así que `load` se llama otra vez en cada render del padre (medido: 1 llamada tras montar y 2 tras el re-render). La documentación de React lo prohíbe expresamente (paráfrasis: declara siempre los componentes lazy en el nivel superior del módulo) y avisa de que provoca el reinicio del estado en cada re-render. En mi prueba con linkedom y `act` el estado del hijo sobrevivió porque `import()` devolvía la misma función de componente, pero el patrón sigue siendo incorrecto: repite la carga y, con un chunk lento, puede volver a suspender.",
   },
   {
     id: "cs-un-suspense-o-varios",
@@ -191,7 +191,7 @@ function Editor() {
     ),
     correct: "d",
     explanation:
-      "Está en la documentación de Next 16.4.6 incluida en `node_modules/next/dist/docs`: la guía de lazy loading define `next/dynamic` como «un compuesto de `React.lazy()` y Suspense» y aclara que el lazy loading se aplica a Client Components porque los Server Components ya se dividen automáticamente (la lista de producción habla de división por segmentos de ruta); `ssr: false` no se admite en Server Components; y la referencia de `<Link>` dice que el prefetching solo está activado en producción. Aquí el reparto es: React pone `lazy` y Suspense; Next pone la división por rutas y el prefetch.",
+      "Está en la documentación de Next 16.4.6 incluida en `node_modules/next/dist/docs`: la guía de lazy loading define `next/dynamic` como «un compuesto de `React.lazy()` y Suspense» (traducción nuestra de «a composite of») y aclara que el lazy loading se aplica a Client Components porque los Server Components ya se dividen automáticamente (la lista de producción habla de división por segmentos de ruta); `ssr: false` no se admite en Server Components; y la referencia de `<Link>` dice que el prefetching solo está activado en producción. Aquí el reparto es: React pone `lazy` y Suspense; Next pone la división por rutas y el prefetch.",
   },
   {
     id: "cs-vite-despliegue-hash",
@@ -208,7 +208,7 @@ function Editor() {
     ),
     correct: "a",
     explanation:
-      "Los nombres de los chunks incluyen un hash del contenido: dos builds de mi proyecto de prueba con código distinto produjeron `Informes-6VENGoTJ.js` y `Informes-D3ZIKbcX.js`. La pestaña antigua sigue apuntando al nombre antiguo. La guía de build de Vite documenta el evento `vite:preloadError` (con `event.preventDefault()` no se lanza el error) y recomienda `Cache-Control: no-cache` en el HTML para que no referencie assets antiguos. `vite:preloadError` es de Vite, no de React ni del estándar; y `prefetch` es una prop de `<Link>` de Next, no de Vite.",
+      "Los nombres de los chunks incluyen un hash del contenido: dos builds de mi proyecto de prueba con código distinto produjeron `Informes-CfzbzQhW.js` y `Informes-pQrx3uas.js`. La pestaña antigua sigue apuntando al nombre antiguo. La guía de build de Vite documenta el evento `vite:preloadError` (con `event.preventDefault()` no se lanza el error) y recomienda `Cache-Control: no-cache` en el HTML para que no referencie assets antiguos. `vite:preloadError` es de Vite, no de React ni del estándar; y `prefetch` es una prop de `<Link>` de Next, no de Vite.",
   },
   {
     id: "cs-precarga-orden",

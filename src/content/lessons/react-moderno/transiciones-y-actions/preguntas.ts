@@ -241,7 +241,7 @@ function ir(nombre) {
     ),
     correct: "d",
     explanation:
-      "`startTransition` ejecuta la función de inmediato y marca como transición solo las actualizaciones que ocurren mientras se ejecuta; la documentación dice que las de un `setTimeout` no lo son. Comprobado con React 19.3: la actualización diferida al temporizador es urgente y el `Suspense` muestra «Cargando panel...». La solución que propone la documentación es llamar a `startTransition` dentro del callback del temporizador.",
+      "`startTransition` ejecuta la función de inmediato y marca como transición solo las actualizaciones que ocurren mientras se ejecuta; la documentación dice que las de un `setTimeout` no lo son. Comprobado con React 19.3: la actualización diferida al temporizador es urgente y el `Suspense` muestra «Cargando panel...». La documentación no da un remedio para este caso; la salida natural es llamar a `startTransition` dentro del callback del temporizador (o evitar el temporizador).",
   },
   {
     id: "trans-error-en-accion-async",

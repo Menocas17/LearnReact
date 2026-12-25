@@ -29,7 +29,7 @@ sumar(100);
     options: opts("1\n10\n100", "100\n110\n111", "1\n11\n111", "111\n111\n111"),
     correct: "c",
     explanation:
-      "Cada llamada espera a la anterior y recibe su resultado como `previo`: 0 + 1 = 1, luego 1 + 10 = 11 y luego 11 + 100 = 111. Si cada reductor viera siempre el estado inicial saldría `1, 10, 100`, y si se ejecutaran en paralelo sin cola no habría un `previo` fiable. Es la garantía que ofrece `useActionState` y que `useTransition` por sí solo no da: la referencia de `useTransition` avisa de que las Actions de una transición no garantizan el orden de ejecución.",
+      "Cada llamada espera a la anterior y recibe su resultado como `previo`: 0 + 1 = 1, luego 1 + 10 = 11 y luego 11 + 100 = 111. Si cada reductor viera siempre el estado inicial saldría `1, 10, 100`, y si se ejecutaran en paralelo sin cola no habría un `previo` fiable. Es la garantía que ofrece `useActionState` y que `useTransition` por sí solo no da: la referencia de `useTransition` avisa de que, con Actions lanzadas por separado, las peticiones pueden terminar en otro orden y React no sabe cuál era el pretendido.",
   },
   {
     id: "uas-argumentos-reductor",
@@ -214,7 +214,7 @@ return (
     ),
     correct: "d",
     explanation:
-      "La referencia de `<form>` dice que, cuando una función pasada a `action` termina sin lanzar, React resetea los campos no controlados, y que «devolver un error de validación en lugar de lanzarlo también dispara este reset». La receta de la doc es devolver lo enviado en el estado (`{ error, texto }`) y pintar `defaultValue={estado.texto}`. En la prueba con React 19.3 se comprobó que React llama a `form.reset()` tras una Action que devuelve un error; que el reset deje vacíos los campos sin `defaultValue` es el comportamiento del navegador (el sandbox de la plataforma no implementa `reset`).",
+      "La referencia de `<form>` dice que, cuando una función pasada a `action` termina sin lanzar, React resetea los campos no controlados, y, en su sección de problemas frecuentes, que devolver un error de validación en lugar de lanzarlo también dispara ese reset (en inglés: «Returning a validation error instead of throwing also triggers this reset»). La receta de la doc es devolver lo enviado en el estado (`{ error, texto }`) y pintar `defaultValue={estado.texto}`. En la prueba con React 19.3 se comprobó que React llama a `form.reset()` tras una Action que devuelve un error; que el reset deje vacíos los campos sin `defaultValue` es el comportamiento del navegador (el sandbox de la plataforma no implementa `reset`).",
   },
   {
     id: "opt-reversion-simulada",
@@ -342,6 +342,6 @@ startTransition(async () => {
     ),
     correct: "b",
     explanation:
-      "Con reductor, si el valor base cambia mientras la Action está pendiente, React vuelve a ejecutar el reductor con el valor nuevo (la doc: «si `items` cambia mientras la Action está pendiente, React re-ejecuta tu reductor»), así que la capa se apoya en `a,z`. Al terminar la Action desaparece la capa y se ve el valor real, `a,z`: `b*` nunca llegó al estado. Comprobado con React 19.3 (`a,b*` → `a,z,b*` → `a,z`). Esta es la ventaja del reductor frente a un updater que solo vería el estado del inicio de la transición.",
+      "Con reductor, si el valor base cambia mientras la Action está pendiente, React vuelve a ejecutar el reductor con el valor nuevo (la doc, en paráfrasis: si `items` cambia mientras la Action está pendiente, React vuelve a ejecutar tu reductor con el valor nuevo), así que la capa se apoya en `a,z`. Al terminar la Action desaparece la capa y se ve el valor real, `a,z`: `b*` nunca llegó al estado. Comprobado con React 19.3 (`a,b*` → `a,z,b*` → `a,z`). Esta es la ventaja del reductor frente a un updater que solo vería el estado del inicio de la transición.",
   },
 ];

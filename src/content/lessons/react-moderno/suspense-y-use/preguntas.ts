@@ -158,7 +158,7 @@ function Ficha() {
     ),
     correct: "b",
     explanation:
-      "React no guarda nada de un componente que suspende antes de montarse: cuando la promesa se resuelve, vuelve a ejecutar `Ficha` desde cero, y ese render crea OTRA promesa pendiente. Comprobado con React 19.3: tras muchos reintentos el DOM sigue mostrando el fallback y no se lanza ningún error. La documentación de `use` exige promesas estables entre renders: de una caché, de un framework, o creadas fuera del render (en un manejador, en un loader o en un Server Component).",
+      "React no guarda nada de un componente que suspende antes de montarse: cuando la promesa se resuelve, vuelve a ejecutar `Ficha` desde cero, y ese render crea OTRA promesa pendiente. Comprobado con React 19.3: tras 1,5 s y varios reintentos el DOM sigue mostrando el fallback y no se lanza ningún error. La documentación de `use` exige promesas estables entre renders: de una caché, de un framework, o creadas fuera del render (en un manejador, en un loader o en un Server Component).",
   },
   {
     id: "use-dentro-de-try-catch",
@@ -291,7 +291,7 @@ function Ficha() {
     ),
     correct: "c",
     explanation:
-      "La referencia de `Suspense` lo advierte: React no conserva ningún estado de los renders que suspendieron antes de poder montarse por primera vez. Comprobado con React 19.3: con la promesa en el estado del propio hijo, tras 180 ms el DOM seguía en el fallback y el inicializador se había ejecutado una y otra vez. Con la promesa creada en un componente ya montado (el padre, fuera del `Suspense`) se vio el dato y el inicializador se ejecutó una sola vez. Serializar no tiene nada que ver aquí: ese requisito es de los Server Components.",
+      "La referencia de `Suspense` lo advierte: React no conserva ningún estado de los renders que suspendieron antes de poder montarse por primera vez. Comprobado con React 19.3: con la promesa en el estado del propio hijo, tras 180 ms el DOM seguía en el fallback y el inicializador se había ejecutado varias veces (3 en la prueba). Con la promesa creada en un componente ya montado (el padre, fuera del `Suspense`) se vio el dato y el inicializador se ejecutó una sola vez. Serializar no tiene nada que ver aquí: ese requisito es de los Server Components.",
   },
   {
     id: "susp-que-activa-un-limite",

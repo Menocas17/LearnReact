@@ -17,7 +17,7 @@ export const preguntas: readonly Question[] = [
     ),
     correct: "b",
     explanation:
-      "La documentación lo dice así: «a medida que el usuario navega, los loaders se llaman antes de que se renderice el componente de la ruta». Mientras tanto, el router sigue mostrando la ubicación anterior y `useNavigation()` informa del estado `loading` (comprobado ejecutando `createMemoryRouter` con `RouterProvider`: a mitad de la navegación el HTML seguía siendo el de la página anterior). No hay `undefined` que gestionar en el componente, y el router no guarda en caché los datos entre visitas: vuelve a pedirlos cuando hay que revalidar.",
+      "La documentación lo dice así (traducción nuestra): «a medida que el usuario navega, los loaders se llaman antes de que se renderice el componente de la ruta». Mientras tanto, el router sigue mostrando la ubicación anterior y `useNavigation()` informa del estado `loading` (comprobado ejecutando `createMemoryRouter` con `RouterProvider`: a mitad de la navegación el HTML seguía siendo el de la página anterior). No hay `undefined` que gestionar en el componente, y el router no guarda en caché los datos entre visitas: vuelve a pedirlos cuando hay que revalidar.",
   },
   {
     id: "rr-loaders-en-paralelo-sim",
@@ -75,7 +75,7 @@ log("fin");
     ),
     correct: "a",
     explanation:
-      "La revalidación automática ocurre cuando la action «devuelve un código de estado que no es de error». Con un `data(…, { status: 400 })` devuelto (no lanzado), el router no vuelve a ejecutar los loaders y deja el valor en `useActionData()`, que es justo lo que quieres para mostrar errores de validación (comprobado con `createMemoryRouter`: 0 llamadas al loader y `actionData` con el objeto). Con un `return` de éxito, en cambio, el loader se ejecutó una vez más.",
+      "Según la documentación (traducción nuestra), la revalidación automática ocurre cuando la action «devuelve un código de estado que no es de error». Con un `data(…, { status: 400 })` devuelto (no lanzado), el router no vuelve a ejecutar los loaders y deja el valor en `useActionData()`, que es justo lo que quieres para mostrar errores de validación (comprobado con `createMemoryRouter`: 0 llamadas al loader y `actionData` con el objeto). Con un `return` de éxito, en cambio, el loader se ejecutó una vez más.",
   },
   {
     id: "rr-request-formdata",
@@ -138,7 +138,7 @@ console.log(datos.has("titulo"));
     ),
     correct: "d",
     explanation:
-      "La documentación de React Router es explícita: «los loaders se ejecutan en paralelo y se pueden solicitar de forma independiente, así que los loaders padre no pueden proteger a los loaders y actions hijos». Lo comprobé con `createMemoryRouter`: el loader de `/admin/secret` arrancó y terminó aunque el del padre había redirigido a `/login`. La salida correcta es poner la comprobación en cada loader/action que toque datos privados o en un `middleware` de la ruta (que sí se ejecuta antes que los loaders).",
+      "La documentación de React Router es explícita (traducción nuestra): «los loaders se ejecutan en paralelo y se pueden solicitar de forma independiente, así que los loaders padre no pueden proteger a los loaders y actions hijos». Lo comprobé con `createMemoryRouter`: el loader de `/admin/secret` arrancó y terminó aunque el del padre había redirigido a `/login`. La salida correcta es poner la comprobación en cada loader/action que toque datos privados o en un `middleware` de la ruta (que sí se ejecuta antes que los loaders).",
   },
   {
     id: "rr-middleware-evita-loaders",
@@ -155,7 +155,7 @@ console.log(datos.has("titulo"));
     ),
     correct: "b",
     explanation:
-      "Según la documentación, el middleware de ruta «se ejecuta de forma secuencial antes y después de las navegaciones», y en la ruta hoja ejecuta los loaders/actions con `next()`. Si un middleware lanza `redirect`, no se llega a los loaders: lo comprobé con un router en memoria (el loader de la hija no se ejecutó). Las otras opciones actúan demasiado tarde: un efecto o `<Navigate>` corren después de renderizar, y un loader padre corre en paralelo con los hijos. Y recuerda: un middleware del cliente sigue siendo código del cliente.",
+      "Según la documentación (paráfrasis), el middleware de ruta se ejecuta en cadena, de las rutas padre a las hijas, antes de los loaders y actions que corresponden a la ruta, y después puede actuar al volver con `next()`. Si un middleware lanza `redirect`, no se llega a los loaders: lo comprobé con un router en memoria (el loader de la hija no se ejecutó). Las otras opciones actúan demasiado tarde: un efecto o `<Navigate>` corren después de renderizar, y un loader padre corre en paralelo con los hijos. Y recuerda: un middleware del cliente sigue siendo código del cliente.",
   },
   {
     id: "rr-guardia-cliente-es-ux",
@@ -172,7 +172,7 @@ console.log(datos.has("titulo"));
     ),
     correct: "a",
     explanation:
-      "Todo el código que se ejecuta en el navegador está bajo control de quien lo usa: puede modificar el almacenamiento, las variables, la red y el propio JavaScript. Una redirección en el cliente decide qué pantalla se pinta (es experiencia de usuario); la autorización real la hace el servidor al responder cada petición. La guía de autenticación de TanStack Router lo dice sin rodeos: «una guarda de ruta no es una frontera de autorización de datos». Da igual que uses `<Navigate>`, un loader o un middleware del cliente.",
+      "Todo el código que se ejecuta en el navegador está bajo control de quien lo usa: puede modificar el almacenamiento, las variables, la red y el propio JavaScript. Una redirección en el cliente decide qué pantalla se pinta (es experiencia de usuario); la autorización real la hace el servidor al responder cada petición. La guía de autenticación de TanStack Router lo dice sin rodeos (traducción nuestra): «una guarda de ruta no es una frontera de autorización de datos». Da igual que uses `<Navigate>`, un loader o un middleware del cliente.",
   },
   {
     id: "rr-redireccion-abierta",
@@ -240,6 +240,6 @@ export async function loader({ request }) {
     ),
     correct: "b",
     explanation:
-      "La documentación: los fetchers «envían datos a las actions (y los loaders) sin causar una navegación (no hay nuevas entradas en el historial)», mientras que `<Form>` y `useSubmit` provocan una navegación. Comprobado con un router en memoria y `router.fetch`: `navigation.state` se mantuvo en `idle` y el estado del fetcher fue `submitting` → `loading` → `idle`. `useActionData` solo lee el resultado de la última action de la ruta; no la dispara. Tras la action del fetcher se revalidan los loaders, como siempre.",
+      "La documentación presenta los fetchers como la forma de interactuar con loaders y actions sin causar una navegación (paráfrasis), mientras que `<Form>` y `useSubmit` provocan una navegación. Comprobado con un router en memoria y `router.fetch`: `navigation.state` se mantuvo en `idle` y el estado del fetcher fue `submitting` → `loading` → `idle`. `useActionData` solo lee el resultado de la última action de la ruta; no la dispara. Tras la action del fetcher se revalidan los loaders, como siempre.",
   },
 ];

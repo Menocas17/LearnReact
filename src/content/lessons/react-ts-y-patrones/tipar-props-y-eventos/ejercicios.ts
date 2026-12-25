@@ -173,10 +173,11 @@ Etiqueta.defaultProps = { color: "gris" };
 `,
   },
   tests: {
-    "/tarjeta.test.tsx": `import { renderToStaticMarkup } from "react-dom/server";
+    "/tarjeta.test.tsx": `import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { Tarjeta, Etiqueta } from "./tarjeta";
 
-const html = (el: JSX.Element) => renderToStaticMarkup(el);
+const html = (el: ReactElement) => renderToStaticMarkup(el);
 
 test("nivel por defecto 2", () => {
   expect(html(<Tarjeta titulo="Hola" />)).toBe('<section class="tarjeta"><h2>Hola</h2></section>');
@@ -496,6 +497,7 @@ test("el código usa una ref tipada, el evento tipado y no usa !", () => {
   expect(src).toMatch(/FormEvent<HTMLFormElement>/);
   expect(src).not.toMatch(/current!/);
   expect(src).not.toMatch(/querySelector|getElementById/);
+  expect(src).not.toMatch(/useState/);
 });
 `,
   },

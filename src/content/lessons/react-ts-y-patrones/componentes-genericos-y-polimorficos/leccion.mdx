@@ -110,7 +110,7 @@ Los componentes declarados con `function` no tienen problema. Pero un componente
 un archivo `.tsx` sí: `<T>(…) => …` se lee como el inicio de una etiqueta JSX.
 
 ```tsx
-const mal = <T>(p: ListProps<T>) => null; // errores: TS2304, TS17008…
+const mal = <T>(p: ListProps<T>) => null; // errores: TS17008, TS1382…
 const bien = <T,>(p: ListProps<T>) => null;
 const tambien = <T extends unknown>(p: ListProps<T>) => null;
 ```
@@ -383,7 +383,7 @@ elegido: `Ref<HTMLInputElement>` para un `input`.
 
 Este tipo funciona, pero no es gratis, y conviene saberlo antes de ponerlo en un sistema de diseño:
 
-- **Los errores son largos.** El mensaje de `<Box as="a" disabled>` ocupa casi 500 caracteres porque
+- **Los errores son largos.** El mensaje de `<Box as="a" disabled>` ocupa unos 500 caracteres porque
   nombra el tipo de props entero (`IntrinsicAttributes & … & Omit<Omit<DetailedHTMLProps<…>>>`). La
   información útil está en la última línea («Property 'disabled' does not exist»).
 - **`as` con una unión no funciona bien.** `<Box as={cond ? "a" : "button"} href="/x">` da error: `E`
@@ -392,10 +392,10 @@ Este tipo funciona, pero no es gratis, y conviene saberlo antes de ponerlo en un
   elementos, renderiza dos ramas distintas en vez de una `as` calculada.
 - **El `ref` depende de `E`**, y obliga a elegir entre exponerlo (con la complejidad de tipos que ello
   implica) y no hacerlo.
-- **Dentro del componente hay concesiones.** En el cuerpo he declarado `const Tag: ElementType`, y con
-  esa anotación el compilador **deja de comprobar** las props que le pasas a `<Tag>` (acepta hasta
-  `foo={1}`). Sin la anotación sí las comprueba contra `E`, pero con un error enrevesado en cuanto
-  añades una prop propia. Es una concesión habitual: la seguridad está en la firma de fuera.
+- **Dentro del componente hay concesiones.** Con `E` genérico, el compilador **no comprueba** las
+  props que le pasas a `<Tag>`: lo he probado con `const Tag: ElementType = as ?? "button"` y también
+  sin la anotación, y en ambos casos `<Tag foo={1} />` compila. La seguridad está en la firma de
+  fuera; el cuerpo del componente es un acto de fe.
 - **Los tipos no sustituyen a pensar el diseño.** Si solo necesitas dos variantes (botón y enlace),
   un componente `Button` y otro `LinkButton` que comparten estilos puede ser **más simple** que un
   polimórfico; es una opinión de diseño, no una regla. En la siguiente lección verás otra forma de

@@ -377,6 +377,7 @@ test("variantClasses tiene exactamente las claves de Variant (en las dos direcci
       "declare const v: Variant;",
       "export const a: Variant = k;",
       "export const b: keyof typeof variantClasses = v;",
+      "export const c: string = variantClasses[v];",
     ].join("\\n"),
   });
 });

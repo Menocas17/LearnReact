@@ -434,6 +434,15 @@ describe("coincidir", () => {
     }
   });
 
+  test("el comodín resta puntos: ':x' gana a ':x/*' aunque esta también casa", () => {
+    const r = [
+      { id: "con-comodin", path: ":x/*" },
+      { id: "dinamica", path: ":x" },
+    ];
+    expect(coincidir(r, "/a")).toEqual({ ids: ["dinamica"], params: { x: "a" } });
+    expect(coincidir(r, "/a/b/c")).toEqual({ ids: ["con-comodin"], params: { x: "a", "*": "b/c" } });
+  });
+
   test("sin ruta comodín puede no haber coincidencia", () => {
     const sin = [{ id: "r", path: "/", children: [{ id: "i", index: true }, { id: "x", path: "x" }] }];
     expect(coincidir(sin, "/y")).toBeNull();
@@ -706,6 +715,16 @@ test("Link navega sin recargar y evita el comportamiento por defecto", async () 
   expect(view.query("h1").textContent).toBe("Resumen");
   await view.click("nav a:nth-child(2)");
   expect(view.query("#ir").textContent).toBe("tarea de 42");
+});
+
+test("Link llama a preventDefault en el clic", async () => {
+  const view = await render(<MiniRouter rutas={rutas} />);
+  let evitado = null;
+  const oyente = (evento) => { evitado = evento.defaultPrevented; };
+  document.addEventListener("click", oyente);
+  await view.click("a");
+  document.removeEventListener("click", oyente);
+  expect(evitado).toBe(true);
 });
 
 test("el layout conserva su estado al cambiar solo el hijo", async () => {

@@ -198,6 +198,22 @@ describe("navegar y loaders", () => {
     expect(router.estado.noEncontrada).toBe(false);
   });
 
+  test("params es la unión de los params de toda la cadena, también para el loader del padre", async () => {
+    const router = crearRouter([
+      {
+        id: "proyecto",
+        path: "/proyectos/:pid",
+        loader: ({ params }) => "P" + JSON.stringify(params),
+        children: [{ id: "tarea", path: "tareas/:tid", loader: ({ params }) => "T" + JSON.stringify(params) }],
+      },
+    ]);
+    await router.navegar("/proyectos/4/tareas/9");
+    expect(router.estado.datos).toEqual({
+      proyecto: 'P{"pid":"4","tid":"9"}',
+      tarea: 'T{"pid":"4","tid":"9"}',
+    });
+  });
+
   test("la ruta índice también cuenta", async () => {
     const router = crearRouter(crearRutas());
     await router.navegar("/");
@@ -926,6 +942,14 @@ describe("escritura (403) y validación (400)", () => {
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ id: 4, propietario: "marta", total: 75.5 });
     expect(facturas).toHaveLength(4);
+  });
+
+  test("el id nuevo es el mayor existente + 1, aunque haya huecos", async () => {
+    const sesiones = new Map([["tok-admin", { usuarioId: "ana", rol: "admin" }]]);
+    const facturas = [{ id: 2, propietario: "luis", total: 10 }, { id: 9, propietario: "marta", total: 20 }];
+    const manejar = crearApi({ sesiones, facturas });
+    const res = await pedir(manejar, "/api/facturas", { token: "tok-admin", metodo: "POST", cuerpo: { propietario: "luis", total: 1 } });
+    expect((await res.json()).id).toBe(10);
   });
 
   test("el cuerpo del administrador se valida: 400 si faltan campos o el total no es un número positivo", async () => {

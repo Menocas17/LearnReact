@@ -67,7 +67,7 @@ export const d = <T>(x: T) => x;
     ),
     correct: "d",
     explanation:
-      "En un `.tsx`, `<T>(x: T) => x` se lee como el inicio de un elemento JSX `<T>…`, y da errores (TS2304 «Cannot find name 'T'», TS17008 «JSX element 'T' has no corresponding closing tag» y otros). Las otras tres compilan: la coma de `<T,>` y el `extends unknown` son formas habituales de desambiguar, y una `function` declarada no tiene problema. En un archivo `.ts` la forma `<T>(x: T) => x` sí compila. Comprobado con TypeScript 5.9.3.",
+      "En un `.tsx`, `<T>(x: T) => x` se lee como el inicio de un elemento JSX `<T>…`, y da errores (TS17008 «JSX element 'T' has no corresponding closing tag», TS1382 «Unexpected token» y otros). Las otras tres compilan: la coma de `<T,>` y el `extends unknown` son formas habituales de desambiguar, y una `function` declarada no tiene problema. En un archivo `.ts` la forma `<T>(x: T) => x` sí compila. Comprobado con TypeScript 5.9.3.",
   },
   {
     id: "cgp-select-noinfer",
@@ -272,7 +272,7 @@ const d = <Box as={Link} to="/x">x</Box>;
     ),
     correct: "a",
     explanation:
-      "Con `as=\"a\"`, `E` es `\"a\"` y las props válidas son las de `<a>` (`ComponentPropsWithoutRef<\"a\">`) más las propias: los enlaces no tienen `disabled` y el compilador lo rechaza. Sin `as`, `E` toma su valor por defecto, `\"button\"`, así que `type=\"submit\" disabled` es válido. Con `as={Link}`, las props son las de `Link` (`to`). El mensaje de error de TypeScript para la primera ocupa casi 500 caracteres, con el tipo de props entero, y su última línea es la que importa: «Property 'disabled' does not exist…». Comprobado con TypeScript 5.9.3 y @types/react 19.3.0.",
+      "Con `as=\"a\"`, `E` es `\"a\"` y las props válidas son las de `<a>` (`ComponentPropsWithoutRef<\"a\">`) más las propias: los enlaces no tienen `disabled` y el compilador lo rechaza. Sin `as`, `E` toma su valor por defecto, `\"button\"`, así que `type=\"submit\" disabled` es válido. Con `as={Link}`, las props son las de `Link` (`to`). El mensaje de error de TypeScript para la primera ocupa unos 500 caracteres, con el tipo de props entero, y su última línea es la que importa: «Property 'disabled' does not exist…». Comprobado con TypeScript 5.9.3 y @types/react 19.3.0.",
   },
   {
     id: "cgp-componentprops-ref",

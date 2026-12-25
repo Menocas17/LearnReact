@@ -219,8 +219,8 @@ completamente independiente. Si dos componentes deben ver el mismo valor, hay qu
 ### Entonces, ¿por qué los verás igual?
 
 - **Código heredado.** Mucho código con HOCs y render props sigue funcionando y nadie lo reescribe
-  de golpe. La propia doc de hooks lo dice: no recomienda reescribir los componentes existentes de
-  la noche a la mañana.
+  de golpe. La propia introducción a los hooks recomienda
+  evitar las «grandes reescrituras», sobre todo de clases complejas ya existentes.
 - **Clases.** Los hooks no funcionan dentro de clases. Si una clase necesita una lógica que ya
   existe como hook, el puente es un componente de función que llama al hook y pasa el resultado por
   props: es decir, un HOC (o una render prop). El ejercicio de más abajo lo hace.
@@ -309,7 +309,7 @@ que sigue está en su doc oficial:
 - Una **story** captura una variación concreta de un componente: sus props y datos de
   prueba. Un componente tiene muchas stories.
 - Las stories se escriben en archivos con el formato **CSF** (*Component Story Format*), un estándar
-  abierto basado en módulos ES: un objeto "meta" describe el componente y cada
+  basado en módulos ES y portable entre herramientas: un objeto "meta" describe el componente y cada
   **exportación con nombre** del archivo es una story.
 - Los **args** son las props con las que se renderiza una story. Se pueden fijar a nivel de story,
   de componente (se aplican a todas sus stories salvo que se sobrescriban) y global.

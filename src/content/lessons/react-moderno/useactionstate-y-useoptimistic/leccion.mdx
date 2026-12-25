@@ -193,7 +193,7 @@ function FormularioComentario({ enviar }) {
 Dos detalles de este código tienen explicación en la referencia de `<form>`.
 
 El primero: cuando una función pasada a `action` termina sin lanzar, React **resetea los campos no
-controlados** del formulario. La doc incluye una frase que sorprende: **devolver un error de validación en vez de
+controlados** del formulario. La doc (en su sección de problemas frecuentes) incluye una frase que sorprende: **devolver un error de validación en vez de
 lanzarlo también dispara ese reset**. Por eso el campo se quedaba vacío en el ticket (2): el reset borraba lo
 escrito. La receta que da la documentación es devolver lo enviado en el estado y pintarlo como `defaultValue`,
 exactamente como hace el código de arriba.
@@ -343,8 +343,8 @@ empezó la transición.
 <Callout type="cuidado">
 
 `useOptimistic` solo cambia **lo que ve el usuario**; no guarda nada. La operación real (el `fetch`, la Server
-Function) sigue siendo la que tiene que ocurrir. Y si pasas `useOptimistic(false)` con un valor fijo, al terminar
-la Action volverás a ver `false`: el valor base debe ser el estado de verdad (props o estado), no una constante.
+Function) sigue siendo la que tiene que ocurrir. Y si pasas una constante, como `useOptimistic(false)`, al terminar
+la Action volverás a ver `false`. La doc lo admite para banderas de «pendiente»; pero para un dato (un contador, una lista) el valor base debe ser el estado de verdad (props o estado), o la capa desaparecerá sin dejar rastro.
 
 </Callout>
 

@@ -170,7 +170,7 @@ renderizar con las props anteriores igual que con las nuevas y el truco no servi
 Dos detalles más de la referencia: si la actualización ya está dentro de una transición, `useDeferredValue`
 devuelve directamente el valor nuevo (no hace un render diferido adicional; lo comprobamos con React 19.3), y
 `useDeferredValue(valor, valorInicial)` devuelve `valorInicial` en el primer render y el valor real en un
-render posterior (lo comprobamos también: `a/[]` y luego `a/[a]`).
+render posterior (lo comprobamos también con React 19.3: con `useDeferredValue(x, "ini")` los renders devuelven `ini` y luego el valor real).
 
 </Profundiza>
 

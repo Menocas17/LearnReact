@@ -91,6 +91,11 @@ describe("estiloEnInstante", () => {
     const r = estiloEnInstante(desde, hasta, rep, 750);
     expect(r.opacity).toBe(0.75);
     expect(r.left).toBeCloseTo(25);
+
+    const retrasoCorto = { property: ["opacity", "left"], duration: [1000], delay: [200] };
+    const c = estiloEnInstante(desde, hasta, retrasoCorto, 700);
+    expect(c.opacity).toBeCloseTo(0.5);
+    expect(c.left).toBeCloseTo(50);
   });
 
   test("all cubre las propiedades no nombradas con su propia duración", () => {
@@ -293,6 +298,28 @@ import { Presencia } from "./presencia";
 
 const esperar = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 
+// Espía los temporizadores con una duración concreta (7777 ms) para comprobar, sin esperar al reloj, que se cancelan.
+function espiarTemporizadores(duracion: number) {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const pendientes = new Set<unknown>();
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms !== duracion) return realSet(fn, ms, ...args);
+    const id = realSet(() => { pendientes.delete(id); fn(); }, 1_000_000);
+    pendientes.add(id);
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: unknown) => { pendientes.delete(id); realClear(id as never); }) as typeof clearTimeout;
+  return {
+    pendientes: () => pendientes.size,
+    restaurar() {
+      for (const id of pendientes) realClear(id as never);
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    },
+  };
+}
+
 test("visible con data-state open", async () => {
   const view = await render(<Presencia show duration={50}>hola</Presencia>);
   expect(view.query("[data-state]")?.getAttribute("data-state")).toBe("open");
@@ -307,24 +334,40 @@ test("no renderiza nada si show es false desde el principio", async () => {
 });
 
 test("al ocultar sigue montado con data-state closed y después desaparece", async () => {
-  const view = await render(<Presencia show duration={60}>hola</Presencia>);
-  await view.rerender(<Presencia show={false} duration={60}>hola</Presencia>);
+  const view = await render(<Presencia show duration={30}>hola</Presencia>);
+  await view.rerender(<Presencia show={false} duration={30}>hola</Presencia>);
   expect(view.query("[data-state]")?.getAttribute("data-state")).toBe("closed");
   expect(view.text()).toBe("hola");
-  await esperar(150);
+  await esperar(300);
   expect(view.query("[data-state]")).toBeNull();
   await view.unmount();
 });
 
-test("si vuelve a mostrarse durante la salida, se cancela", async () => {
-  const view = await render(<Presencia show duration={80}>hola</Presencia>);
-  await view.rerender(<Presencia show={false} duration={80}>hola</Presencia>);
-  await esperar(20);
-  await view.rerender(<Presencia show duration={80}>hola</Presencia>);
-  expect(view.query("[data-state]")?.getAttribute("data-state")).toBe("open");
-  await esperar(150);
-  expect(view.query("[data-state]")?.getAttribute("data-state")).toBe("open");
-  await view.unmount();
+test("si vuelve a mostrarse durante la salida vuelve a open y el temporizador se cancela", async () => {
+  const espia = espiarTemporizadores(7777);
+  try {
+    const view = await render(<Presencia show duration={7777}>hola</Presencia>);
+    await view.rerender(<Presencia show={false} duration={7777}>hola</Presencia>);
+    expect(view.query("[data-state]")?.getAttribute("data-state")).toBe("closed");
+    await view.rerender(<Presencia show duration={7777}>hola</Presencia>);
+    expect(view.query("[data-state]")?.getAttribute("data-state")).toBe("open");
+    expect(espia.pendientes()).toBe(0);
+    await view.unmount();
+  } finally {
+    espia.restaurar();
+  }
+});
+
+test("al desmontar durante la salida no queda ningún temporizador pendiente", async () => {
+  const espia = espiarTemporizadores(7777);
+  try {
+    const view = await render(<Presencia show duration={7777}>hola</Presencia>);
+    await view.rerender(<Presencia show={false} duration={7777}>hola</Presencia>);
+    await view.unmount();
+    expect(espia.pendientes()).toBe(0);
+  } finally {
+    espia.restaurar();
+  }
 });
 
 test("con movimiento reducido se quita al instante", async () => {

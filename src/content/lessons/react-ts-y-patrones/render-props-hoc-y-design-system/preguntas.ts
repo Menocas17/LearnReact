@@ -184,7 +184,7 @@ function Lateral() {
     ),
     correct: "b",
     explanation:
-      "Los hooks no funcionan dentro de clases (la doc de React lo dice así: \"let you use React without classes\"). Pero un componente de función sí puede llamar al hook y entregar el valor a la clase por props: eso es exactamente lo que hace un HOC o un componente con render prop. Es una de las razones por las que aún los verás en código real. Comprobado con React 19.3: llamar a un hook en `render()` de una clase lanza un error de hook inválido.",
+      "Los hooks no funcionan dentro de clases (la doc heredada de hooks lo dice así: \"Hooks don’t work inside classes — they let you use React without classes\"). Pero un componente de función sí puede llamar al hook y entregar el valor a la clase por props: eso es exactamente lo que hace un HOC o un componente con render prop. Es una de las razones por las que aún los verás en código real. Comprobado con React 19.3: llamar a un hook en `render()` de una clase lanza un error de hook inválido.",
   },
   {
     id: "rh-ref-hoc",

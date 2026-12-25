@@ -89,7 +89,7 @@ Dentro del componente, TypeScript sabe que `color` ya no puede ser `undefined`: 
 
 Antes se hacía `Etiqueta.defaultProps = { color: "gris" }`. La guía de actualización a React 19 lo dice: se eliminan `defaultProps` de los componentes de función
 a favor de los parámetros por defecto de ES6 (las clases lo conservan). No es solo una deprecación en la documentación: en el sandbox, con
-React 19.3 real, un componente con `Tarjeta.defaultProps = { nivel: 2 }` recibe `nivel` como `undefined`. Y un `"h" + nivel` pinta `<hundefined>`.
+React 19.3 real, un componente con `Tarjeta.defaultProps = { nivel: 2 }` renderizado con JSX (la transformación moderna, `react/jsx-runtime`) recibe `nivel` como `undefined`. Y un `"h" + nivel` pinta `<hundefined>`. (Un detalle que no merece confiar: llamando a mano a `React.createElement`, React 19.3 todavía aplicó `defaultProps` en nuestra prueba. No lo uses.)
 
 <Pregunta id="tp-defaults-react19" />
 

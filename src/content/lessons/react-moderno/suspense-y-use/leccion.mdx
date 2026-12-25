@@ -155,6 +155,8 @@ La documentación lista formas de crear una promesa nueva sin querer: llamar a `
 render, llamar a una función `async` sin caché, o añadir `.then` (que siempre devuelve una promesa nueva
 aunque la original esté cacheada). Eso es lo que hace el código del ticket.
 
+Un matiz que medimos con React 19.3: lo que de verdad no termina nunca es repetir la *petición* en cada render (`fetch` o una función `async` sin caché), como en el ticket. Un `.then` sobre una promesa que sí está cacheada puede acabar resolviéndose, pero es una promesa distinta en cada render, la documentación lo da por incorrecto y no merece apoyarse en ese comportamiento.
+
 <AntesDeSeguir>
 
 Una caché devuelve la misma promesa para el mismo `id`. ¿Qué valen `cargar(1) === cargar(1)` y

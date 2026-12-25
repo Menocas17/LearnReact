@@ -50,7 +50,7 @@ test("un comentario válido se envía recortado y suma uno", async () => {
 test("vacío o solo espacios: error devuelto y enviar no se llama", async () => {
   const e = espia();
   const reductor = crearReductor(e.enviar);
-  const r = await reductor({ error: null, texto: "", enviados: 1 }, datos("   "));
+  const r = await reductor(Object.freeze({ error: null, texto: "", enviados: 1 }), datos("   "));
   expect(r).toEqual({ error: "Escribe un comentario", texto: "", enviados: 1 });
   expect(e.llamadas).toHaveLength(0);
 });
@@ -70,7 +70,7 @@ test("demasiado largo: conserva el texto recortado y no envía; 280 sí se admit
 test("si el servidor rechaza, devuelve el error como estado y conserva el texto (no lanza)", async () => {
   const e = espia(async () => { throw new Error("Servidor caído"); });
   const reductor = crearReductor(e.enviar);
-  const r = await reductor({ error: null, texto: "", enviados: 4 }, datos("hola"));
+  const r = await reductor(Object.freeze({ error: null, texto: "", enviados: 4 }), datos("hola"));
   expect(r).toEqual({ error: "Servidor caído", texto: "hola", enviados: 4 });
 });
 
@@ -84,8 +84,8 @@ test("un rechazo que no es un Error da un mensaje genérico", async () => {
 test("encadenado como la cola de useActionState y sin mutar el estado previo", async () => {
   const reductor = crearReductor(async () => {});
   const previo = Object.freeze({ ...estadoInicial });
-  const a = await reductor(previo, datos("uno"));
-  const b = await reductor(a, datos(""));
+  const a = Object.freeze(await reductor(previo, datos("uno")));
+  const b = Object.freeze(await reductor(a, datos("")));
   const c = await reductor(b, datos("dos"));
   expect(a.enviados).toBe(1);
   expect(b).toEqual({ error: "Escribe un comentario", texto: "", enviados: 1 });

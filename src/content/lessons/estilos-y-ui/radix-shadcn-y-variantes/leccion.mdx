@@ -61,11 +61,11 @@ usar y cómo organizarlas.
 
 El reparto de trabajo es el que dice la documentación. En modo modal, el foco queda atrapado dentro
 del diálogo; `Tab` y `Shift + Tab` lo mueven dentro; `Esc` cierra y devuelve el foco al `Trigger`.
-El `Title` es necesario para los lectores de pantalla: si no quieres verlo, se oculta visualmente,
-no se elimina.
+El `Title` es el texto que se anuncia al abrir el diálogo: si no quieres verlo, la doc propone
+envolverlo en su utilidad `Visually Hidden` (se oculta visualmente, no se elimina).
 
 Eso se ve en el HTML. Esto es lo que produce `@radix-ui/react-dialog` 1.3.6 (ejecutado con React 19
-y `renderToStaticMarkup`) para un diálogo cerrado y, después, abierto:
+y `renderToStaticMarkup`, sin `Portal`, que en el servidor no pinta nada) para un diálogo cerrado y, después, abierto:
 
 ```html
 <!-- cerrado: solo el trigger -->

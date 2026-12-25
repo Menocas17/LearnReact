@@ -396,6 +396,10 @@ describe("auditar", () => {
     expect(reglas(el("main", {}, [el("button", {}, [el("img", { alt: "" })])]))).toEqual(["button-name"]);
   });
 
+  test("un img sin alt no aporta nombre", () => {
+    expect(nombreAccesible(el("button", {}, [el("img", { src: "a.png" })]))).toBe("");
+  });
+
   test("aria-hidden-focus: enfocables dentro de aria-hidden", () => {
     const oculto = el("div", { "aria-hidden": "true" }, [
       el("button", {}, ["Ok"]),

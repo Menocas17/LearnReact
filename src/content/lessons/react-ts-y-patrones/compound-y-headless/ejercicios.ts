@@ -715,6 +715,8 @@ test("dos llamadas al hook tienen estado independiente", async () => {
   await a.act(() => a.result.current.select("c"));
   expect(a.result.current.selected).toBe("c");
   expect(b.result.current.selected).toBe("a");
+  expect(a.result.current.getTabProps("a").id).not.toBe(b.result.current.getTabProps("a").id);
+  expect(a.result.current.getPanelProps("a").id).not.toBe(b.result.current.getPanelProps("a").id);
 });
 
 test("la misma lógica sirve para dos presentaciones distintas", async () => {

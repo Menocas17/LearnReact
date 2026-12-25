@@ -57,7 +57,7 @@ interface BotonProps {
     ),
     correct: "c",
     explanation:
-      "La guía de actualización a React 19 dice que se elimina `defaultProps` de los componentes de función a favor de los parámetros por defecto de ES6 (las clases lo conservan). Lo comprobamos ejecutando React 19.3: con `Tarjeta.defaultProps = { nivel: 2 }` la prop sigue siendo `undefined`. Con `nivel = 2`, TypeScript quita `undefined` del tipo dentro del componente: `nivel` es `number`.",
+      "La guía de actualización a React 19 dice que se elimina `defaultProps` de los componentes de función a favor de los parámetros por defecto de ES6 (las clases lo conservan). Lo comprobamos ejecutando React 19.3: con JSX (`react/jsx-runtime`) y `Tarjeta.defaultProps = { nivel: 2 }` la prop sigue siendo `undefined`. Con `nivel = 2`, TypeScript quita `undefined` del tipo dentro del componente: `nivel` es `number`.",
   },
   {
     id: "tp-evento-extraido",
