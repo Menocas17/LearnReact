@@ -90,6 +90,126 @@ referencia. Modelo de referencia: `src/content/lessons/asincronia/event-loop/lec
 - Citas con `>` para reglas memorables o el texto de un ticket; `---` para separar actos.
 - Dentro de un componente, deja líneas en blanco alrededor del Markdown que contiene.
 
+## Ejercicios TypeScript y React
+
+Un ejercicio es JavaScript puro por defecto. Para los módulos de TypeScript (m07, m08) y React
+(m10-m13) basta con usar las extensiones `.ts`, `.tsx` o `.jsx` en `starter`, `solution` y `tests`
+(y, opcionalmente, `language: "ts" | "tsx"` en el `ExerciseDef`, solo informativo). El mismo
+runner (`src/lib/test-runner/core.ts`) se ejecuta en el Web Worker del navegador y en el validador
+(`pnpm validate:content`), así que el veredicto es el mismo; los ejercicios con TS/TSX no pasan por
+Vitest (solo JS puro lo hace).
+
+**Cómo se ejecuta.** Los `.ts/.tsx/.jsx` se transpilan con sucrase (borra tipos y compila JSX, JSX
+automático) y se cargan como módulos; los `.js` se ejecutan tal cual. Los tests son archivos
+`*.test.ts` / `*.test.tsx` con los globals `describe/test/it/expect/beforeEach/afterEach`. Los imports
+relativos admiten `./x`, `./x.js` o `./x.ts`. No se admiten otros módulos que los de la lista
+siguiente; `namespace` con fusión y `const enum` entre archivos no están soportados por sucrase.
+
+| Import en el código o los tests | Qué es |
+| --- | --- |
+| `react`, `react/jsx-runtime` | React 19 del proyecto (misma instancia para todo el ejercicio) |
+| `react-dom/server` | `renderToStaticMarkup`, `renderToString`: componentes sin interacción |
+| `react-dom/client`, `react-dom` | para quien quiera montar a mano |
+| `learnreact/dom` | mini DOM (linkedom) + `act`: `render`, `renderHook` |
+
+**API de tests (A: TS con tipos borrados).** Solo es TypeScript normal; los tests ejecutan el
+código resultante.
+
+**API de tests (B: comprobación de tipos).** Compilador real de TypeScript (strict, ES2022, sin
+`@types`) sobre un sistema de archivos virtual. Todas son asíncronas (se esperan con `await`; si se
+olvida el `await`, el test falla igualmente):
+
+- `await expectNoTypeErrors(código | ficheros, opciones?)` (las mismas `opciones` valen para `expectTypeError` y `diagnostics`)
+- `await expectTypeError(código | ficheros, 2322, opciones?)` (pasa si hay un error con ese código TS)
+- `await diagnostics(código | ficheros, opciones?)` → `[{ code, message, line, file }]`
+- `studentFiles()` → los archivos del alumno (sin tests) para pasarlos a lo anterior. `código` es
+  un string (archivo `/main.ts`) y `ficheros` un `{ "/a.ts": "…" }`.
+- `dom: true` añade `lib.dom` (window, document…). Los `.tsx` no se pueden comprobar con tipos
+  (no hay `@types/react` en el sandbox): para React usa pruebas de ejecución.
+- **Opciones** (lista cerrada; una opción desconocida o con un valor inválido hace fallar el test con
+  un error claro): `dom`, `strict` (por defecto `true`), `noUncheckedIndexedAccess`,
+  `exactOptionalPropertyTypes`, `noImplicitAny`, `strictNullChecks`, `noImplicitReturns`,
+  `noFallthroughCasesInSwitch`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`,
+  `isolatedModules`, `erasableSyntaxOnly` (todas booleanas; las individuales sobrescriben a
+  `strict`), `target` (`"es5"`, `"es2015"` … `"es2024"`, `"esnext"`; por defecto `"es2022"`) y `lib`
+  (lista de `"es5"` … `"esnext"`, `"dom"`, `"dom.iterable"`; sustituye a la derivada de
+  `target`/`dom`). Ejemplo: `expectTypeError(código, 2322, { noUncheckedIndexedAccess: true })`.
+- **Imports dentro de cadenas.** Puedes escribir `import … from "./a"` o `from "react"` dentro de
+  las cadenas/plantillas que pasas a estas funciones sin trucos (`\x22`, `fromCharCode`…): el
+  runner solo enlaza los imports reales del módulo, no el texto de cadenas, plantillas ni
+  comentarios.
+
+**API de tests (C: React).**
+
+```tsx
+import { renderToStaticMarkup } from "react-dom/server";
+import { render, renderHook } from "learnreact/dom";
+import { Counter } from "./counter";
+
+test("render inicial", () => {
+  expect(renderToStaticMarkup(<Counter initial={5} />)).toBe("<button>Contador: 5</button>");
+});
+test("interacción", async () => {
+  const view = await render(<Counter />); // ver «API de `view`» abajo
+  await view.click("button");
+  expect(view.text()).toBe("Contador: 1");
+});
+test("hook", async () => {
+  const { result, act } = await renderHook(() => useToggle());
+  await act(() => result.current[1]());
+  expect(result.current[0]).toBe(true);
+});
+```
+
+**API de `view`** (`target` = selector CSS o elemento; todos los métodos devuelven una promesa y
+envuelven la acción en `act`):
+
+| Método | Qué hace |
+| --- | --- |
+| `text()`, `html()`, `query(sel)`, `queryAll(sel)` | lectura (`text()` incluye el contenido de textarea/option) |
+| `type(target, texto)` | input de texto/number/email… o textarea: **sustituye** el valor, lanza `input` y `change` (burbujeantes). Funciona con controlados y no controlados |
+| `clear(target)` | igual que `type(target, "")` |
+| `change(target, valor)` | `select`: valor de la opción; checkbox/radio: `true`/`false` (equivale a un clic si cambia); input/textarea: como `type` |
+| `click(target)` | clic real: alterna checkbox/radio (y lanza `input`/`change`), un botón `submit` envía su formulario, un `<label>` activa su control; `preventDefault` en el clic revierte; no hace nada si está `disabled` |
+| `submit(target)` | lanza `submit` en el formulario (o el que contiene el elemento); devuelve `true` si el handler llamó a `preventDefault()` |
+| `value(target)`, `checked(target)` | valor actual (input/textarea/select) y estado `checked` |
+| `rerender(ui)`, `unmount()` | |
+
+`type`/`change` lanzan un error claro si el elemento está deshabilitado o no es del tipo esperado.
+No se simulan foco/blur, `FormData` ni `select multiple`. Los valores iniciales se leen con
+`view.value("textarea")` (también con `defaultValue` o children). Si necesitas leer el DOM a mano,
+`input.value`, `input.checked`, `select.value`, `textarea.value`, `input.type` (por defecto
+`"text"`) y `form.requestSubmit()` se comportan como en el navegador.
+
+Detalle interno (para quien toque el runner): React decide al cargarse `react-dom/client` si hay DOM
+y evento `input`; por eso `src/lib/test-runner/dom-env.ts` instala linkedom (más `document.oninput`
+y los controles de formulario fieles a la especificación) antes de importar React. No ejecutes un
+`import "react-dom/client"` propio antes de `learnreact/dom`: el runner ya ordena la carga.
+
+Prefiere `renderToStaticMarkup` (sin estado, rápido y sin DOM) y `learnreact/dom` solo cuando el
+ejercicio necesite clics, escribir o efectos.
+
+**Decisión y coste (gzip, build de producción).** Todo se importa de forma perezosa dentro del
+Worker; una página o un ejercicio JS no descarga nada de esto (comprobado en la pestaña Network).
+
+| Pieza | Cuándo se carga | gzip |
+| --- | --- | --- |
+| sucrase (transpilador) | ejercicio con .ts/.tsx/.jsx | ~45 KB |
+| react-dom/server | el código importa `react-dom/server` | ~61 KB |
+| react-dom/client + linkedom | el código importa `learnreact/dom` | ~215 KB |
+| typescript (compilador) + lib ES2022 (`/ts-libs/es2022`) | el test usa `diagnostics`/`expectTypeError`/`expectNoTypeErrors` | ~970 KB + ~51 KB |
+| lib.dom (`/ts-libs/dom`) | opción `dom: true` | ~270 KB |
+
+Se descartó transpilar con `typescript` (`transpileModule`, 1 MB solo para borrar tipos), esbuild-wasm
+(~3 MB) y Babel (más pesado que sucrase); el compilador solo se carga cuando hace falta comprobar
+tipos. React no se descarga de la red: va empaquetado desde la dependencia del proyecto. Tiempos
+medidos con Chromium (dev, servidor caliente): JS puro ~150 ms, TS sin tipos ~220 ms, con
+comprobación de tipos ~830 ms la primera vez y ~400 ms las siguientes, React con `learnreact/dom`
+~880 ms la primera y ~270 ms después.
+
+Los ejemplos reales de cada modalidad están en `src/content/lessons/_ejemplos/ejercicios.ts` (no
+publicados; los ejecutan `src/lib/test-runner/core.test.ts` y el validador). Cópialos como plantilla.
+
 ## Flujo para un módulo nuevo
 
 1. Revisar el estado del alumno (mapa de conceptos) para adaptar la profundidad.
