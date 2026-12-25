@@ -41,7 +41,8 @@ export function createLanguageEnv(loadLibs: (set: LibSet) => Promise<Record<stri
       case "react/jsx-dev-runtime": return import("react/jsx-dev-runtime");
       case "react-dom": return import("react-dom");
       case "react-dom/server": return import("react-dom/server");
-      case "react-dom/client": return import("react-dom/client");
+      // React lee window/document al cargarse: el DOM se instala antes (ver dom-env.ts).
+      case "react-dom/client": return import("./dom-env").then(() => import("react-dom/client"));
       case "learnreact/dom": return import("./dom");
       default: throw new Error(`El módulo "${name}" no está disponible en los ejercicios`);
     }
