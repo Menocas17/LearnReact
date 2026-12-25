@@ -69,6 +69,25 @@ import ReducersYContext from "./react-a-fondo/reducers-y-context/leccion.mdx";
 import CustomHooksYReglasDeHooks from "./react-a-fondo/custom-hooks-y-reglas-de-hooks/leccion.mdx";
 import ErrorBoundariesYPortals from "./react-a-fondo/error-boundaries-y-portals/leccion.mdx";
 import StoresExternosYMemoizacion from "./react-a-fondo/stores-externos-y-memoizacion/leccion.mdx";
+import SuspenseYUse from "./react-moderno/suspense-y-use/leccion.mdx";
+import TransicionesYActions from "./react-moderno/transiciones-y-actions/leccion.mdx";
+import UseactionstateYUseoptimistic from "./react-moderno/useactionstate-y-useoptimistic/leccion.mdx";
+import ReactCompilerYRefComoProp from "./react-moderno/react-compiler-y-ref-como-prop/leccion.mdx";
+import ServerComponents from "./react-moderno/server-components/leccion.mdx";
+import TiparPropsYEventos from "./react-ts-y-patrones/tipar-props-y-eventos/leccion.mdx";
+import EstadoYReducersTipados from "./react-ts-y-patrones/estado-y-reducers-tipados/leccion.mdx";
+import ComponentesGenericosYPolimorficos from "./react-ts-y-patrones/componentes-genericos-y-polimorficos/leccion.mdx";
+import PropsDiscriminadasYControlado from "./react-ts-y-patrones/props-discriminadas-y-controlado/leccion.mdx";
+import CompoundYHeadless from "./react-ts-y-patrones/compound-y-headless/leccion.mdx";
+import RenderPropsHocYDesignSystem from "./react-ts-y-patrones/render-props-hoc-y-design-system/leccion.mdx";
+import TailwindYCssModules from "./estilos-y-ui/tailwind-y-css-modules/leccion.mdx";
+import RadixShadcnYVariantes from "./estilos-y-ui/radix-shadcn-y-variantes/leccion.mdx";
+import AnimacionesYDarkMode from "./estilos-y-ui/animaciones-y-dark-mode/leccion.mdx";
+import AccesibilidadAvanzada from "./estilos-y-ui/accesibilidad-avanzada/leccion.mdx";
+import RoutingSpaYReactRouter from "./routing/routing-spa-y-react-router/leccion.mdx";
+import LoadersActionsYRutasProtegidas from "./routing/loaders-actions-y-rutas-protegidas/leccion.mdx";
+import SearchParamsYTanstackRouter from "./routing/search-params-y-tanstack-router/leccion.mdx";
+import CodeSplittingPorRuta from "./routing/code-splitting-por-ruta/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -132,6 +151,25 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "react-a-fondo/custom-hooks-y-reglas-de-hooks": () => <CustomHooksYReglasDeHooks />,
   "react-a-fondo/error-boundaries-y-portals": () => <ErrorBoundariesYPortals />,
   "react-a-fondo/stores-externos-y-memoizacion": () => <StoresExternosYMemoizacion />,
+  "react-moderno/suspense-y-use": () => <SuspenseYUse />,
+  "react-moderno/transiciones-y-actions": () => <TransicionesYActions />,
+  "react-moderno/useactionstate-y-useoptimistic": () => <UseactionstateYUseoptimistic />,
+  "react-moderno/react-compiler-y-ref-como-prop": () => <ReactCompilerYRefComoProp />,
+  "react-moderno/server-components": () => <ServerComponents />,
+  "react-ts-y-patrones/tipar-props-y-eventos": () => <TiparPropsYEventos />,
+  "react-ts-y-patrones/estado-y-reducers-tipados": () => <EstadoYReducersTipados />,
+  "react-ts-y-patrones/componentes-genericos-y-polimorficos": () => <ComponentesGenericosYPolimorficos />,
+  "react-ts-y-patrones/props-discriminadas-y-controlado": () => <PropsDiscriminadasYControlado />,
+  "react-ts-y-patrones/compound-y-headless": () => <CompoundYHeadless />,
+  "react-ts-y-patrones/render-props-hoc-y-design-system": () => <RenderPropsHocYDesignSystem />,
+  "estilos-y-ui/tailwind-y-css-modules": () => <TailwindYCssModules />,
+  "estilos-y-ui/radix-shadcn-y-variantes": () => <RadixShadcnYVariantes />,
+  "estilos-y-ui/animaciones-y-dark-mode": () => <AnimacionesYDarkMode />,
+  "estilos-y-ui/accesibilidad-avanzada": () => <AccesibilidadAvanzada />,
+  "routing/routing-spa-y-react-router": () => <RoutingSpaYReactRouter />,
+  "routing/loaders-actions-y-rutas-protegidas": () => <LoadersActionsYRutasProtegidas />,
+  "routing/search-params-y-tanstack-router": () => <SearchParamsYTanstackRouter />,
+  "routing/code-splitting-por-ruta": () => <CodeSplittingPorRuta />,
   "web-y-herramientas/http-y-el-navegador": () => <HttpYElNavegador />,
   "web-y-herramientas/devtools-y-terminal": () => <DevtoolsYTerminal />,
   "web-y-herramientas/git-y-github": () => <GitYGithub />,

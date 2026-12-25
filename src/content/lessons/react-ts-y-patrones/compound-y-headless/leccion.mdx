@@ -1,0 +1,421 @@
+## Un ticket que pide "solo un icono más"
+
+El panel de ajustes de la aplicación tiene unas pestañas que alguien escribió hace tiempo con una API de
+arrays. Esta semana llega este ticket:
+
+> **#1342 — "Pestañas de ajustes: icono, contador y teclado."**
+>
+> - Producto quiere un icono en la pestaña «Seguridad», un contador en «Notificaciones» y la pestaña
+>   «Facturación» deshabilitada para quien no es administrador.
+> - QA: con el teclado no se puede navegar entre pestañas con las flechas, y el lector de pantalla las
+>   anuncia como "botón", sin decir cuál está seleccionada.
+> - El equipo de la app de administración quiere **el mismo comportamiento**, pero como lista lateral
+>   con otro aspecto.
+
+El componente actual se usa así:
+
+```tsx
+<Tabs
+  tabs={[
+    { id: "seg", label: "Seguridad", content: <Seguridad /> },
+    { id: "not", label: "Notificaciones", content: <Notificaciones /> },
+  ]}
+/>
+```
+
+Cada petición nueva exige una prop nueva: `icon`, `badge`, `disabled`, `renderLabel`, `tabClassName`...
+La propuesta del PR ya tiene once props. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué es un **compound component** y cómo se coordinan sus piezas sin pasarse props?
+2. ¿Por qué `Children.map` con `cloneElement` no vale y qué lo sustituye?
+3. ¿Qué significa **headless**: qué parte es lógica y cuál es presentación?
+4. ¿Qué accesibilidad mínima necesitan unas pestañas?
+
+---
+
+## Por qué la API de arrays se queda corta
+
+La documentación de React describe tres formas de que un componente padre y sus hijos cooperen: exponer
+varios componentes (`RowList` y `Row`), aceptar un array de objetos (como esta API de pestañas) o llamar a una
+*render prop*. Del array de objetos dice que permite asociar datos extra a cada elemento (su ejemplo es justamente un
+`TabSwitcher` con `header` y `content`). El inconveniente lo ponemos nosotros: cada vez que el consumidor
+quiere controlar algo del marcado, el array obliga a añadir una prop. En cambio, con varios componentes, el
+consumidor escribe el marcado que quiere y el padre solo coordina.
+
+HTML ya funciona así: un `select` con sus `option`, una `ul` con sus `li`, un `details` con su `summary`. Las
+piezas no se pasan nada por atributos; el navegador las relaciona por su posición. Los *compound components*
+llevan esa idea a React.
+
+Del otro lado, las librerías de componentes accesibles han dado forma a la idea de **headless**: Radix
+Primitives describe sus componentes como un conjunto de bajo nivel, con foco en la accesibilidad, que se
+entrega **sin estilos**; TanStack Table se presenta como "headless por diseño": aporta la lógica y el estado, y
+deja el marcado y los estilos al consumidor. El patrón de pestañas, a su vez, no se inventa: la guía de
+prácticas de autoría de WAI-ARIA describe sus roles, atributos y teclado.
+
+## La instalación eléctrica de un edificio
+
+Usaremos una sola imagen. Un componente con piezas es **un edificio con su instalación eléctrica**:
+
+- **`Tabs` es el cuadro eléctrico**: guarda el estado (qué pestaña está activa) y lo expone por el cable
+  troncal, que en React es el **contexto**.
+- **`Tab` y `TabPanel` son enchufes**: pueden estar en cualquier habitación (a cualquier profundidad, dentro
+  de otros componentes) y se conectan al cuadro **más cercano** por encima. Dos edificios (dos `Tabs`) tienen
+  cuadros distintos y no se mezclan.
+- **Headless es una instalación sin lámparas**: el cableado, las protecciones y las normas (estado, teclado,
+  atributos ARIA) vienen hechos; las lámparas (el marcado y los estilos) las eliges tú.
+
+La imagen tiene un límite: la corriente eléctrica fluye de forma continua, y en React el contexto no
+"fluye": cada vez que el valor del cuadro cambia, React vuelve a renderizar los consumidores. Lo veremos.
+
+---
+
+## Capa 1: compound components
+
+### Primer intento: inyectar props en los hijos
+
+La reacción habitual es hacer que `Tabs` recorra sus hijos y les inyecte lo que necesitan:
+
+```tsx
+function Tabs({ children, active }) {
+  return (
+    <div>
+      {Children.map(children, (child) =>
+        cloneElement(child, { active: child.props.value === active }),
+      )}
+    </div>
+  );
+}
+```
+
+Funciona con `<Tab>` directos y se rompe en cuanto alguien los envuelve. La documentación de React lo
+advierte: usar `Children` es poco habitual y puede dar código frágil, porque `children` es una estructura
+opaca que **no incluye el resultado de renderizar** los componentes que contiene. `Tabs` solo ve el elemento
+`<ConIcono>`, no el `<Tab>` que `ConIcono` renderiza por dentro.
+
+<Pregunta id="rtp-clonar-hijos-envueltos" />
+
+### El contexto como cable troncal
+
+La alternativa es que las piezas no dependan de quién las rodea. `Tabs` crea un contexto y cada `Tab` lo lee:
+el valor es el del **proveedor más cercano** por encima del componente que lo lee, a cualquier profundidad.
+
+<Pregunta id="rtp-proveedor-mas-cercano" />
+
+En React 19 el contexto se renderiza directamente como proveedor (`<TabsContext value={...}>`); la forma
+anterior, `<TabsContext.Provider value={...}>`, sigue funcionando pero se considera la manera antigua de
+hacerlo. Sin proveedor, `useContext` devuelve el valor por defecto de `createContext`, y para eso hay un truco
+de diseño: crear el contexto con `null` y leerlo con un hook propio que lance un error con sentido.
+
+```tsx
+const TabsContext = createContext<TabsContextValue | null>(null);
+
+function useTabsContext(componente: string): TabsContextValue {
+  const ctx = useContext(TabsContext);
+  if (ctx === null) throw new Error(`<${componente}> debe usarse dentro de <Tabs>`);
+  return ctx;
+}
+```
+
+<Pregunta id="rtp-contexto-sin-proveedor" />
+
+El valor por defecto solo se usa si **no hay** proveedor; uno que provee `undefined` suministra `undefined`.
+No es una diferencia teórica: es la razón de que el truco sea `null` y un hook, y no un valor por defecto "de
+mentira".
+
+<Pregunta id="rtp-proveedor-con-undefined" />
+
+### Las piezas completas
+
+```tsx
+export function Tabs({ defaultValue, onValueChange, children }: TabsProps) {
+  const baseId = useId();
+  const [selected, setSelected] = useState(defaultValue);
+  function select(value: string) {
+    setSelected(value);
+    onValueChange?.(value);
+  }
+  return <TabsContext value={{ baseId, selected, select }}>{children}</TabsContext>;
+}
+
+export function Tab({ value, children }: TabProps) {
+  const { baseId, selected, select } = useTabsContext("Tab");
+  const active = selected === value;
+  return (
+    <button
+      type="button"
+      role="tab"
+      id={`${baseId}-tab-${value}`}
+      aria-selected={active}
+      aria-controls={`${baseId}-panel-${value}`}
+      tabIndex={active ? 0 : -1}
+      onClick={() => select(value)}
+    >
+      {children}
+    </button>
+  );
+}
+```
+
+`TabPanel` es el espejo: `role="tabpanel"`, `aria-labelledby` hacia la pestaña y el atributo `hidden` si
+no está seleccionada. Dos detalles de diseño:
+
+- **Los ids.** Se construyen con `useId()` (único por instancia) más el `value`. Si usaras solo el `value`,
+  dos `Tabs` en la misma página repetirían ids y los atributos ARIA que los referencian se volverían ambiguos.
+- **Quién decide el estado.** Aquí `Tabs` guarda su propio estado (no controlado). Para que además se pueda
+  controlar desde fuera (`value` y `onValueChange`), se aplica lo de la lección anterior: el estado de `Tabs`
+  sale de un `useControllableState`.
+
+<Pregunta id="rtp-ids-duplicados" />
+
+<AntesDeSeguir>
+
+`Tabs` crea el objeto `{ baseId, selected, select }` en cada render. Si `Tabs` se vuelve a renderizar por un
+motivo ajeno (por ejemplo, un estado de hover propio) pero `selected` no cambia, ¿se vuelven a renderizar sus
+`Tab`?
+
+<Respuesta>
+
+Sí: el objeto es nuevo en cada render, y React compara el valor anterior y el nuevo con `Object.is` para
+decidir si re-renderiza a los consumidores. Con `useMemo` para el valor, el consumidor no se re-renderiza.
+(Comprobado con React 19.3, con los `children` de `Tabs` llegando desde fuera: un `Tab` que cuenta sus renders pasa
+de 1 re-render por cada cambio del estado ajeno a 0 con el valor memoizado.) La documentación de `useContext` dice que en aplicaciones pequeñas esto no es un
+problema y presenta el `useMemo` como una optimización de rendimiento.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Callout type="clave">
+
+Un compound component son piezas exportadas por separado (`Tabs`, `TabList`, `Tab`, `TabPanel`) que
+comparten estado por un contexto que **crea el padre** y que **leen las piezas** mediante un hook propio. El
+consumidor decide el marcado, el orden y qué envoltorios usar: las piezas solo exigen estar dentro de
+`Tabs`.
+
+</Callout>
+
+Con esto, el ticket #1342 se resuelve sin props nuevas: el icono y el contador son hijos de `Tab`, la pestaña
+deshabilitada es una prop más de esa `Tab` (no de la lista entera), y un `TabAjustes` propio puede envolver a `Tab` sin romper nada.
+
+Hora de construir las dos piezas clásicas, pestañas y menú, con exactamente este esqueleto:
+
+<Ejercicio id="rtp-tabs-compound" />
+
+<Ejercicio id="rtp-menu-compound" />
+
+---
+
+## Capa 2: headless
+
+### Separar la instalación de las lámparas
+
+Cuando el equipo de la app de administración pide "lo mismo, pero lateral", tienes dos opciones malas:
+copiar el componente (y con él el teclado y los atributos ARIA, que ahora hay que mantener dos veces) o añadir
+un `variant` con ramas de marcado dentro. La alternativa es separar en dos capas:
+
+| Capa | Qué contiene |
+|---|---|
+| Comportamiento (hook) | Estado de la pestaña activa, teclado, foco, atributos ARIA |
+| Presentación (componente) | Elementos HTML, clases, iconos, animaciones |
+
+<Pregunta id="rtp-dos-presentaciones" />
+
+El hook no devuelve JSX: devuelve **objetos de props** (*prop getters*) que la presentación esparce sobre
+sus elementos.
+
+```tsx
+function Barra() {
+  const t = useTabs({ values: ["seg", "not"] });
+  return (
+    <>
+      <div {...t.getTabListProps()}>
+        <button {...t.getTabProps("seg")}>Seguridad</button>
+        <button {...t.getTabProps("not")}>Notificaciones</button>
+      </div>
+      <section {...t.getPanelProps("seg")}>…</section>
+      <section {...t.getPanelProps("not")}>…</section>
+    </>
+  );
+}
+```
+
+La versión lateral usa el mismo hook con `ul`, `li` y `a`, y `orientation: "vertical"`.
+
+<Pregunta id="rtp-hook-no-comparte-estado" />
+
+### La lógica pura primero
+
+Lo más valioso del hook es el teclado. Y es una **función pura**: dada la lista de pestañas, la actual y la
+tecla, devuelve cuál sigue. No necesita React ni DOM para probarse.
+
+<AntesDeSeguir>
+
+Con `values = ["a", "b", "c"]`, ¿qué devuelve la función al pulsar la flecha derecha en `"c"`? ¿Y al
+pulsar `Tab`?
+
+<Respuesta>
+
+La flecha derecha desde la última vuelve a la primera: `"a"`. `Tab` no es una tecla de las pestañas:
+devuelve `null`, y el hook no cancela el evento, de modo que el navegador saca el foco de la lista, como pide la
+guía WAI-ARIA.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtp-siguiente-simulacion" />
+
+<Ejercicio id="rtp-siguiente-pestana" />
+
+### La accesibilidad mínima de unas pestañas
+
+Lo que el lector de pantalla y el teclado necesitan, según la guía de WAI-ARIA para pestañas:
+
+- **Roles:** `tablist` en el contenedor, `tab` en cada pestaña y `tabpanel` en cada panel.
+- **Estado y relaciones:** `aria-selected="true"` en la activa y `"false"` en las demás; `aria-controls` en la
+  pestaña apuntando al id de su panel; `aria-labelledby` en el panel apuntando al id de su pestaña.
+- **Teclado:** la tecla Tab entra a la lista por la pestaña activa y sale al siguiente elemento de la página;
+  las flechas (izquierda y derecha en horizontal, arriba y abajo en vertical) mueven entre pestañas y dan la
+  vuelta al llegar al final; Home y End van a la primera y a la última (opcionales en la guía).
+- **Roving tabindex:** solo la pestaña activa está en la secuencia de Tab (`tabIndex=0`); las demás llevan `-1`
+  y se alcanzan con las flechas.
+- **Activación:** automática (la pestaña se activa al recibir el foco) o manual (con Enter o Espacio). La guía
+  recomienda la automática solo si los paneles se muestran sin latencia apreciable.
+
+<Pregunta id="rtp-aria-pestanas" />
+
+<Pregunta id="rtp-roving-tabindex" />
+
+<Pregunta id="rtp-activacion-manual" />
+
+<Callout type="cuidado">
+
+Esto es la accesibilidad **básica** del patrón, no una auditoría. Quedan fuera cosas que un componente de
+producción necesita: probar con lectores de pantalla reales, orientar la lista con `aria-orientation` (el hook
+sí lo expone), foco al abrir un menú o un diálogo, cierre con Escape. En esta lección no se mide nada de eso
+con un lector de pantalla; lo que sí se comprueba (con React real) son los atributos y el comportamiento del
+código.
+
+</Callout>
+
+### El hook completo
+
+```tsx
+export function useTabs({ values, defaultValue = values[0], orientation = "horizontal", disabled = [], onChange }: Options) {
+  const baseId = useId();
+  const [selected, setSelected] = useState(defaultValue);
+  const elements = useRef(new Map<string, Focusable>());
+
+  function select(value: string) {
+    if (value === selected || disabled.includes(value)) return;
+    setSelected(value);
+    onChange?.(value);
+  }
+
+  return {
+    selected,
+    select,
+    getTabListProps: () => ({ role: "tablist" as const, "aria-orientation": orientation }),
+    getTabProps: (value: string) => ({
+      role: "tab" as const,
+      id: `${baseId}-tab-${value}`,
+      "aria-selected": value === selected,
+      "aria-controls": `${baseId}-panel-${value}`,
+      tabIndex: value === selected ? 0 : -1,
+      disabled: disabled.includes(value),
+      onClick: () => select(value),
+      onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+        const next = siguientePestana(values, value, e.key, { orientation, disabled });
+        if (next === null) return;
+        e.preventDefault();
+        select(next);
+        elements.current.get(next)?.focus();
+      },
+      ref: (el: Focusable | null) => {
+        if (el) elements.current.set(value, el);
+        else elements.current.delete(value);
+      },
+    }),
+    getPanelProps: (value: string) => ({ /* role, id, aria-labelledby, hidden */ }),
+  };
+}
+```
+
+Fíjate en dos detalles. El `ref` es una función que el hook usa para recordar los elementos y poder darles el
+foco (en React 19, `ref` se puede pasar como cualquier otra prop, y un objeto de props puede incluirlo). Y el
+estado vive dentro del hook: dos llamadas, dos estados.
+
+<Ejercicio id="rtp-use-tabs-headless" />
+
+### Las dos capas juntas
+
+Compound y headless no compiten; se combinan. Un compound component puede llamar a `useTabs` en el padre y
+publicar el resultado por contexto, y cada pieza se limita a esparcir los props que le corresponden:
+
+Con un hook `useTabsContext` como el de antes (que lanza si falta el proveedor):
+
+```tsx
+const TabsContext = createContext<ReturnType<typeof useTabs> | null>(null);
+
+function Tabs({ values, children }: { values: string[]; children: ReactNode }) {
+  const tabs = useTabs({ values });
+  return <TabsContext value={tabs}>{children}</TabsContext>;
+}
+
+function Tab({ value, children }: { value: string; children: ReactNode }) {
+  const tabs = useTabsContext("Tab");
+  return <button type="button" {...tabs.getTabProps(value)}>{children}</button>;
+}
+```
+
+Así el consumidor conserva la comodidad de `Tabs`, `Tab` y `TabPanel` con el marcado a su gusto, y el
+comportamiento sigue estando en un solo sitio. (Esta combinación se ha comprobado con React 19.3 renderizando
+pestañas y haciendo clic: cambian de panel y las ids siguen enlazadas.)
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1342.
+
+1. **Compound components.** Un conjunto de piezas exportadas por separado (`Tabs`, `TabList`, `Tab`,
+   `TabPanel`) que comparten un contexto creado por el padre. Las piezas no se pasan props entre sí: leen el
+   cuadro más cercano por encima.
+2. **`Children.map` frente a contexto.** `cloneElement` solo alcanza a los hijos directos y no ve lo que
+   renderizan los componentes envueltos; el contexto llega a cualquier profundidad. Por eso un `TabAjustes`
+   propio, un icono o un contador dentro de `Tab` ya no rompen nada.
+3. **Headless.** El estado, el teclado, el foco y los atributos ARIA viven en `useTabs`, que devuelve
+   objetos de props y ningún JSX; la barra horizontal y la lista lateral solo ponen marcado y estilos.
+4. **Accesibilidad mínima.** Roles `tablist`/`tab`/`tabpanel`, `aria-selected`, `aria-controls` y
+   `aria-labelledby`, tabIndex itinerante, flechas con vuelta, Home y End, y la activación automática o manual
+   según la latencia de los paneles.
+
+El PR de once props se cierra. En su lugar, queda una API de piezas, un hook probado sin DOM y dos
+presentaciones.
+
+---
+
+## Práctica
+
+Los cuatro ejercicios van de lo concreto a lo reutilizable. Los dos primeros construyen `Tabs` y `Menu` como
+compound components (contexto, ids por instancia, error fuera del padre). Los otros dos extraen el comportamiento
+de las pestañas: primero como función pura de teclado (con el compilador real comprobando los tipos) y
+después como el hook `useTabs` con prop getters.
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decir por qué una API con once props es el síntoma de que el consumidor necesita controlar el
+marcado, y cómo los compound components resuelven eso: un padre que crea un contexto, piezas que lo leen
+mediante un hook que falla con un mensaje claro si falta el proveedor, ids únicos por instancia con `useId` y
+un contexto que, al ser el del proveedor más cercano, permite envolver las piezas como quieras. También puedes
+explicar por qué `Children.map` y `cloneElement` se rompen con los envoltorios.
+
+Del lado headless, sabes separar el comportamiento (estado, teclado, foco, atributos ARIA) en un hook que
+devuelve prop getters, probar la lógica de teclado como función pura y reutilizar el mismo hook en dos
+presentaciones. Y conoces lo mínimo de accesibilidad del patrón de pestañas, y también lo que queda fuera.
+
+Te quedan dos patrones del mismo módulo: los que verás en código antiguo (render props, que ya viste en la página de
+`Children` como alternativa, y HOCs) y la unión de todo en un **design system**, donde compound, headless,
+variantes y tokens trabajan juntos.

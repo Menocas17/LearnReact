@@ -1,0 +1,532 @@
+## Dos tickets, un mismo martes
+
+DevBoard, el panel de proyectos de tu equipo, lleva meses creciendo. Hoy entran dos tickets seguidos:
+
+> **#1371 — "La primera visita en móvil tarda una eternidad".** Medido con la pestaña Network en una
+> conexión lenta: antes de ver nada, el navegador descarga **un único fichero JavaScript enorme**.
+> Dentro viaja el código de Informes (con la librería de gráficos, la más pesada), el de Ajustes y
+> el del editor de tareas, aunque quien entra en la home solo necesita la home.
+
+Lo arreglas en diez minutos. El router tenía esto:
+
+```tsx
+import Home from "./pages/Home";
+import Informes from "./pages/Informes";
+import Ajustes from "./pages/Ajustes";
+```
+
+y lo dejas así:
+
+```tsx
+import { lazy } from "react";
+import Home from "./pages/Home";
+
+const Informes = lazy(() => import("./pages/Informes"));
+const Ajustes = lazy(() => import("./pages/Ajustes"));
+```
+
+El build ahora genera varios ficheros y la home pesa una fracción. Se despliega. Y el mismo jueves
+llega el siguiente:
+
+> **#1388 — "Pantalla en blanco al abrir Informes tras la actualización".** Un cliente tenía DevBoard
+> abierto desde ayer. Pulsó "Informes" y toda la aplicación se quedó en blanco, sin menú ni
+> cabecera. Al recargar con F5, funciona.
+
+Tú no tocaste nada de Informes. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué parte del arreglo la hace el bundler y qué parte hace React? ¿Por qué hace falta `import()`
+   si ya existe `lazy`?
+2. ¿Qué papel juega `Suspense` y dónde conviene ponerlo para que la app no "parpadee"?
+3. ¿Se puede adelantar la descarga para que el clic ya encuentre el código listo?
+4. ¿Por qué falla justo después de un despliegue, y cómo se evita que un chunk que no llega tumbe la
+   pantalla entera?
+
+---
+
+## Trasfondo: del módulo estático al chunk bajo demanda
+
+Los módulos ES nacieron con `import` estático: el navegador (o el bundler) lee todos los `import` de
+un fichero **antes de ejecutarlo**, de modo que el grafo de módulos queda completo de antemano.
+Es perfecto para el análisis estático y para eliminar código muerto, pero tiene un coste: todo lo
+que aparece en ese grafo se descarga y se evalúa, se use o no.
+
+La salida es el `import()` dinámico: una expresión que, al ejecutarse, **devuelve una promesa** que
+se cumple con el objeto de espacio de nombres del módulo. MDN lo lista entre los casos de uso:
+cuando importar de forma estática ralentiza significativamente la carga o aumenta el uso de memoria
+y es poco probable que necesites el código. También avisa de lo contrario: para las dependencias
+iniciales, la forma estática es preferible.
+
+React se sumó con la versión 16.6, que introdujo `React.lazy()` para hacer *code splitting*
+envolviendo un `import()` dinámico; el anuncio decía entonces que la función todavía no estaba
+disponible para renderizado en servidor. Hoy la documentación de Suspense recoge muchos más usos
+(datos con `use`, streaming), pero el primero que llegó fue este.
+
+Los bundlers aportan la tercera pieza: ven el `import()` en tiempo de build y **parten el grafo ahí**.
+La documentación de esbuild lo resume en dos usos: el código compartido entre puntos de entrada se
+separa en un fichero que ambos importan, y el código referenciado por `import()` se separa en un
+fichero que solo se pide cuando esa expresión se ejecuta.
+
+## Una mudanza con cajas por habitación
+
+Imagina que te mudas a un piso nuevo. Una opción: un único camión con **todas** las cajas, y no
+puedes entrar en el piso hasta que lo hayas descargado entero. La otra: cajas **etiquetadas por
+habitación**; descargas primero la del salón y las demás cuando alguien entra en esa habitación.
+
+- El **bundle único** es el camión entero.
+- `import()` es la **etiqueta** que el bundler lee al empaquetar: "esta caja va aparte".
+- `React.lazy` es la **orden de pedirla**: "cuando alguien entre en esta habitación por primera vez,
+  pide la caja".
+- `Suspense` es el **cartel en la puerta**: "volvemos en un momento" mientras la caja llega.
+- El error boundary es la **nota** que dejas si la caja nunca llegó.
+- La precarga es **pedir la caja de la habitación contigua** mientras el usuario aún está en el pasillo.
+
+Dónde falla la metáfora: una caja no depende de otra. Los chunks sí comparten módulos, y el bundler
+decide cuándo sacarlos a un tercer chunk. Lo veremos medido.
+
+---
+
+## Capa 1: quien divide es el bundler
+
+La primera pregunta del caso se responde construyendo. Con un proyecto mínimo (React 19, tres páginas
+y Vite 8.4.6, el mismo que usa este curso), hice dos builds: uno con los tres imports estáticos y otro
+con `Informes` y `Ajustes` en `lazy(() => import(...))`:
+
+| Build | Ficheros JS | Qué contiene cada uno |
+| --- | --- | --- |
+| Imports estáticos | 1 | todo en `index-….js` |
+| Dos `lazy(() => import(...))` | 3 | `index` (React y la home), `Informes-….js` y `Ajustes-….js` |
+
+Si el segundo build salió con más ficheros fue porque el bundler vio dos `import()`, no porque React
+hiciera nada: `React.lazy` no sabe de ficheros. Si en lugar de `lazy` escribes `import()` en
+cualquier otro sitio, el bundler también corta. Y si escribes `lazy(() => Promise.resolve(...))`, no
+hay corte, porque no hay `import()`.
+
+<Pregunta id="cs-import-estatico-vs-dinamico" />
+
+Dos propiedades de `import()` que importan más adelante. Primero, es JavaScript estándar y ejecuta
+el módulo una sola vez por especificador, no una vez por llamada. Predice antes de abrir:
+
+<AntesDeSeguir>
+
+Este módulo carga dos veces el mismo módulo. ¿Qué imprime?
+
+```js
+const url = "data:text/javascript,console.log('evaluado');export default 1;export const x = 2";
+
+const a = await import(url);
+const b = await import(url);
+
+console.log(a === b);
+console.log(a.default + a.x);
+```
+
+<Respuesta>
+
+```
+evaluado
+true
+3
+```
+
+El módulo se evalúa una vez y las dos llamadas devuelven **el mismo objeto de espacio de nombres**.
+Ese objeto tiene el export por defecto en la clave `default` (por eso `a.default + a.x` es `1 + 2`).
+Esto último es importante: el `default` que `React.lazy` espera es justo la clave `default` de ese
+objeto.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cs-import-una-vez" />
+
+<Profundiza titulo="¿y el CSS y los chunks que comparten módulos?">
+
+El bundler no solo corta: **reparte**. En mi proyecto de prueba, `shared.js` lo usaban la home (que
+vive en la entrada) y las dos rutas perezosas:
+
+- **esbuild** (con `splitting: true`) lo sacó a un chunk aparte, porque agrupa los módulos por el
+  conjunto de puntos de entrada o `import()` que los alcanzan.
+- **Vite** lo dejó en el chunk de la entrada, que ya se carga antes que cualquier ruta. Y cuando lo
+  usaban solo `Informes` y `Ajustes`, sí creó un chunk `shared-….js` para las dos.
+- Cuando `Informes` importa una ruta perezosa más (`Exportar`) y ambas usan `util2.js`, Vite lo
+  mantuvo dentro del chunk de `Informes` (esbuild lo separó en un chunk propio).
+
+Para Vite, la documentación añade dos detalles: el CSS de un chunk asíncrono se extrae a su propio
+fichero y el chunk no se evalúa hasta que el CSS ha cargado, y si dos chunks asíncronos dependen de uno
+común, Vite reescribe los `import()` con un paso de precarga para que el común se pida en
+paralelo y no en cascada. Todo esto es del bundler: React no interviene.
+
+</Profundiza>
+
+---
+
+## Capa 2: `lazy` decide cuándo, y exige una forma
+
+`lazy(load)` devuelve un componente. `load` es una función **sin parámetros** que devuelve una promesa
+(o *thenable*) que se resuelve a un objeto cuya propiedad `default` es un componente válido. Hay tres
+detalles que causan tickets, y todos salen de la documentación de React.
+
+**Cuándo.** React no llama a `load` hasta que intenta renderizar el componente por primera vez. Y
+cachea tanto la promesa como su valor: no la llama más de una vez.
+
+**La forma.** Si el módulo exporta el componente **con nombre**, `default` es `undefined`. La promesa sí
+se cumple, pero React lanza un error al renderizar. Se adapta en el `.then`:
+
+```tsx
+const Informes = lazy(() =>
+  import("./pages/Informes").then((m) => ({ default: m.Informes })),
+);
+```
+
+**Dónde.** `lazy` se declara a nivel de módulo, nunca dentro de un componente.
+
+Antes de leer la respuesta, un experimento de cabeza:
+
+<AntesDeSeguir>
+
+Declaras `const Informes = lazy(carga)` en un módulo, y `carga` incrementa un contador y devuelve
+un `import()`. La aplicación arranca en la home y nadie visita `/informes`. ¿Cuánto vale el contador
+después de arrancar? ¿Y después de montar `Informes` dos veces seguidas (visitarla, salir y volver)?
+
+<Respuesta>
+
+**0** tras arrancar, y **1** tras montarla dos veces. Lo medí montando React 19.3.0 con `react-dom/client`:
+declarar el `lazy` no llama a `carga`; el primer render sí; el segundo montaje reutiliza el resultado
+cacheado.
+
+Por eso la home no paga el coste de `Informes`: el `import()` está *dentro* de una función que
+nadie ha invocado. Pero cuidado con el matiz: el bundler ya la hizo un chunk, y el chunk existe en
+el servidor sin que nadie lo pida.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cs-lazy-sin-default" />
+
+<Pregunta id="cs-lazy-cuando-carga" />
+
+La tercera regla, la del módulo, se entiende mejor viendo el fallo:
+
+```tsx
+function Editor() {
+  const [n, setN] = useState(0);
+  const Vista = lazy(() => import("./Vista")); // 🔴
+  // …
+}
+```
+
+Cada ejecución de `Editor` crea un `lazy` nuevo con **su propia caché**, así que `load` se vuelve a
+llamar en cada render del padre. La documentación avisa de que esto reinicia el estado en cada
+re-render. En mi experimento con linkedom el estado del hijo sobrevivió (el `import()` devolvía la
+misma función de componente), pero la carga sí se repitió: es una dependencia de que el chunk esté ya
+resuelto, no una garantía.
+
+<Pregunta id="cs-lazy-dentro-componente" />
+
+---
+
+## Capa 3: Suspense es la frontera de espera
+
+Mientras el código de `Informes` no ha llegado, intentar renderizarlo **suspende**: React no puede
+dibujarlo todavía. `Suspense` marca hasta dónde llega el efecto y qué se muestra a cambio:
+
+```tsx
+<Suspense fallback={<Cargando />}>
+  <Informes />
+</Suspense>
+```
+
+React muestra el `fallback` hasta que todo el código y los datos que necesitan los hijos de esa
+frontera han llegado. Tres consecuencias que se pueden medir:
+
+**1. Una frontera es una unidad.** Si dentro hay dos hijos y uno suspende, **ambos** se sustituyen por
+el fallback, y reaparecen juntos. Medido con dos componentes perezosos de 10 ms y 60 ms:
+
+<AntesDeSeguir>
+
+`Resumen` (10 ms) y `Detalle` (60 ms) son hermanos dentro del mismo `Suspense`. ¿Qué hay en pantalla a
+los 30 ms? ¿Y si cada uno tuviera su propio `Suspense`?
+
+<Respuesta>
+
+Con un solo `Suspense`: **solo el fallback** a los 30 ms; ambos aparecen cuando termina `Detalle`. Con
+uno por componente, a los 30 ms ya se ve `Resumen` y `Detalle` sigue mostrando su fallback.
+
+No hay una frontera "correcta": es una decisión de diseño. Una frontera por ruta evita que la
+cabecera y el menú desaparezcan, y una frontera pequeña dentro de la ruta deja que cada panel aparezca
+cuando llega.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cs-un-suspense-o-varios" />
+
+**2. Lo ya revelado no vuelve a esconderse si la actualización es una transición.** Si ya
+había contenido en pantalla y llega una actualización urgente que vuelve a suspender, React
+oculta ese contenido y muestra el fallback. Si la actualización va dentro de `startTransition`, React
+mantiene la pantalla anterior hasta que la nueva esté lista. En una navegación entre rutas, eso es la
+diferencia entre un parpadeo con un spinner y un cambio limpio. La documentación añade matices: las
+fronteras recién creadas siempre muestran su fallback, y las actualizaciones urgentes no se retrasan.
+
+<Pregunta id="cs-transicion-ya-revelado" />
+
+**3. Suspense solo ve lo que suspende.** Un `lazy`, un `use(promesa)` o una librería con soporte para
+Suspense. No ve una descarga que hagas dentro de un efecto o de un manejador de eventos: la
+documentación es explícita en que esos casos no activan el fallback.
+
+<Callout type="clave">
+
+`lazy` hace que el componente **suspenda**; `Suspense` **decide qué se ve mientras tanto**. Sin una
+frontera por encima, no hay nadie que decida. Pon una frontera por ruta, en el layout, y fronteras
+más finas donde un panel pueda llegar después sin que el resto tenga que esperar.
+
+</Callout>
+
+---
+
+## Capa 4: por qué dividir por ruta
+
+La ruta es el punto de corte natural por una razón práctica: **la URL ya dice qué código hace falta**.
+Quien está en `/` no necesita Informes, y quien está en `/informes` necesita el árbol de Informes pero
+no el de Ajustes. Dividir por componente suelto es posible, pero cada corte es una petición más y una
+espera más; dividir por ruta recorta lo grande con pocos cortes y deja claro dónde va cada frontera.
+
+Qué hace cada herramienta es lo que más se confunde, así que conviene separarlo:
+
+| Herramienta | ¿Divide por ruta? | Qué documenta |
+| --- | --- | --- |
+| React | No divide nada | `lazy` retrasa la carga del código hasta el primer render y `Suspense` muestra el fallback |
+| Vite o esbuild sueltos | Solo donde hay `import()` | Parten el grafo en cada `import()`; tú escribes los `lazy` y las fronteras |
+| React Router, modo framework | Automático | Cada módulo de ruta referenciado en la configuración es un punto de entrada del bundler: quien visita `/about` carga `about.tsx` y no `contact.tsx` |
+| React Router, modo data | Con la propiedad `lazy` de la ruta | `lazy` carga la implementación de la ruta (`loader`, `Component`…) mientras la definición (`path`, `index`) está al principio, de modo que el router sigue emparejando de forma síncrona |
+| Next.js, App Router | Automático para Server Components | La guía de producción habla de división por segmentos de ruta; para Client Components usas `next/dynamic` o `React.lazy` con Suspense |
+
+En Next 16 (documentación incluida en `node_modules/next/dist/docs`), `next/dynamic` es "un compuesto de
+`React.lazy()` y Suspense", y el lazy loading se aplica a **Client Components**. Un ejemplo de la propia
+guía:
+
+```tsx
+"use client";
+
+import dynamic from "next/dynamic";
+
+const Grafico = dynamic(() => import("../components/Grafico"), {
+  loading: () => <p>Cargando…</p>,
+});
+```
+
+`ssr: false` solo se puede usar dentro de un Client Component; en un Server Component la guía dice que
+no se admite.
+
+<Pregunta id="cs-next-que-es-de-quien" />
+
+Los tres mundos conviven con la misma idea: un corte donde hay un `import()`, una espera mientras llega
+y un fallback. Cambia quién escribe cada pieza.
+
+---
+
+## Capa 5: precarga, o pedir la caja antes del clic
+
+Dividir por ruta tiene un coste: al hacer clic, hay una espera nueva. La respuesta es **adelantar** la
+descarga. Con React puro y un bundler, el patrón es dar nombre a la función de carga y usarla en dos
+sitios:
+
+```tsx
+const cargarInformes = () => import("./pages/Informes");
+const Informes = lazy(cargarInformes);
+
+<Link to="/informes" onMouseEnter={cargarInformes} onFocus={cargarInformes}>
+  Informes
+</Link>
+```
+
+El hover llama a `import()`. Cuando después `lazy` llame a `load`, el módulo ya está (o ya va de
+camino): el navegador no lo evalúa dos veces. Medí ese caso: llamando a `import()` antes del render y
+con un `lazy` sobre la misma función, el módulo se evaluó **una vez**.
+
+<AntesDeSeguir>
+
+Este modelo (JavaScript puro) copia cómo `lazy` cachea la promesa. El usuario pasa el ratón y hace
+clic. ¿Cuántas "red" hay y en qué orden salen?
+
+```js
+const registro = [];
+const load = () => {
+  registro.push("red");
+  return Promise.resolve({ default: "Informes" });
+};
+
+function crearLazy(load) {
+  let promesa = null;
+  return { cargar: () => (promesa ??= load()) };
+}
+
+const Informes = crearLazy(load);
+Informes.cargar();
+registro.push("hover");
+const modulo = await Informes.cargar();
+registro.push("render " + modulo.default);
+console.log(registro.join(" > "));
+```
+
+<Respuesta>
+
+```
+red > hover > render Informes
+```
+
+Solo una "red", y antes que el hover (la precarga ya se ha lanzado cuando se anota el hover).
+El render posterior reutiliza la promesa. En el navegador pasa lo mismo en dos capas: `lazy`
+cachea la promesa y `import()` evalúa el módulo una vez.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cs-precarga-orden" />
+
+Los frameworks lo hacen por ti. En Next, `<Link>` hace *prefetch* de la ruta cuando entra en el viewport,
+solo en producción, y la profundidad depende de si la ruta es estática o dinámica. Se desactiva con
+`prefetch={false}`. Vite, por su parte, reescribe los `import()` con un paso de precarga para los chunks
+compartidos (la sección de la documentación se llama "Async Chunk Loading Optimization").
+
+---
+
+## Capa 6: cuando el chunk no llega
+
+Todo lo anterior funciona si el chunk llega. Pero un `import()` es una petición de red: puede fallar
+por una conexión inestable o, sobre todo, porque el fichero **ya no existe**. Según MDN, si el
+fetch falla (red o un 404/500), la promesa **rechaza** (los navegadores usan un `TypeError`).
+
+Y React reacciona así: si la promesa de `lazy` rechaza, lanza el motivo hacia el **error boundary** más
+cercano, como cualquier error de renderizado. Sin boundary, el error sube hasta la raíz y el árbol se
+desmonta: es la pantalla en blanco del ticket #1388. El boundary tiene que ser, hoy, una clase:
+
+```tsx
+class LimiteDeRuta extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    return this.state.error ? <p>No se pudo cargar esta sección.</p> : this.props.children;
+  }
+}
+```
+
+Y aquí viene la trampa: **recuperarse es más difícil que capturar**.
+
+<AntesDeSeguir>
+
+La red falla, tu boundary muestra "Error" con un botón "Reintentar" que solo vuelve a pintar los hijos
+(`setState({ error: null })`), y la red ya ha vuelto. ¿Se recupera la ruta al pulsarlo?
+
+<Respuesta>
+
+**No**: sale el mismo error. El `lazy` guarda su resultado, y una promesa rechazada también es un
+resultado guardado; React no vuelve a llamar a `load`. Lo comprobé: tras el rechazo, el botón de
+reintentar y un segundo montaje dejaron el contador de llamadas en 1.
+
+Dos caminos que sí funcionaron: reintentar **dentro** de la función que recibe `lazy` (un bucle con
+`try/catch`), o crear un `lazy` nuevo para el reintento y cambiar la `key` del boundary para que
+vuelva a montarse. Es lo que practicarás en el primer ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cs-error-chunk-reintentar" />
+
+Hay una pieza más para el ticket: **por qué** falla justo tras un despliegue. Los bundlers ponen un
+hash del contenido en el nombre del fichero (`Informes-CfzbzQhW.js`) para que los navegadores puedan
+cachearlos para siempre. Dos builds con código distinto de mi proyecto de prueba produjeron
+`Informes-CfzbzQhW.js` y `Informes-pQrx3uas.js`. Una pestaña abierta desde ayer sigue ejecutando el JS
+antiguo, que pide el nombre antiguo; si el despliegue retiró esos ficheros, la petición falla.
+
+Vite documenta dos medidas:
+
+- el evento `vite:preloadError` que se emite cuando falla la carga de un import dinámico (con
+  `event.preventDefault()` el error no se lanza), por ejemplo para recargar la página;
+- `Cache-Control: no-cache` en el HTML, para que el HTML no referencie assets antiguos.
+
+<Pregunta id="cs-vite-despliegue-hash" />
+
+<Callout type="cuidado">
+
+Los error boundaries no capturan errores de manejadores de eventos ni de código asíncrono como
+`setTimeout`. Si cargas con `await import("./Editor")` dentro de un `onClick`, el `try/catch` es
+tuyo: ningún boundary lo verá.
+
+</Callout>
+
+<Profundiza titulo="chunks de más, cascadas y qué no dividir">
+
+Dividir no es gratis. Cada chunk es una petición, y si el chunk A necesita B y B necesita C, el
+navegador los descubre uno detrás de otro (una **cascada**); por eso Vite precarga la cadena entera
+por ti. Dos reglas prácticas, no oficiales: divide lo grande y poco visitado (rutas, un editor
+de texto enriquecido, un gráfico, un modal pesado), y no pagues un corte por un componente de 2 KB. Mide
+con el análisis de tamaño de tu bundler antes y después, y recuerda que MDN recomienda la forma estática
+para las dependencias iniciales.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al martes de los dos tickets.
+
+**¿Qué hizo el bundler y qué hizo React?** El bundler partió el grafo en cada `import()` y generó un
+chunk por ruta; React decide **cuándo** llamar a esa función (la primera vez que renderiza la ruta) y
+suspende hasta que llega. El `lazy` solo, sin `import()`, no divide nada.
+
+**¿Qué hace Suspense y dónde?** Es la frontera: muestra el fallback mientras algo suspende y repone el
+contenido cuando todo ha llegado. Una frontera por ruta, en el layout, para que menú y cabecera sigan
+en pantalla; y las actualizaciones de navegación como transición si no quieres que A desaparezca
+mientras B carga.
+
+**¿Se puede adelantar?** Sí: `onMouseEnter` y `onFocus` llaman a la misma función de carga que usa `lazy`,
+con lo que el clic ya encuentra el módulo en camino. Los frameworks lo automatizan (`<Link>` de Next en
+producción; el paso de precarga de Vite).
+
+**¿Por qué falló tras el despliegue?** Porque la pestaña antigua pedía un chunk con el hash anterior que
+el despliegue había retirado. El `import()` rechazó, `lazy` lanzó el error, no había boundary y el
+árbol se desmontó. La solución tiene tres capas: un error boundary por ruta, un reintento o recarga
+(`vite:preloadError`) y no dejar HTML cacheado.
+
+Fix de #1388: error boundary en el layout, `vite:preloadError` con recarga única y
+`Cache-Control: no-cache` en el HTML.
+
+---
+
+## Práctica
+
+El ticket #1371 pidió un mapa de lo que cae en cada fichero; el #1388, que la ruta se recupere sola.
+Cuatro ejercicios, de planificar el corte a escribir los tipos del adaptador.
+
+Primero modelas lo que hace el bundler: con un grafo de imports estáticos y dinámicos, calcula qué
+módulos van a cada chunk. Lo verifiqué contra esbuild real.
+
+<Ejercicio id="routing-planificar-chunks" />
+
+Segundo, la recuperación del #1388: un `lazy` que reintenta la descarga dentro de la función de carga.
+
+<Ejercicio id="routing-lazy-con-reintento" />
+
+Tercero, la precarga al pasar el ratón: la misma carga para el hover y para el render, sin repetirla.
+
+<Ejercicio id="routing-precarga-de-ruta" />
+
+Y cuarto, de tipos: el adaptador que convierte una exportación con nombre en la forma que `lazy` espera.
+
+<Ejercicio id="routing-carga-nombrada-tipada" />
+
+## Lo que ahora puedes explicar
+
+Sabes que el code splitting son dos mitades: un `import()` que el bundler convierte en un chunk, y un
+`lazy` más un `Suspense` que deciden cuándo se pide y qué se muestra mientras llega. Sabes por qué la
+ruta es el corte natural, cómo adelantar la descarga y por qué un chunk que no llega es un error de
+renderizado que hay que capturar y, sobre todo, reintentar. Con eso, cada ruta de DevBoard
+puede cargarse bajo demanda; lo que queda es decidir quién puede entrar en cada una, que es el asunto de las rutas protegidas.

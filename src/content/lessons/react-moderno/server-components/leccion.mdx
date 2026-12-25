@@ -1,0 +1,239 @@
+## El botón que reventó el build
+
+Un jueves, Marta añade un botón de «me gusta» a la página de artículos del blog y abre este ticket:
+
+> **#3104 — «Me gusta» rompe la página de artículos.** Añadí `onClick` al botón y el build falla con un error
+> sobre «event handlers». Probé `"use client"` arriba de `page.tsx` y ya no falla, pero ahora el error dice que la
+> página es un «async Client Component», el bundle de la página pesa mucho más y Dani dice que la
+> consulta a la base de datos «se ve en el navegador». También intenté pasarle a otro componente una función
+> `formatear` como prop y explota. Y puse `"use server"` en un componente para «hacerlo de servidor» y no cambió nada.
+
+Este es el código de partida:
+
+```tsx
+// app/post/[id]/page.tsx
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const post = await db.post.find(id);
+  return (
+    <main>
+      <h1>{post.titulo}</h1>
+      <p>{post.cuerpo}</p>
+      <button onClick={() => alert("¡Gracias!")}>Me gusta ({post.likes})</button>
+    </main>
+  );
+}
+```
+
+Esta lección responde a cuatro preguntas:
+
+1. ¿Qué significa que un componente «solo se ejecuta en el servidor» y por qué no puede tener `onClick` ni `useState`?
+2. ¿Qué hace exactamente `"use client"`, y por qué `"use server"` no es su pareja?
+3. ¿Qué puede cruzar la frontera entre servidor y cliente, y qué no?
+4. ¿Cómo se hace un botón interactivo dentro de una página de servidor sin perder lo que ganamos?
+
+---
+
+## Dos entornos, un solo árbol
+
+La imagen que usaremos es un **restaurante**. La **cocina** es el servidor: tiene la despensa (base de datos,
+secretos, sistema de archivos) y nadie de la sala entra. La **sala** es el navegador: las mesas, el timbre
+para llamar al camarero, todo lo interactivo. Lo que viaja entre las dos es **el plato servido**: salida ya
+preparada, descrita en una forma que se puede mandar por la ventanilla. Esa ventanilla es la frontera.
+
+La metáfora tiene un límite que conviene decir ya: en el restaurante la sala nunca cocina, pero en React los
+Client Components **también se renderizan en el servidor** (para generar el primer HTML). Lo que cambia no es
+dónde corre un componente en exclusiva, sino **si su código llega al navegador**. Volveremos a esto.
+
+## De dónde viene
+
+Antes de los Server Components, todos los componentes seguían lo que la documentación de Next.js llama hoy el modelo «Client
+Component»: se podían renderizar a HTML en el servidor, pero el mismo código se enviaba también al navegador para hidratar ese HTML. Los
+Server Components son otra cosa: React los define como componentes que se renderizan «antes de empaquetar, en un entorno separado de tu
+aplicación cliente o del servidor SSR». Pueden ejecutarse una vez en build (en tu CI) o por cada petición. Su ventaja principal es que
+**su código nunca llega al navegador**: ni el componente ni las bibliotecas que usa.
+
+En Next.js (App Router), `layout.tsx` y `page.tsx` son Server Components por defecto. No hace falta (ni existe) una
+directiva para ello.
+
+## Primera capa: qué puede hacer un Server Component
+
+Como se ejecuta en el servidor, un Server Component puede:
+
+- **Leer datos directamente**, con `await` en el propio render, sin API intermedia (`async function Page`). Los componentes `async` solo existen en servidor: React los suspende hasta que la promesa se resuelve.
+- Usar **secretos** (`process.env.API_KEY`) que jamás se envían.
+
+Y no puede lo que necesita código en el navegador: manejadores de eventos (`onClick`), estado (`useState`),
+efectos (`useEffect`) y APIs del navegador. La documentación de React lo dice así: los Server Components no se envían al
+navegador, así que no pueden usar APIs interactivas como `useState`.
+
+No es solo una regla de estilo: en el entorno de Server Components de React 19.3 (la condición de exportación `react-server` del paquete `react`)
+`useState`, `useEffect`, `useContext` y `createContext` **ni siquiera existen** (`React.useState is not a function`).
+Lo comprobamos ejecutándolo con el serializador real de React.
+
+<Pregunta id="sc-onclick-en-pagina" />
+
+<AntesDeSeguir>
+
+En un Server Component pones `<button onClick={() => alert("hola")}>` directamente. ¿El error aparece al pulsar el botón en el navegador, o antes?
+
+<Respuesta>
+
+Antes, en el servidor, cuando React serializa el resultado del render: «Event handlers cannot be passed to Client Component props». El navegador nunca llega a ver el botón. (Se comprobó con el serializador real de React Server Components.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+## Segunda capa: `"use client"` dibuja una frontera en los imports
+
+`"use client"` va **al principio del archivo**, antes de los imports, y no puede ir dentro de una función. React lo
+explica así: marca el módulo y **sus dependencias transitivas** como código de cliente. Crea una frontera
+**en el árbol de dependencias de módulos**, no en el árbol de render.
+
+Tres consecuencias:
+
+1. **No hace falta ponerla en cada archivo.** Solo en el borde (el archivo que el servidor importa). Todo lo que ese archivo importe viaja con él, tenga directiva o no.
+2. **Un componente sin directiva puede ser de servidor o de cliente según quién lo use.** En la documentación de React, `FancyText` es de servidor cuando lo usa `App` y de cliente cuando lo usa un módulo `"use client"`.
+3. **«Cliente» no quiere decir «solo navegador».** La guía de frontera de Next.js tiene una tabla: un Server Component corre en el servidor y no en el navegador; un Client Component corre en el servidor (para el HTML inicial) **y** en el navegador (hidratación). Rendir un Client Component a HTML no lo convierte en Server Component.
+
+<Pregunta id="sc-modelo-grafo-modulos" />
+
+<Pregunta id="sc-importado-desde-cliente" />
+
+<Pregunta id="sc-cliente-tambien-en-servidor" />
+
+### `"use server"` no es lo contrario
+
+Aquí cayó Marta. `"use server"` marca **Server Functions**: funciones que el cliente puede invocar, y que al llamarse
+hacen una petición de red al servidor con una copia serializada de los argumentos. Aplicada a un archivo, marca todos
+sus exports. React lo dice sin rodeos: un malentendido común es creer que los Server Components se marcan con
+`"use server"`; no hay directiva para Server Components.
+
+<Pregunta id="sc-use-server-no-marca-componentes" />
+
+<Callout type="clave">
+
+Dos directivas, dos cosas distintas: `"use client"` marca **dónde empieza el código de cliente** (un
+módulo y sus imports); `"use server"` marca **funciones invocables desde el cliente**. Para un Server Component,
+no se escribe nada.
+
+</Callout>
+
+<Ejercicio id="sc-ej-bundle-cliente" />
+
+---
+
+## Tercera capa: qué cruza la frontera
+
+Volvamos a la cocina y la ventanilla. Entre las dos pasan **dos cosas**:
+
+- **El código** cruza por los imports: lo que importa un módulo cliente se empaqueta con él.
+- **Los datos** cruzan por los props, y tienen que ser **serializables**. La lista de react.dev: `string`, `number`, `bigint`, `boolean`, `undefined`, `null`, símbolos registrados con `Symbol.for`; `Array`, `Map`, `Set`, `TypedArray` y `ArrayBuffer` con contenido serializable; `Date`; objetos planos (creados con inicializadores de objeto) con propiedades serializables; elementos JSX; promesas; y Server Functions. **No** cruzan las funciones normales, las clases ni las instancias de clase, los objetos sin prototipo y los símbolos no registrados.
+
+Por eso `formatear` explotó: una función normal no puede viajar por la ventanilla. Un `onClick` tampoco. Pero una Server Function sí
+(como referencia) y, de forma que sorprende al principio, **un elemento JSX también**, porque es un dato.
+
+<Pregunta id="sc-modelo-props-cruzan" />
+
+<Pregunta id="sc-props-que-cruzan" />
+
+<Pregunta id="sc-server-function-como-prop" />
+
+### Lo que cruza, cruza entero
+
+Hay una consecuencia de seguridad. Todo lo que pasas por props se **serializa y viaja al navegador** en la carga RSC, lo pinte o
+no el componente cliente. Un tipo TypeScript como `{ nombre: string }` no recorta el valor en tiempo de ejecución. Si
+la página lee una fila con `hashClave` y la pasa entera, el hash viaja. Comprobado con el serializador real: el campo aparece en la carga.
+
+<Pregunta id="sc-fuga-de-props" />
+
+<AntesDeSeguir>
+
+Un Server Component empieza una consulta, **sin esperarla** (`const p = db.comentarios.get(id)`), y la pasa como prop a un Client Component. ¿Cruza?
+
+<Respuesta>
+
+Sí: las promesas están en la lista de tipos serializables. El Client Component la lee con `use(p)` y, mientras no se resuelve, se suspende: por eso se envuelve en `<Suspense>`. Así el contenido importante se espera en el servidor y lo secundario llega después, sin bloquearlo. Se comprobó con el serializador real: la promesa viaja como referencia y su valor llega cuando se resuelve.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Ejercicio id="sc-ej-props-serializables" />
+
+---
+
+## Cuarta capa: la isla y el hueco
+
+Falta el botón de Marta. Hay un detalle del restaurante que vale oro: el camarero de la sala (Client Component) puede
+**poner un plato de la cocina en su bandeja** sin saber cocinarlo. En código: un Client Component recibe como `children`
+(o como cualquier prop) **salida ya renderizada** de un Server Component.
+
+```tsx
+// app/page.tsx (Server Component)
+import { Modal } from "@/app/ui/modal";
+import { Cart } from "@/app/ui/cart";
+
+export default function Page() {
+  return (
+    <Modal>
+      <Cart />
+    </Modal>
+  );
+}
+```
+
+```tsx
+// app/ui/modal.tsx
+"use client";
+import { useState, type ReactNode } from "react";
+
+export function Modal({ children }: { children: ReactNode }) {
+  const [abierto, setAbierto] = useState(true);
+  if (!abierto) return null;
+  return <div role="dialog">{children}</div>;
+}
+```
+
+`Cart` se ejecuta en el servidor porque **su dueño** (el componente cuyo código contiene su JSX) es `Page`. `Modal` solo es su **padre**:
+recibe el resultado para colocarlo. La guía de Next.js lo resume así: `Cart` corre en el servidor y `Modal` solo ve su salida,
+nunca su código. Si `Modal` importara `Cart` en vez de recibirlo, `Cart` pasaría al bundle del cliente.
+
+<Pregunta id="sc-modelo-orden-render" />
+
+<Ejercicio id="sc-ej-isla-cliente" />
+
+### Contexto: otro caso de isla
+
+El contexto tampoco existe en Server Components (`createContext` no está). El patrón es el mismo: un módulo `"use client"` con el
+`Provider` que acepta `children`, y el layout (de servidor) renderiza ese Provider. Next recomienda ponerlo lo más abajo posible del árbol.
+
+<Pregunta id="sc-contexto-en-servidor" />
+
+<Ejercicio id="sc-ej-payload-servidor" />
+
+<Profundiza titulo="Qué no hemos podido ejecutar aquí">
+
+Los Server Components necesitan un bundler que entienda las directivas y un entorno con la condición `react-server`. El sandbox de ejercicios
+de esta plataforma no los tiene, así que los ejercicios **modelan** las reglas (grafo de módulos, serialización de props, render de servidor)
+con código propio. Lo que sí se verificó con el código real de React: el serializador (`react-server-dom-webpack`, la implementación de React para bundlers webpack) con las listas de qué cruza, los mensajes de error, y que `useState` y `createContext` no existen en
+el entorno de servidor; y con `react-dom` real, que un Client Component se renderiza en servidor y de nuevo al hidratar. Lo que no
+medimos: el tamaño real de un bundle ni la forma exacta de la carga que genera Next.js, que depende de la versión.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+1. **«Solo en el servidor»** significa que el código del componente nunca llega al navegador. Por eso no puede tener `onClick`, `useState` ni `useEffect`: necesitan código en el navegador. Y los `async` solo existen allí.
+2. **`"use client"`** marca un módulo y sus imports como código de cliente: dibuja una frontera en el grafo de imports. **`"use server"`** no es su pareja: marca Server Functions. Marta no necesitaba ninguna de las dos en `page.tsx`.
+3. **Cruzan** los datos serializables (con la lista de la tercera capa) y las Server Functions; **no** las funciones normales ni las instancias de clase. Y lo que cruza llega entero al navegador: Dani tenía razón en desconfiar de pasar el usuario completo.
+4. **La solución** es una isla: `like-button.tsx` con `"use client"` y solo el estado del botón, que recibe `likes` por props. La página sigue siendo `async` y de servidor, y a `LikeButton` solo viaja su código. Si necesitara mostrar algo del servidor dentro, iría como `children`.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes explicar que un Server Component es el de por defecto, que se ejecuta antes de empaquetar y que su código no se
+envía; que `"use client"` es una frontera de módulos y no de render; que por la frontera pasan código (imports) y datos
+(props serializables), y que `"use server"` marca funciones y no componentes. En la siguiente lección, ya en el módulo de React con TypeScript, vas a tipar esos props y eventos con precisión.

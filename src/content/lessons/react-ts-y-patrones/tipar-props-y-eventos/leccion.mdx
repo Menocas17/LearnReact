@@ -1,0 +1,225 @@
+## «primray» llegó a producción
+
+Un viernes, Lucía abre este ticket en el repositorio de la tienda:
+
+> **#3190 — Botón «Pagar» con el estilo roto y buscador sin tipos.**
+> (1) En el checkout el botón sale gris y sin estilos: alguien escribió `<Boton variante="primray">` y TypeScript no dijo nada.
+> (2) Hay un `<Boton />` vacío en el carrito: se renderiza como un rectángulo sin texto.
+> (3) Al extraer el manejador del buscador, `function alCambiar(e)` da *«Parameter 'e' implicitly has an 'any' type»*; lo «arreglé» con `e: any`.
+> (4) `inputRef.current.focus()` da *«possibly null»*; lo arreglé con `!` y ahora a veces explota al cerrar el panel.
+
+El código de partida:
+
+```tsx
+function Boton({ variante, children }: { variante: string; children?: React.ReactNode }) {
+  return <button className={"btn btn-" + variante}>{children}</button>;
+}
+
+function Buscador() {
+  const [q, setQ] = useState("");
+  const inputRef = useRef(null);
+
+  function alCambiar(e: any) {
+    setQ(e.target.value);
+  }
+
+  return (
+    <>
+      <input ref={inputRef} value={q} onChange={alCambiar} />
+      <button onClick={() => inputRef.current!.focus()}>Buscar</button>
+    </>
+  );
+}
+```
+
+Esta lección responde a cuatro preguntas:
+
+1. ¿Cómo se describen las props para que un typo o un hijo que falta sean errores de compilación?
+2. ¿Dónde van los valores por defecto y qué cambió en React 19?
+3. ¿Qué tipo tiene un evento, y por qué `target` y `currentTarget` no son lo mismo?
+4. ¿Qué tipo tiene una ref (y por qué puede ser `null`) y cómo se leen los campos de un formulario?
+
+---
+
+## El albarán de la caja
+
+La imagen de la lección es un **albarán**. Un componente es un almacén que recibe cajas (props); el tipo es el
+albarán que dice qué lleva cada caja, y el compilador es quien lo comprueba **antes de que la caja salga**. Cuanto más preciso
+el albarán («variante: una de estas tres»), más errores se cazan en la puerta y menos en producción.
+
+La imagen tiene un límite que conviene decir ya: los tipos **no existen en tiempo de ejecución**. El albarán se
+tira al empaquetar. Cuando algo llega desde fuera del código tipado, como el texto que escribe el usuario en un
+input, el albarán solo dice lo que *creemos* que lleva la caja, y una aserción (`as`) es escribir un albarán falso.
+
+## Primera capa: props que no admiten errores
+
+La documentación de React da la forma básica: un objeto descrito con `interface` o `type` (para React, cualquiera de los dos).
+Lo que hace valer un tipo no es el sitio donde se escribe, sino su precisión:
+
+- **Unión de literales** para valores cerrados: `variante?: "primario" | "secundario" | "peligro"`. Con `string`, `"primray"` compila. Cuidado con el atajo `string | "primario"`: TypeScript lo reduce a `string` (se comprobó con el compilador), y se pierde la protección.
+- **Opcional (`?`) u obligatorio.** Sin `?`, omitir la prop es un error; con `?`, el valor puede ser `undefined`. Hay una sutileza: `variante={undefined}` compila con una prop opcional, pero `variante={null}` es un error (TS2322), porque `null` no es `undefined`.
+
+<Pregunta id="tp-union-literal" />
+
+### `children`: `ReactNode`, no `JSX.Element`
+
+El ticket decía que `<Boton />` sale vacío porque `children?` era opcional. Si un botón sin contenido no tiene sentido, la prop se declara obligatoria (`children: ReactNode`) y el compilador da el error TS2741 en el uso vacío. En cuanto al tipo,
+la documentación de React da dos caminos: `React.ReactNode` (la unión de todo lo que puede pasarse como hijo: texto, números, elementos, arrays, `null`…)
+y `React.ReactElement` (solo elementos JSX, no primitivos). Y avisa de un límite: **no se puede** describir con tipos que un componente solo acepte hijos `<li>`; lo comprobamos, y `<Lista><div /></Lista>` compila aunque el tipo diga `ReactElement<{}, "li">`.
+
+En los tipos de React 19 que instalamos (`@types/react` 19.3), `React.FC<{ a: string }>` ya no incluye `children`: desestructurarlo da un error (TS2339), así que lo declaras tú. Y el espacio de nombres `JSX` global desapareció en favor de `React.JSX`, como dice la guía de actualización.
+
+<Pregunta id="tp-children-tipo" />
+
+<Ejercicio id="tp-ej-props-boton" />
+
+---
+
+## Segunda capa: valores por defecto
+
+Los props de un componente de función llegan como un único objeto, y un objeto se desestructura como cualquier otro. Por eso los valores por
+defecto se escriben donde siempre: `function Etiqueta({ texto, color = "gris" }: Props)`. Y la regla de JavaScript es la de siempre: el valor por defecto
+solo se aplica si el valor es `undefined`, **no** con `null`, ni con `""`, ni con `0`.
+
+<Pregunta id="tp-modelo-defaults" />
+
+Dentro del componente, TypeScript sabe que `color` ya no puede ser `undefined`: su tipo pasa de `string | undefined` a `string` (se comprobó con el compilador).
+
+### Lo que desapareció en React 19
+
+Antes se hacía `Etiqueta.defaultProps = { color: "gris" }`. La guía de actualización a React 19 lo dice: se eliminan `defaultProps` de los componentes de función
+a favor de los parámetros por defecto de ES6 (las clases lo conservan). No es solo una deprecación en la documentación: en el sandbox, con
+React 19.3 real, un componente con `Tarjeta.defaultProps = { nivel: 2 }` renderizado con JSX (la transformación moderna, `react/jsx-runtime`) recibe `nivel` como `undefined`. Y un `"h" + nivel` pinta `<hundefined>`. (Un detalle que no merece confiar: llamando a mano a `React.createElement`, React 19.3 todavía aplicó `defaultProps` en nuestra prueba. No lo uses.)
+
+<Pregunta id="tp-defaults-react19" />
+
+<AntesDeSeguir>
+
+Un componente con `{pie && <footer>{pie}</footer>}` recibe `pie={0}`. ¿Qué se pinta?
+
+<Respuesta>
+
+Un `0` suelto, sin `<footer>`: `0 && …` evalúa a `0`, y React pinta los números (incluido el `0`). Es la trampa del 0 de la lección de renderizado condicional, y aquí un tipo `pie?: ReactNode` (que admite números) no la evita. Se comprobó con `renderToStaticMarkup`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Ejercicio id="tp-ej-defaults-children" />
+
+<Callout type="nota">
+
+Para componentes que envuelven un elemento nativo, en lugar de repetir cada atributo puedes partir de sus props reales: `interface BotonProps extends React.ComponentProps<"button"> { variante?: "a" | "b" }`.
+Así `onClick` recibe `e` ya tipado (`e.currentTarget` es un `HTMLButtonElement`) y `type="otro"` es un error (se comprobó con el compilador). La lección de componentes polimórficos
+profundiza en esto.
+
+</Callout>
+
+---
+
+## Tercera capa: eventos, el paquete con dos etiquetas
+
+Un evento de React es un paquete que llega a tu manejador con dos etiquetas de dirección que no hay que confundir:
+
+- `target`: **dónde empezó** el evento (el nodo más profundo sobre el que se hizo clic).
+- `currentTarget`: **dónde está tu manejador** (el elemento al que pusiste `onClick`).
+
+Si pulsas sobre un `<span>` dentro de un `<button onClick>`, `target` es el `span` y `currentTarget` es el botón. Lo vimos ejecutando React 19.3 real: `SPAN/BUTTON`.
+
+<Pregunta id="tp-modelo-target" />
+
+Los tipos reflejan esa diferencia. `React.MouseEvent<HTMLButtonElement>`: `currentTarget` es `EventTarget & HTMLButtonElement`, pero `target` es solo `EventTarget`, porque podría ser cualquier descendiente.
+Hay una excepción: en `ChangeEvent<HTMLInputElement>`, `target` también es `EventTarget & HTMLInputElement` (se comprobó con el compilador).
+La documentación de React usa `event.currentTarget.value` en su ejemplo con `ChangeEvent`, y `currentTarget` es el que está tipado con el elemento en todos los eventos.
+
+<Pregunta id="tp-target-currenttarget" />
+
+### Tipado contextual: por qué el manejador extraído necesita tipo
+
+Cuando escribes el manejador en línea, TypeScript conoce el tipo de la prop (`onChange` espera un `ChangeEventHandler<HTMLInputElement>`) y deduce de él el tipo de `e`. Al extraer la función
+ese contexto se pierde y `e` es `any` implícito (TS7006 con `strict`). La documentación de React lo dice: al extraer la función hay que fijar el tipo del evento explícitamente, y recomienda mirar el tipo al pasar el ratón por el manejador. Si no encuentras uno, `React.SyntheticEvent` es la base de todos.
+
+`e: any` calla el error, pero apaga justo lo que queríamos: un `e.target.valu` mal escrito ya no se detecta. `e: Event` (el del DOM) tampoco vale: da TS2322, porque el evento de React no es el `Event` nativo.
+
+<Pregunta id="tp-evento-extraido" />
+
+El elemento del genérico importa en las dos direcciones: un manejador `(e: ChangeEvent<HTMLInputElement>)` no se puede poner en un `<textarea>` (TS2322), y al revés, un manejador de `<select>` no vale para un `<input>`. Y `e.target.checked` solo existe en inputs.
+
+<AntesDeSeguir>
+
+Un `<select onChange>` necesita el manejador `(e: ChangeEvent<HTMLSelectElement>)`. ¿Y para un `<input type="checkbox">`, de dónde sale el valor booleano?
+
+<Respuesta>
+
+El checkbox usa `ChangeEvent<HTMLInputElement>` y el valor está en `e.target.checked` (o `e.currentTarget.checked`), no en `value`, que sigue siendo una cadena. Se comprobó con el compilador: `checked` está disponible en `HTMLInputElement`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Lo que el tipo no puede garantizar: el valor siempre es texto
+
+`e.target.value` es `string`, también en un `<input type="number">`: es lo que dice el tipo y lo que ocurre en ejecución (se comprobó con React 19.3). Por eso `cantidad + 1` con `"5"` da `"51"` y no
+produce ningún error de TypeScript. Hay que convertir (`Number(e.target.value)`) y decidir qué hacer si no es un número.
+
+<Pregunta id="tp-modelo-valor-string" />
+
+<Ejercicio id="tp-ej-eventos-tipados" />
+
+---
+
+## Cuarta capa: refs, formularios y la llave que puede no estar
+
+Una ref a un nodo del DOM es una llave a una taquilla que **todavía no existe** cuando el componente se renderiza por primera vez. La documentación de `useRef`:
+el nodo se asigna después de que React lo crea y se pone `current` a `null` cuando sale de la pantalla. El tipo lo refleja: `useRef<HTMLInputElement>(null)` devuelve un `RefObject<HTMLInputElement | null>`
+(comprobado con `@types/react` 19.3), y por eso `inputRef.current.focus()` da TS18047.
+
+El `!` del ticket calla el compilador sin hacer que el nodo exista: si el manejador se ejecuta cuando el input ya no está montado, `current` es `null` y se rompe. Lo honesto es `inputRef.current?.focus()` o un `if`.
+
+<Pregunta id="tp-useref-null" />
+
+### Qué cambió en React 19 (según la guía oficial)
+
+La guía de actualización de React 19 recoge los cambios de tipos de `useRef`: ahora **requiere un argumento** (`useRef<number>()` da error TS2554 en los tipos instalados), y todas las refs son mutables: el
+tipo `MutableRefObject` se deprecia a favor de un único `RefObject<T>` (`{ current: T }`). Con `useRef<number>(0)`, `ref.current = 5` compila; con `useRef<HTMLInputElement>(null)` la ref también se puede
+asignar a mano, pero lo normal es dejar que React lo haga a través del atributo `ref`.
+
+Además, `ref` es en React 19 una prop normal de los componentes de función. Si pasas la ref del padre a un `<input>` interno, el tipo de la prop tiene que aceptar el `null` de `useRef<HTMLInputElement>(null)`:
+
+<Pregunta id="tp-ref-como-prop" />
+
+### Formularios: eventos, `FormData` y refs
+
+Para un formulario hay tres caminos de lectura: estado (controlado, de la lección de formularios), una ref al input, o `FormData` del propio formulario. El evento de envío se tipa con
+`FormEvent<HTMLFormElement>`: `e.currentTarget` es el formulario y se puede pasar a `new FormData(e.currentTarget)`. (En los tipos de React que instalamos, la prop `onSubmit` está tipada con
+`SubmitEventHandler<HTMLFormElement>`, y un manejador anotado con `FormEvent<HTMLFormElement>` también compila; se comprobó con las dos versiones de `@types/react` que usamos.) Las Actions de React 19 aceptan `action={async (datos: FormData) => …}`, que también compila.
+
+Y aquí está el último matiz de tipos: `FormData.get("q")` devuelve `FormDataEntryValue | null`, y `FormDataEntryValue` es `File | string`.
+
+<Pregunta id="tp-formdata-tipo" />
+
+<Ejercicio id="tp-ej-refs-formulario" />
+
+<Profundiza titulo="Qué comprobamos y con qué">
+
+Los tipos de esta lección se comprobaron con el compilador de TypeScript 5.9.3 y `@types/react` 19.3 (las dos versiones, 19.3.0 y 19.3.4, dan los mismos resultados en cada caso), con `strict`. Cada opción de las preguntas de tipos se compiló: la correcta pasa y cada incorrecta da el error indicado.
+En los ejercicios, el sandbox de la plataforma **no tiene `@types/react`**, así que los ejercicios de tipos declaran sus propios tipos mínimos con la forma de los de React (`ChangeEvent<T>` con `target: EventTarget & T`, etc.) y se
+comprobó que, con los tipos reales, el mismo código compila y los mismos errores aparecen. Los archivos `.tsx` de los ejercicios no se comprueban con tipos en el sandbox: solo se ejecutan.
+Lo que no hemos medido: el comportamiento real de `focus` en un navegador (el DOM simulado no tiene foco), de modo que los ejercicios usan un espía sobre `focus`.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+1. **Props sin errores posibles.** `variante?: "primario" | "secundario" | "peligro"` (una unión de literales, nunca `string`) hace que `"primray"` sea un error TS2322. Y `children: ReactNode`, obligatorio, convierte el `<Boton />` vacío en un error al compilar (TS2741 en JSX).
+2. **Valores por defecto** en la desestructuración (`variante = "primario"`): se aplican con `undefined`, y en React 19 `defaultProps` ya no funciona en componentes de función.
+3. **Eventos.** `alCambiar` necesita `e: ChangeEvent<HTMLInputElement>`: así se conserva el chequeo (con `any` se pierde) y se evitan `e.target.value` mal escritos. Y se lee del `currentTarget`, que es el elemento donde está el manejador, o del `target` cuando el evento nace en el propio campo.
+4. **Refs y formularios.** `useRef<HTMLInputElement>(null)` es un `RefObject<HTMLInputElement | null>` porque el nodo no existe hasta el commit: `inputRef.current?.focus()` en lugar de `!`. Y `FormData.get` devuelve `File | string | null`: se comprueba con `typeof`.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes explicar por qué una unión de literales detecta el typo que `string` deja pasar, qué dice el tipo de `children` y por qué `defaultProps` quedó atrás en React 19, qué dos
+direcciones lleva un evento (`target` y `currentTarget`) y por qué el valor de un input sigue siendo texto, y por qué una ref empieza en `null`. Con esto ya tipas componentes que consumen eventos y refs;
+la siguiente lección usa los mismos tipos para estado y reducers, donde las acciones se vuelven uniones discriminadas.

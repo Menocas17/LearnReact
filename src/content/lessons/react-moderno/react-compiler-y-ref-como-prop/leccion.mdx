@@ -1,0 +1,342 @@
+## «Que lo haga el compilador»
+
+Un lunes, en la revisión de la migración a React 19, aparece este ticket:
+
+> **#2455 — "Migración a 19: ¿quitamos la memoización y el forwardRef?".** (1) La lista de empleados
+> va lenta al escribir en el buscador. Propuesta: activar el React Compiler y **borrar todos los
+> `useMemo`, `useCallback` y `memo`**, que «ya lo hace él». (2) En el PR, un compañero dice que
+> `forwardRef` «ya no hace falta». (3) El plugin de ESLint marca en rojo el componente `Etiqueta` y
+> nadie sabe si eso rompe el build.
+
+Abres el código. La lista, con toda su memoización manual:
+
+```jsx
+const FilaEmpleado = memo(function FilaEmpleado({ empleado, onElegir }) {
+  return <li onClick={() => onElegir(empleado.id)}>{empleado.nombre}</li>;
+});
+
+function ListaEmpleados({ empleados, filtro, abrir }) {
+  const visibles = useMemo(
+    () => empleados.filter((e) => e.nombre.includes(filtro)),
+    [empleados, filtro],
+  );
+  const onElegir = useCallback((id) => abrir(id), [abrir]);
+
+  return (
+    <ul>
+      {visibles.map((e) => (
+        <FilaEmpleado key={e.id} empleado={e} onElegir={onElegir} />
+      ))}
+    </ul>
+  );
+}
+```
+
+Y el campo de formulario de la librería interna:
+
+```jsx
+const Campo = forwardRef(function Campo({ etiqueta, ...resto }, ref) {
+  return (
+    <label>
+      {etiqueta}
+      <input ref={ref} {...resto} />
+    </label>
+  );
+});
+```
+
+Esta lección responde a cuatro preguntas:
+
+1. ¿Qué hace exactamente el compilador, y qué código genera?
+2. ¿Qué código no puede optimizar, y cómo te enteras?
+3. ¿Se puede borrar la memoización manual?
+4. ¿Cómo se escribe `Campo` en React 19, y qué cambia en los callbacks de ref?
+
+---
+
+## Qué es y de dónde viene
+
+`useMemo`, `useCallback` y `memo` son optimizaciones **manuales**: tú decides qué se guarda y tú mantienes
+al día las listas de dependencias. El **React Compiler** hace ese trabajo en tiempo de compilación. La
+documentación lo describe como una herramienta de build que optimiza tu app automáticamente: funciona con
+JavaScript normal y **entiende las Reglas de React**, así que no hay que reescribir el código. Según su
+introducción, el compilador ya es estable y se ha probado en producción; que te funcione sin sorpresas
+depende de la salud de tu código y de cuánto respete las Reglas de React.
+
+Dos casos de uso, según la propia doc:
+
+1. **Evitar re-renderizados en cascada**: que un componente hijo no se vuelva a ejecutar cuando cambia el
+   estado del padre y sus entradas son las mismas.
+2. **Evitar cálculos costosos** que ocurren dentro de componentes y hooks.
+
+Y dos límites que la doc señala: solo memoiza **componentes y hooks**, no cualquier función, y su
+memoización **no se comparte** entre componentes distintos. Se enfoca sobre todo en el rendimiento de las
+**actualizaciones** (re-renders), no del primer montaje.
+
+La imagen para esta lección: una **libreta de resultados con sello de entradas**. Para cada cálculo del
+componente, el compilador anota en la libreta las entradas que usó y el resultado. En el siguiente render
+mira primero la libreta: si las entradas son las mismas (**la misma identidad**), copia el resultado; si no,
+recalcula y anota. El límite de la metáfora: la libreta solo es fiable si el cálculo es **puro**. Si el
+resultado depende de algo que la libreta no ve (un reloj, un número aleatorio, una variable global), copiar
+el resultado antiguo cambia el comportamiento.
+
+## Primera capa: la libreta, vista de cerca
+
+No hay magia: el compilador reescribe tu componente. Esta es la salida real (abreviada) de compilar un
+componente pequeño con `babel-plugin-react-compiler` 1.0.0, el que probamos para esta lección:
+
+```jsx
+// lo que escribes
+function C({ a, b }) {
+  const d = a.map((x) => x * 2);
+  const onClick = () => console.log(b);
+  return <button onClick={onClick}>{d.length}</button>;
+}
+
+// lo que sale (abreviado)
+function C(t0) {
+  const $ = _c(7);                 // la libreta: 7 huecos
+  const { a, b } = t0;
+  let t1;
+  if ($[0] !== a) {                // ¿cambió la entrada?
+    t1 = a.map(_temp);             // sí: recalcula…
+    $[0] = a;                      // …y anota entrada y resultado
+    $[1] = t1;
+  } else {
+    t1 = $[1];                     // no: copia el resultado de la libreta
+  }
+  const d = t1;
+  // … lo mismo para `onClick` (depende de `b`) y para el elemento <button>
+}
+```
+
+La comparación es `!==`: **por identidad**, no por contenido. Es importante porque explica el primer
+efecto práctico: crear un objeto o array nuevo en cada render sin necesidad sigue siendo mala idea, y es lo
+que el compilador puede corregir **cuando el objeto no depende de nada que cambie**.
+
+<Pregunta id="comp-cache-simulada" />
+
+<AntesDeSeguir>
+
+`Padre` tiene un estado `n` y renderiza `<Hijo datos={{ nombre: "Ana" }} />` con un objeto creado en el render.
+`Hijo` no usa `memo`. Se monta `Padre` y se pulsa dos veces un botón que cambia `n`. ¿Cuántas veces se ejecuta
+la función `Hijo` con el compilador activo?
+
+<Respuesta>
+
+Una sola, la del montaje. El objeto `{ nombre: "Ana" }` no depende de nada y se guarda en la libreta, igual
+que el elemento `<Hijo />`: en los renders siguientes React recibe exactamente el mismo elemento y se salta
+`Hijo`. Sin el compilador se ejecuta 3 veces (montaje y dos clics). Se midió compilando el componente con el
+plugin real y ejecutándolo con React 19.3.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="comp-que-hace" />
+
+<Pregunta id="comp-que-compila" />
+
+<Ejercicio id="comp-ej-cache-huecos" />
+
+---
+
+## Segunda capa: el contrato
+
+El compilador funciona porque las **Reglas de React** le dan garantías. Las que más importan aquí, según la
+referencia:
+
+- **Los componentes son idempotentes**: React asume que devuelven la misma salida para las mismas props,
+  estado y contexto.
+- **Los efectos secundarios no corren durante el render**.
+- **Props y estado son inmutables**: nunca se mutan directamente.
+- **Los valores son inmutables después de pasarlos a JSX o a un Hook**.
+
+Esas reglas son las que permiten a React «optimizar tu código automáticamente», y las que el compilador da por
+cumplidas. Cuando no se cumplen, hay dos escenarios, y conviene distinguirlos.
+
+### Escenario A: el compilador lo detecta y se aparta
+
+Según la doc de depuración, ante código que podría romper las reglas el compilador **lo omite con seguridad
+en lugar de arriesgar el comportamiento de tu app**. Es lo que ocurre con un componente que escribe en
+`ref.current` durante el render o que llama a un Hook condicionalmente: en la prueba con el plugin real, el
+componente salió **sin compilar** y la transformación no lanzó ningún error.
+
+<Pregunta id="comp-no-compila" />
+
+### Escenario B: nadie lo detecta, y el comportamiento cambia
+
+El compilador no puede detectar toda impureza. Un `Math.random()` en el render compila sin queja, y la libreta
+guarda el primer número para siempre. Es un caso extremo, pero ilustra la idea: **el compilador no arregla
+código impuro, lo congela**.
+
+<Pregunta id="comp-render-impuro" />
+
+Por eso la documentación recomienda el plugin `eslint-plugin-react-hooks`, que incluye reglas basadas en el
+compilador: `refs` (no leer ni escribir refs durante el render), `purity` (funciones impuras conocidas),
+`immutability` (mutar props o estado), `set-state-in-render`, `globals` (asignar globales durante el render) y
+otras. La instalación documentada dice que cuando una de esas reglas da error, el compilador omitirá ese
+componente o hook.
+
+### Cómo comprobar y cómo apartarse
+
+- **React DevTools**: los componentes optimizados muestran una insignia «Memo ✨».
+- **`"use no memo"`**: una directiva al principio de una función le dice al compilador que la omita
+  entera. La doc pide usarla **con moderación y de forma temporal**: para aislar un problema («¿desaparece si
+  lo excluyo?») o con librerías incompatibles. Al principio de un archivo afecta a todas sus funciones.
+- **Adopción gradual**: con `compilationMode: 'annotation'` solo se compilan las funciones marcadas con
+  `"use memo"`.
+
+Tras comprobar un problema, la doc propone quitar la memoización manual del componente: si el fallo persiste
+sin ella, hay una violación de las Reglas de React que arreglar, no un fallo del compilador.
+
+<Callout type="clave">
+
+El compilador no es un acelerador mágico, es un **contrato**: tú cumples las Reglas de React y él te ahorra
+la memoización a mano. Si tu código es puro, el compilador lo optimiza; si el compilador detecta que no lo
+es, lo deja como está; y si no lo detecta, puede cambiar el comportamiento. La defensa es el plugin de
+ESLint y las pruebas.
+
+</Callout>
+
+<Ejercicio id="comp-ej-render-puro" />
+
+---
+
+## Tercera capa: ¿y los useMemo que ya tengo?
+
+La guía del compilador responde directamente a esa pregunta del ticket:
+
+- Por defecto, el compilador memoiza según su análisis, y en la mayoría de los casos de forma tan precisa como
+  lo que habrías escrito, o más.
+- `useMemo` y `useCallback` **siguen existiendo como vía de escape** cuando necesitas más control. El caso que
+  cita la doc: un valor memoizado que es **dependencia de un efecto**, para asegurar que el efecto no se
+  dispare de más.
+- **Código nuevo**: confiar en el compilador y usar `useMemo`/`useCallback` solo donde haga falta control
+  preciso.
+- **Código existente**: dejar la memoización donde está (quitarla **puede cambiar la salida de la
+  compilación**) o probar con cuidado antes de quitarla.
+
+Con eso, la propuesta del ticket («borrar todo») no es lo que recomienda la doc. Y hay una razón observable
+detrás: las dependencias de un efecto se comparan por identidad, y el compilador puede cambiar la identidad
+de los valores que creas en el render.
+
+<Pregunta id="comp-efecto-dependencia" />
+
+---
+
+## Cuarta capa: ref como prop
+
+Pasemos a `Campo`. Hasta React 18, una `ref` no llegaba al componente como prop: para recibirla había que
+envolver el componente en `forwardRef`, que añade un segundo argumento. El anuncio de React 19 lo cambia:
+**a partir de React 19, puedes acceder a `ref` como prop en componentes de función**:
+
+```jsx
+function Campo({ etiqueta, ref, ...resto }) {
+  return (
+    <label>
+      {etiqueta}
+      <input ref={ref} {...resto} />
+    </label>
+  );
+}
+```
+
+Los componentes nuevos ya no necesitan `forwardRef`; el anuncio habla de un codemod para actualizar los existentes,
+y de que en versiones futuras `forwardRef` se deprecará y se eliminará. De momento, la referencia de `forwardRef` solo
+dice que en React 19 ya no es necesario y que se deprecará en una versión futura: tu `forwardRef` existente
+sigue funcionando (se comprobó en el sandbox), así que migrar no es urgente.
+
+Dos detalles. Primero, no hace falta destructurar `ref`: con `<input {...props} />` viaja dentro de `props`
+(comprobado con React 19.3). Segundo, las refs que se pasan a **componentes de clase** no se pasan como props,
+porque apuntan a la instancia.
+
+<Pregunta id="ref-prop-funcion" />
+
+<Pregunta id="ref-prop-clase" />
+
+<Ejercicio id="ref-ej-campo-como-prop" />
+
+### Callbacks de ref con limpieza
+
+La segunda novedad: un callback de ref puede **devolver una función de limpieza**. Según el anuncio, cuando el
+componente se desmonta React la llama (funciona para refs de DOM, de componentes de clase y de
+`useImperativeHandle`), y si hay limpieza se salta la antigua llamada al callback con `null`. El anuncio añade
+que en versiones futuras se dejará de llamar a las refs con `null` al desmontar.
+
+```jsx
+<input
+  ref={(el) => {
+    observador.observe(el);
+    return () => observador.unobserve(el);   // limpieza
+  }}
+/>
+```
+
+<Pregunta id="ref-callback-simulada" />
+
+Lo que sigue es lo que más sorprende. Un callback escrito en línea es una función nueva en cada render. Para
+React eso es una `ref` distinta, así que suelta la anterior (ejecutando su limpieza) y asigna la nueva. Con un
+callback estable solo se ejecuta al montar y al desmontar.
+
+<Pregunta id="ref-callback-inline" />
+
+Además, con StrictMode activo la referencia de React dice que en desarrollo se ejecuta **un ciclo extra de
+preparación y limpieza por cada callback de ref**, para destapar callbacks sin limpieza.
+
+<AntesDeSeguir>
+
+Un `<input>` con `ref={(n) => { registro.push("asigna"); return () => registro.push("limpia"); }}` se monta dentro
+de `<StrictMode>`, en desarrollo. ¿Qué queda en `registro` tras el montaje?
+
+<Respuesta>
+
+`asigna, limpia, asigna`: el ciclo extra de StrictMode (nodo, limpieza, nodo). Se comprobó con React 19.3 y se
+corresponde con lo que dice la referencia de StrictMode. Es la razón por la que un callback que registra algo
+(un observador, un listener) necesita su limpieza: sin ella, el ciclo extra lo duplicaría.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### El cambio de tipos
+
+La limpieza tiene una consecuencia en TypeScript, que el anuncio documenta: como el callback puede devolver una
+función, los tipos **rechazan que devuelva cualquier otra cosa**. El caso típico es el retorno implícito de una
+función flecha de una expresión, `ref={(el) => (instancia = el)}`, que devuelve el nodo. La solución es usar
+llaves y no devolver nada. Existe un codemod, `no-implicit-ref-callback-return`, para arreglarlo en bloque.
+
+<Pregunta id="ref-callback-tipos" />
+
+<Ejercicio id="ref-ej-tipo-callback" />
+
+---
+
+## El ticket, resuelto
+
+1. **Qué hace el compilador**: reescribe componentes y hooks para guardar en una libreta (`_c(n)`) las entradas
+   y el resultado de cada cálculo, y reutilizarlo mientras las entradas no cambien por identidad. Evita
+   re-renders en cascada y cálculos repetidos dentro de componentes y hooks.
+2. **Lo que no puede optimizar**: lo que rompe las Reglas de React. Si lo detecta (refs en el render, Hooks
+   condicionales, asignar globales), lo omite sin romper el build; si no lo detecta (`Math.random`), puede
+   cambiar el comportamiento. Te enteras con el plugin de ESLint, con la insignia «Memo ✨» en DevTools y con
+   `"use no memo"` para aislar un caso.
+3. **La memoización manual**: no hace falta borrarla. La doc recomienda dejar la existente (o probar con
+   cuidado antes de quitarla) y mantiene `useMemo`/`useCallback` como vía de escape, por ejemplo para
+   dependencias de efectos. En la lista de empleados, la mejor primera medida es activar el compilador y
+   medir.
+4. **`Campo`** se escribe como función normal que recibe `ref` en sus props; los callbacks de ref pueden
+   devolver una limpieza, y en TypeScript no se devuelve otra cosa. El compañero tenía razón en lo suyo,
+   y no hay urgencia por migrar los `forwardRef` existentes.
+
+Y el aviso rojo de ESLint sobre `Etiqueta` no es un fallo del compilador: es la señal de que el compilador
+omitirá ese componente hasta que cumpla las reglas, y de que conviene arreglarlo.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes enseñar a un compañero qué hay dentro del código que genera el compilador, por qué la identidad
+de los objetos sigue importando, por qué un componente impuro es el peor candidato (el compilador lo omite o
+lo congela) y por qué la memoización manual no es una tarea de borrado masivo. Y puedes escribir un campo
+reutilizable con `ref` como prop y un callback de ref que se limpia solo. Es el cierre de las piezas de React
+moderno de este módulo: transiciones, Actions, estado optimista, un compilador que cuida el rendimiento y un
+modelo de refs más sencillo.

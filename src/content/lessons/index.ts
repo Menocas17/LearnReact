@@ -73,6 +73,25 @@ import { reducersYContext } from "./react-a-fondo/reducers-y-context/leccion";
 import { customHooksYReglasDeHooks } from "./react-a-fondo/custom-hooks-y-reglas-de-hooks/leccion";
 import { errorBoundariesYPortals } from "./react-a-fondo/error-boundaries-y-portals/leccion";
 import { storesExternosYMemoizacion } from "./react-a-fondo/stores-externos-y-memoizacion/leccion";
+import { suspenseYUse } from "./react-moderno/suspense-y-use/leccion";
+import { transicionesYActions } from "./react-moderno/transiciones-y-actions/leccion";
+import { useactionstateYUseoptimistic } from "./react-moderno/useactionstate-y-useoptimistic/leccion";
+import { reactCompilerYRefComoProp } from "./react-moderno/react-compiler-y-ref-como-prop/leccion";
+import { serverComponents } from "./react-moderno/server-components/leccion";
+import { tiparPropsYEventos } from "./react-ts-y-patrones/tipar-props-y-eventos/leccion";
+import { estadoYReducersTipados } from "./react-ts-y-patrones/estado-y-reducers-tipados/leccion";
+import { componentesGenericosYPolimorficos } from "./react-ts-y-patrones/componentes-genericos-y-polimorficos/leccion";
+import { propsDiscriminadasYControlado } from "./react-ts-y-patrones/props-discriminadas-y-controlado/leccion";
+import { compoundYHeadless } from "./react-ts-y-patrones/compound-y-headless/leccion";
+import { renderPropsHocYDesignSystem } from "./react-ts-y-patrones/render-props-hoc-y-design-system/leccion";
+import { tailwindYCssModules } from "./estilos-y-ui/tailwind-y-css-modules/leccion";
+import { radixShadcnYVariantes } from "./estilos-y-ui/radix-shadcn-y-variantes/leccion";
+import { animacionesYDarkMode } from "./estilos-y-ui/animaciones-y-dark-mode/leccion";
+import { accesibilidadAvanzada } from "./estilos-y-ui/accesibilidad-avanzada/leccion";
+import { routingSpaYReactRouter } from "./routing/routing-spa-y-react-router/leccion";
+import { loadersActionsYRutasProtegidas } from "./routing/loaders-actions-y-rutas-protegidas/leccion";
+import { searchParamsYTanstackRouter } from "./routing/search-params-y-tanstack-router/leccion";
+import { codeSplittingPorRuta } from "./routing/code-splitting-por-ruta/leccion";
 
 export const lessons: readonly LessonDef[] = [
   tiposYCoercion,
@@ -145,6 +164,25 @@ export const lessons: readonly LessonDef[] = [
   customHooksYReglasDeHooks,
   errorBoundariesYPortals,
   storesExternosYMemoizacion,
+  suspenseYUse,
+  transicionesYActions,
+  useactionstateYUseoptimistic,
+  reactCompilerYRefComoProp,
+  serverComponents,
+  tiparPropsYEventos,
+  estadoYReducersTipados,
+  componentesGenericosYPolimorficos,
+  propsDiscriminadasYControlado,
+  compoundYHeadless,
+  renderPropsHocYDesignSystem,
+  tailwindYCssModules,
+  radixShadcnYVariantes,
+  animacionesYDarkMode,
+  accesibilidadAvanzada,
+  routingSpaYReactRouter,
+  loadersActionsYRutasProtegidas,
+  searchParamsYTanstackRouter,
+  codeSplittingPorRuta,
 ];
 
 /**
@@ -152,7 +190,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11"];
+export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12", "m13", "m14", "m15"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);

@@ -1,0 +1,522 @@
+## Un panel que aparece de golpe y un destello al recargar
+
+Un viernes, en DevBoard, el ticket llega con dos capturas de pantalla:
+
+> **#1204 — "Animaciones y modo oscuro: tres quejas".**
+> 1. El panel de filtros aparece y desaparece de golpe; diseño pidió que se deslizara con un fundido.
+> 2. Una usuaria con "Reducir movimiento" activado en su sistema dice que el panel de novedades le
+>    sigue mareando con su animación de rebote.
+> 3. Al recargar con el tema oscuro guardado, la página se ve **blanca durante un instante** y luego
+>    se oscurece.
+
+Abres el código del panel y ves que ya hay una transición escrita:
+
+```tsx
+{abierto && <aside className="panel">…filtros…</aside>}
+```
+
+```css
+.panel {
+  opacity: 1;
+  transition: opacity 300ms;
+}
+```
+
+Y del tema, esto en un componente de cliente:
+
+```tsx
+useEffect(() => {
+  const oscuro = localStorage.theme === "dark";
+  document.documentElement.classList.toggle("dark", oscuro);
+}, []);
+```
+
+Todo parece razonable. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué una transición que "está escrita" no anima ni la entrada ni la salida del panel?
+2. ¿Qué pide exactamente quien activa "Reducir movimiento", y cómo lo respeta tu CSS (y Motion)?
+3. ¿Cómo se organiza un tema con variables, y qué hace `dark:` en Tailwind por defecto?
+4. ¿De dónde sale el destello y cómo se evita?
+
+---
+
+## Un teatro con telón
+
+Una sola imagen para toda la lección: **un teatro**. Los estilos son **los decorados**; cambiar de
+estilo es **cambiar el decorado**. El **telón** es el primer pintado: lo que ocurre antes de que
+se alce, el público no lo ve; lo que ocurre después, sí. Una transición es **cambiar el decorado
+con la luz encendida y despacio**, en vez de a oscuras y de golpe.
+
+La metáfora tiene un límite que importa: en el teatro el decorado antiguo sigue ahí mientras sale. En
+React, no (lo veremos enseguida): el decorado viejo se retira en cuanto se cambia.
+
+## Transiciones CSS: lo que anima y lo que no
+
+Una transición es una instrucción para el navegador: cuando el valor de **esta propiedad** cambie,
+no saltes; **interpola** desde el valor anterior al nuevo durante cierto tiempo. Se compone de cuatro
+piezas, que MDN describe una a una: `transition-property` (qué propiedades), `transition-duration`
+(cuánto dura), `transition-timing-function` (cómo se calculan los valores intermedios) y
+`transition-delay` (cuánto esperar entre el cambio y el inicio). El atajo `transition` las reúne,
+y MDN lo recomienda porque "makes it easier to avoid out of sync parameters".
+
+```css
+.boton {
+  background-color: blue;
+  color: white;
+  transition: color 200ms;
+}
+.boton:hover {
+  background-color: red;
+  color: yellow;
+}
+```
+
+La regla clave está en MDN: solo se animan las propiedades que aparecen en `transition-property`;
+los cambios de todas las demás ocurren al instante. Aquí el texto cambia de color en 200 ms y el fondo
+salta de golpe.
+
+<Pregunta id="ui-transicion-propiedades-listadas" />
+
+El atajo `transition: all` parece la solución cómoda: anima lo que cambie. Es también la fuente de
+animaciones que nadie pidió (un cambio de anchura por una clase de otro componente, por ejemplo). Es
+más seguro listar las propiedades que quieres animar.
+
+<AntesDeSeguir>
+
+Con `transition-property: opacity, left, top, height;` y `transition-duration: 3s, 5s;`, ¿qué
+duración tiene cada una de las cuatro propiedades?
+
+<Respuesta>
+
+3 s, 5 s, 3 s y 5 s. Cuando las listas tienen longitudes distintas, CSS repite la más corta (y trunca
+la más larga): el ejemplo es literalmente el de MDN, que lo trata como `3s, 5s, 3s, 5s`. Lo
+modelarás en el primer ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### El retraso y el modelo lineal
+
+`transition-delay` es el tiempo entre el cambio de la propiedad y el comienzo real de la transición.
+Con una duración de 1000 ms y un retraso de 500 ms, el valor se queda quieto durante los primeros 500
+ms y después se mueve durante 1000 ms más.
+
+<Pregunta id="ui-transicion-modelo-lineal" />
+
+### Límites que explican muchos "no se anima"
+
+MDN advierte de tres:
+
+- **`auto`.** La especificación recomienda no animar desde o hacia `auto`: puede dar resultados
+  impredecibles.
+- **`display`.** Salta entre sus dos valores en lugar de interpolar. Con `transition-behavior:
+  allow-discrete` se puede incluir `display` en la transición.
+- **El primer estilo.** Por defecto, las transiciones no se disparan en la primera actualización de
+  estilos de un elemento, es decir, cuando acaba de aparecer en el DOM o cuando `display` pasa de
+  `none` a otro valor.
+
+El último es el de nuestro ticket. Para ese caso existe `@starting-style`: define los valores desde los
+que parte la transición cuando el elemento se muestra por primera vez. Se escribe **después** de la
+regla original (tienen la misma especificidad y, si va antes, ganan los estilos originales), y solo
+hace falta para transiciones: las animaciones `@keyframes` no lo necesitan.
+
+```css
+.panel {
+  opacity: 1;
+  transition: opacity 300ms;
+}
+
+@starting-style {
+  .panel {
+    opacity: 0;
+  }
+}
+```
+
+<Pregunta id="ui-transicion-primer-estilo" />
+
+### React y la salida del DOM
+
+Aquí es donde la metáfora del teatro se rompe. En React, `{abierto && <aside … />}` crea el nodo en el
+commit y lo **quita en el siguiente commit**. No hay decorado viejo esperando a salir: no queda ningún
+elemento al que aplicar una transición. Lo he comprobado ejecutando React 19 con un DOM de pruebas:
+tras `setAbierto(false)` el elemento ya no está; en cambio, con el elemento siempre montado y un
+atributo `data-state="closed"`, sigue ahí y puedes transicionar hacia el estado cerrado.
+
+<Pregunta id="ui-desmontar-sin-salida" />
+
+La solución general es mantener el elemento montado mientras sale: o con un atributo (`data-state`) y
+un temporizador que lo quita después, o con una utilidad como `AnimatePresence` de Motion. Es lo que
+hace Radix, como viste en la lección anterior: expone `data-state="open"` o `"closed"` y deja que tu CSS
+anime entre ellos.
+
+<Callout type="clave">
+
+Las transiciones CSS animan **cambios** de una propiedad en un elemento que existe. Una aparición o
+una desaparición del DOM no es un cambio de propiedad: necesita `@starting-style` (entrada) y
+mantener el elemento montado (salida).
+
+</Callout>
+
+---
+
+## Movimiento reducido
+
+La usuaria del punto 2 tiene activado en su sistema el ajuste que MDN describe así: la característica
+`prefers-reduced-motion` detecta si el usuario ha pedido minimizar el movimiento no esencial. MDN
+explica por qué: animaciones como escalar o desplazar objetos grandes "can be vestibular motion
+triggers" y provocar malestar en personas con trastornos vestibulares.
+
+Tiene dos valores: `reduce` (lo ha pedido) y `no-preference` (no ha expresado preferencia). Y una
+sorpresa: `@media (prefers-reduced-motion)` sin valor equivale a `reduce`. Quien no ha tocado nada **no**
+recibe ese bloque.
+
+<Pregunta id="ui-media-reduce-sin-valor" />
+
+Fíjate en el verbo del propio ejemplo de MDN: no apaga la animación, la **sustituye**. El `pulse`, que
+escala el elemento, se cambia por `dissolve`, un fundido. "Reducir" no es "eliminar todo cambio visual":
+es quitar el movimiento que marea, no el feedback.
+
+```css
+.novedades {
+  animation: rebote 800ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .novedades {
+    animation: fundido 400ms ease-out;
+  }
+}
+```
+
+### Tailwind: motion-safe y motion-reduce
+
+En Tailwind las variantes `motion-safe:` y `motion-reduce:` hacen justo esa distinción, y se resuelven en
+CSS. Compilando Tailwind 4.3.3, `motion-safe:transition-transform` produce la utilidad dentro de
+`@media (prefers-reduced-motion: no-preference)`, y `motion-reduce:transition-none` produce
+`transition-property: none` dentro de `@media (prefers-reduced-motion: reduce)`.
+
+<Pregunta id="ui-motion-safe-tailwind" />
+
+### Motion
+
+Cuando CSS se queda corto (animaciones que dependen del estado de React, salidas del DOM, gestos),
+muchos proyectos usan Motion (`motion/react`). La documentación de Motion lo presenta así: cada
+elemento HTML tiene su componente `motion`, que anima hacia los valores de `animate`; `initial` define
+el origen; con `AnimatePresence` el elemento se mantiene montado el tiempo necesario para reproducir su
+animación `exit`.
+
+```tsx
+import { AnimatePresence, motion } from "motion/react";
+
+<AnimatePresence>
+  {abierto && (
+    <motion.aside
+      initial={{ opacity: 0, x: -20 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: -20 }}
+      transition={{ ease: "easeOut", duration: 0.3 }}
+    >
+      …filtros…
+    </motion.aside>
+  )}
+</AnimatePresence>
+```
+
+Para el movimiento reducido, Motion trae `MotionConfig` con la opción `reducedMotion`: `"user"` sigue el
+ajuste del sistema, `"always"` y `"never"` lo fuerzan. Con `"user"` y el sistema en reducir, según su
+documentación, "all motion components will automatically disable transform and layout animations" y se
+conserva la animación de otros valores, como `opacity` o `backgroundColor`. El hook `useReducedMotion`
+devuelve un booleano por si quieres decidir tú.
+
+<Pregunta id="ui-motion-reduced-motion-user" />
+
+<Profundiza titulo="Qué he podido ejecutar de Motion (y qué no)">
+
+Con Motion 15.0.3 y `renderToStaticMarkup`, `initial={{ opacity: 0, x: -20 }}` se pinta en el servidor
+como `style="opacity:0.001;transform:translateX(-20px)"`: el estado inicial se renderiza como estilos
+en línea (con una opacidad mínima en vez de cero, un detalle de implementación). Lo que **no** puedo
+comprobar en este entorno es el movimiento real ni el efecto de `reducedMotion` con un sistema que lo
+pida, porque no hay navegador: esa parte la afirmo solo con lo que dice la documentación de Motion.
+
+</Profundiza>
+
+---
+
+## Dark mode: variables, no clases por todas partes
+
+Hay dos formas de montar un tema oscuro, y solo una escala. La mala es escribir cada componente con
+sus dos colores (`bg-white dark:bg-black`, `text-gray-900 dark:text-white`…): cada decisión de color se
+repite en cientos de sitios. La buena es nombrar **para qué sirve** el color y cambiar su valor según el
+tema: **variables CSS semánticas**.
+
+```css
+:root {
+  --background: #ffffff;
+  --foreground: #111111;
+}
+
+.dark {
+  --background: #111111;
+  --foreground: #eeeeee;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+```
+
+Con Tailwind v4 esas variables se exponen como utilidades con `@theme`. Cuando el valor de una variable del
+tema apunta a otra variable, la documentación recomienda `inline`: así la utilidad usa el valor
+directamente. Lo comprobé compilando: con `@theme inline { --color-background: var(--background); }`
+`bg-background` emite `background-color: var(--background)`; sin `inline` emite
+`var(--color-background)`. Tailwind explica por qué: sin `inline`, esa referencia se resuelve donde se
+define la variable del tema, y puede dar un valor inesperado si la variable de destino se redefine más
+abajo en el árbol.
+
+```css
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root { --background: #ffffff; }
+.dark { --background: #111111; }
+
+@theme inline {
+  --color-background: var(--background);
+}
+```
+
+Con eso, `bg-background` cambia de color solo con poner la clase `dark` en un ancestro.
+
+### De dónde viene el tema
+
+La preferencia puede venir de dos sitios: del **sistema** o de una **elección del usuario**. MDN describe
+`prefers-color-scheme` como la forma de detectar si el usuario ha pedido un tema claro u oscuro: `light`
+indica que lo prefiere claro **o que no ha expresado preferencia**, y `dark` que lo prefiere oscuro. Es
+Baseline "Widely available" desde enero de 2020.
+
+Hay otra pieza que se confunde con ella. La propiedad `color-scheme` le dice al navegador en qué esquemas
+puede renderizarse un elemento, para que ajuste **su propia interfaz**: el lienzo, los controles de
+formulario, las barras de desplazamiento y otros elementos de navegador. No repinta tus colores: MDN indica
+que, para el resto, uses `prefers-color-scheme` o `light-dark()`.
+
+```css
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  color: light-dark(#333b3c, #efefec);
+  background-color: light-dark(#efedea, #223a2c);
+}
+```
+
+`light-dark()` devuelve el primer valor con el esquema claro (o sin preferencia) y el segundo con el
+oscuro, y para que funcione `color-scheme` debe incluir `light dark` (MDN la marca como Baseline
+"Widely available" desde mayo de 2024).
+
+<Pregunta id="ui-color-scheme-alcance" />
+
+### dark: en Tailwind
+
+Por defecto, `dark:` en Tailwind depende de `prefers-color-scheme`. Compilado (v4.3.3), `dark:bg-black`
+sale dentro de `@media (prefers-color-scheme: dark)`. Si quieres un botón de tema, hay que cambiar
+la variante, y Tailwind lo documenta con `@custom-variant`:
+
+```css
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+```
+
+Ahora `dark:bg-black` se emite como `.dark\:bg-black:where(.dark, .dark *)`: se aplica dentro de cualquier
+elemento que tenga la clase `dark` o la tenga un ancestro. Para usar un atributo
+(`data-theme="dark"`), la variante se escribe con `[data-theme=dark]`.
+
+<AntesDeSeguir>
+
+Con la clase `dark` en `<html>`, ¿qué fondo tiene un elemento con `class="bg-white dark:bg-black"`?
+Las dos reglas tienen una clase de especificidad.
+
+<Respuesta>
+
+Negro. `:where()` no suma especificidad, así que `.dark\:bg-black:where(…)` pesa lo mismo que `.bg-white`
+(una clase), y gana la que va después en la hoja de estilos. Tailwind emite las variantes tras las
+utilidades base: lo comprobé en el CSS compilado.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ui-dark-variante-por-defecto" />
+
+### Claro, oscuro y sistema
+
+Un selector con tres opciones (claro, oscuro, sistema) es lo habitual. El patrón de la documentación de
+Tailwind guarda la elección en `localStorage` bajo la clave `theme`, y para "sistema" **borra** la clave en
+vez de guardar la cadena `"system"`:
+
+```js
+document.documentElement.classList.toggle(
+  "dark",
+  localStorage.theme === "dark" ||
+    (!("theme" in localStorage) &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches),
+);
+
+localStorage.theme = "light";        // elección explícita: claro
+localStorage.theme = "dark";         // elección explícita: oscuro
+localStorage.removeItem("theme");    // volver a seguir el sistema
+```
+
+<Pregunta id="ui-tema-guardado-system" />
+
+---
+
+## El destello: llegar tarde al telón
+
+Ahora el punto 3 del ticket. El servidor genera el HTML con el tema por defecto (claro): no tiene tu
+`localStorage` ni tus preferencias. El navegador pinta ese HTML. Solo después carga React, hidrata y
+ejecuta tu `useEffect`, que añade la clase `dark`. El público ha visto la sala iluminada antes de que se
+apagaran las luces: **llegaste tarde al telón**.
+
+La guía de Next.js (`preventing-flash-before-hydration`, en la documentación de la versión instalada)
+descarta tres enfoques comunes: un Client Component que re-renderiza con valores del cliente provoca un
+error de hidratación; diferir a `useEffect` evita el error pero introduce un destello visible; y
+renderizar solo en el servidor obliga a renunciar a lo específico del cliente. Su respuesta es un
+**script en línea que se ejecuta de forma síncrona mientras el navegador analiza el HTML**, antes del
+primer pintado, y que corrige el DOM antes de que nadie lo vea. Para los temas:
+
+```tsx
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html lang="es" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem("theme");var d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}})()`,
+          }}
+        />
+      </head>
+      <body>{children}</body>
+    </html>
+  );
+}
+```
+
+Este script combina el patrón de Next (la guía usa un atributo `data-theme`) con el criterio de Tailwind
+(clase `dark`) y lo hace algo más robusto que el fragmento de Tailwind: cualquier valor que no sea
+`"dark"` o `"light"` cuenta como "sistema", y el `try/catch` evita romper la página si el almacenamiento
+está bloqueado (la guía de Next también lo envuelve). Dos detalles de la guía: `suppressHydrationWarning`
+en `<html>` porque el script cambia un atributo que React no conoce, y que el script **debe estar en el
+`<head>`** para que el tema esté aplicado antes de pintar cualquier contenido.
+
+<Pregunta id="ui-destello-tema-inicial" />
+
+<Callout type="cuidado">
+
+Las advertencias de la guía de Next: un script en línea con `dangerouslySetInnerHTML` lo bloquean las
+políticas de seguridad de contenido (CSP) estrictas que no permiten `'unsafe-inline'`, y habrá que añadir
+un nonce; y leer una cookie del tema en el layout raíz desactiva el prerenderizado estático de toda la
+app, por lo que la guía propone leerla dentro del propio script.
+
+</Callout>
+
+<Profundiza titulo="Strict Mode en desarrollo y el atributo que desaparece">
+
+La misma guía avisa de un detalle de desarrollo: el modo estricto de React vuelve a montar los componentes
+una vez para detectar errores, y en ese remontaje restablece los atributos de `<html>`, `<head>` y
+`<body>` a los que React gestiona desde JSX, borrando el que puso el script. Su solución es volver a
+aplicar el valor guardado en un `useLayoutEffect` del componente que gestiona el tema (que, según la guía, no tiene efecto
+en producción). Si el tema "desaparece solo en desarrollo", sospecha de esto.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos a #1204.
+
+**1. El panel que aparece y desaparece de golpe.** La transición estaba escrita, pero `{abierto && …}` crea
+el elemento ya con `opacity: 1` (sin primera transición) y lo quita del DOM al cerrar (sin salida). La
+solución: mantener el elemento montado con `data-state`, transicionar entre estados, y dar a la entrada su
+`@starting-style`; después quitarlo (con un temporizador, que es lo que modelarás, o con
+`AnimatePresence`):
+
+```css
+.panel {
+  transition: opacity 300ms, transform 300ms;
+}
+.panel[data-state="closed"] {
+  opacity: 0;
+  transform: translateX(-8px);
+}
+
+@starting-style {
+  .panel[data-state="open"] {
+    opacity: 0;
+  }
+}
+```
+
+**2. La usuaria con "Reducir movimiento".** Se detecta con `prefers-reduced-motion: reduce` y se
+**sustituye** el desplazamiento por un fundido, igual que en el ejemplo de MDN:
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    transition: opacity 150ms;
+  }
+  .panel[data-state="closed"] {
+    transform: none;
+  }
+}
+```
+
+En Motion, bastaría `MotionConfig` con `reducedMotion="user"`.
+
+**3. El destello.** El script del `<head>` aplica la clase `dark` antes del primer pintado, en el servidor
+va `suppressHydrationWarning` en `<html>`, y los componentes dejan de decidir el tema en un `useEffect`.
+
+**4. Y los colores** viven en variables semánticas (`--background`, `--foreground`) que cambian bajo
+`.dark`, de modo que los componentes dicen `bg-background` y no tienen que saber qué tema hay.
+
+---
+
+## Práctica: modela las piezas
+
+El runner no tiene un navegador, ni Motion, ni `localStorage`, así que **modelas** cada pieza con código
+propio (lo declara cada enunciado). Empieza por la transición: las listas de longitud distinta y qué
+propiedades se animan.
+
+<Ejercicio id="ui-transiciones-modelo" />
+
+Ahora la accesibilidad del movimiento: las consultas de medios y la opción `reducedMotion` de Motion.
+
+<Ejercicio id="ui-movimiento-reducido-modelo" />
+
+Y el problema de la salida del DOM, con React de verdad: un componente que mantiene el panel montado
+mientras sale.
+
+<Ejercicio id="ui-presencia-salida" />
+
+Por último, la lógica del script que evita el destello: qué tema aplicar, y cómo guardarlo.
+
+<Ejercicio id="ui-tema-inicial-script" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes decir qué anima una transición (solo las propiedades listadas, con retraso y duración, y listas que
+se repiten) y por qué no hay transición en la primera aparición de un elemento ni en su salida del DOM de
+React; qué pide quien activa "Reducir movimiento" y cómo respetarlo en CSS (`prefers-reduced-motion`,
+`motion-safe:` y `motion-reduce:`) y en Motion; cómo se estructura un tema con variables semánticas y qué
+hacen `prefers-color-scheme`, `color-scheme` y `light-dark()`; que `dark:` en Tailwind depende del sistema
+salvo que redefinas la variante; y que el destello se evita aplicando el tema antes del primer pintado.
+
+Con esto cierras la parte visual del módulo. Queda lo que no se ve y es igual de importante: que cada
+interacción sea utilizable con teclado y lector de pantalla, que es **accesibilidad avanzada**, y
+juntar todo en la UI de DevBoard.

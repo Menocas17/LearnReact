@@ -1,0 +1,438 @@
+## Un ticket sobre un selector y un botón
+
+Dos tickets llegan el mismo día, y los dos acaban en el mismo archivo del sistema de diseño:
+
+> **#2305 — "Al elegir Chile el filtro de la tienda deja de filtrar".** El selector de país es el
+> componente `Select` de siempre. Si eliges "Chile" (id `2`) la lista queda vacía. En la consola,
+> `pais` vale `"2"`, y el filtro compara `producto.paisId === pais`.
+>
+> **#2306 — "¿Por qué hay tres botones?".** Hay `Button`, `LinkButton` y `SubmitButton`, y los tres
+> repiten los mismos estilos. Alguien intentó unirlos con una prop `as`, pero el compilador aceptaba
+> `<Button as="a" disabled>`, que no significa nada, y `<Button href="/x">` sin `as`, que sale
+> como un botón con un atributo huérfano.
+
+El `Select` del ticket #2305:
+
+```tsx
+function Select({ options, value, onChange }: {
+  options: { value: any; label: string }[];
+  value: any;
+  onChange: (value: any) => void;
+}) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  );
+}
+```
+
+Hay dos problemas, uno del DOM y otro de tipos. `e.target.value` es siempre una cadena: el `2` entra
+y sale como `"2"`, y `"2" === 2` es `false`. Y como todo es `any`, TypeScript no vio nada: no puede
+ver que `onChange` entrega un tipo distinto al que `options` recibió.
+
+Esta lección responde cuatro preguntas:
+
+1. ¿Cómo se escribe un componente que **infiere** el tipo de sus datos (listas, selects, tablas) en vez de usar `any`?
+2. ¿Por qué un `Select` genérico tiene que ocuparse de lo que el DOM hace con los valores?
+3. ¿Qué es la prop `as` y cómo se tipa para que las props válidas dependan del elemento elegido?
+4. ¿Dónde se pone difícil tipar el polimorfismo, y cuándo no merece la pena?
+
+---
+
+## Trasfondo: componentes que se parecen a funciones
+
+Un componente de función es una función cuyo argumento es un objeto de props. Eso lo hace
+susceptible de usar **genéricos**, igual que cualquier función: el manual de TypeScript lo describe
+como una variable de tipo que captura lo que le pasa quien llama y lo reutiliza, de modo que la
+salida conserve la precisión de la entrada. En JSX el "llamador" es la propia etiqueta, y los
+atributos son los argumentos: TypeScript mira `items={users}` y deduce `T = User`, sin que escribas
+nada.
+
+Los tipos de las props de los elementos nativos (`ComponentProps<"button">` y compañía) no están
+en la documentación de React: viven en `@types/react`. Todo lo que verás sobre ellos está comprobado
+con la versión 19.3.0 de esos tipos y TypeScript 5.9.3.
+
+## El adaptador de viaje
+
+Una imagen para toda la lección: **un adaptador de enchufes de viaje**. Un componente genérico es un
+adaptador cuya forma depende del enchufe que le conectes: tú le das los datos y el compilador
+**rellena el hueco** del tipo. Un componente polimórfico es un adaptador con **varios conectores**:
+`as` elige cuál usas y, según el conector, hay unas clavijas (props) válidas y otras no.
+
+Como siempre, una advertencia: el adaptador solo existe mientras compilas. En el navegador queda un
+componente de JavaScript normal que acepta lo que le llegue. Todo lo que hagan los tipos es prevenir,
+no proteger.
+
+## Componentes genéricos
+
+### Una lista que sabe qué lleva dentro
+
+```tsx
+import type { Key, ReactNode } from "react";
+
+type ListProps<T> = {
+  items: readonly T[];
+  renderItem: (item: T) => ReactNode;
+  getKey: (item: T) => Key;
+};
+
+function List<T>({ items, renderItem, getKey }: ListProps<T>) {
+  return (
+    <ul>
+      {items.map((item) => (
+        <li key={getKey(item)}>{renderItem(item)}</li>
+      ))}
+    </ul>
+  );
+}
+
+type User = { id: number; name: string };
+declare const users: User[];
+
+const ok = <List items={users} renderItem={(u) => u.name} getKey={(u) => u.id} />;
+const mal = <List items={users} renderItem={(u) => u.nombre} getKey={(u) => u.id} />; // error TS2339
+```
+
+`T` se **infiere** desde `items`, y gracias a eso `u` en los otros dos atributos es un `User`, sin
+anotarlo. La lista sirve igual para productos, pedidos o cadenas. `readonly T[]` en vez de `T[]` es
+deliberado: acepta tanto arrays normales como de solo lectura (por ejemplo, `as const`).
+
+<Pregunta id="cgp-inferencia-lista" />
+
+Si alguna vez necesitas decir el tipo a mano, JSX tiene sintaxis para ello: `<List<User> items={…} />`.
+
+### Un detalle de sintaxis: `<T,>` en `.tsx`
+
+Los componentes declarados con `function` no tienen problema. Pero un componente flecha genérico en
+un archivo `.tsx` sí: `<T>(…) => …` se lee como el inicio de una etiqueta JSX.
+
+```tsx
+const mal = <T>(p: ListProps<T>) => null; // errores: TS17008, TS1382…
+const bien = <T,>(p: ListProps<T>) => null;
+const tambien = <T extends unknown>(p: ListProps<T>) => null;
+```
+
+<Pregunta id="cgp-flecha-generica-tsx" />
+
+### Select: el tipo viaja, el DOM lo estropea
+
+Con un `Select<T>` el tipo del valor, de las opciones y del `onChange` es el mismo. Pero el DOM no
+conoce `T`. El texto de un `<option value>` es una cadena, y `e.target.value` también.
+
+<AntesDeSeguir>
+
+Un `Select` ingenuo recibe `options` con `value: 1` y `value: 2`. El usuario elige "Chile" y el
+manejador compara `option.value === e.target.value`. ¿Encuentra la opción? ¿Y si compara
+`String(option.value) === e.target.value`? ¿Y si hay un `1` y un `"1"` a la vez?
+
+<Respuesta>
+
+La primera no encuentra nada: `2 === "2"` es falso. La segunda arregla los números, pero se
+equivoca con `1` y `"1"` (ambos escriben `"1"`) y no puede funcionar con objetos
+(`String({})` es `"[object Object]"`). La salida correcta es **no usar el valor de la opción como
+identidad**: usa el índice (o un id) como `value` del DOM y devuelve `options[índice].value`, el
+dato original sin convertir. Es lo que hace la solución del ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cgp-select-valores-dom" />
+
+```tsx
+type Option<T> = { value: T; label: string };
+
+type SelectProps<T> = {
+  options: readonly Option<T>[];
+  value: T;
+  onChange: (value: T) => void;
+};
+
+function Select<T>({ options, value, onChange }: SelectProps<T>) {
+  const selected = options.findIndex((o) => Object.is(o.value, value));
+  return (
+    <select
+      value={selected === -1 ? "" : String(selected)}
+      onChange={(e) => {
+        const option = options[Number(e.target.value)];
+        if (option) onChange(option.value);
+      }}
+    >
+      {options.map((o, index) => (
+        <option key={index} value={String(index)}>{o.label}</option>
+      ))}
+    </select>
+  );
+}
+```
+
+El tipo `T` entra por `options` y sale por `onChange` sin tocar nada: sea número, cadena u objeto.
+El compilador comprueba que `value` y `onChange` coincidan con las opciones, y en ejecución el DOM
+solo ve índices.
+
+<Ejercicio id="tsx-select-generico" />
+
+### Cuando `value` amplía `T` sin que lo notes
+
+Una variante habitual es un select de cadenas literales, sin objetos:
+
+```tsx
+type SelectProps<T extends string | number> = {
+  options: readonly T[];
+  value: T;
+  onChange: (value: T) => void;
+};
+```
+
+Con `options={["claro", "oscuro"]}` y `value="azul"` **compila**. El compilador recoge candidatos para
+`T` de todas las posiciones donde aparece: `"claro"` y `"oscuro"` de `options`, y `"azul"` de `value`.
+La unión de los tres satisface todo y no hay error. Es justo el caso que el manual de TypeScript
+usa para presentar `NoInfer<T>` (TypeScript 5.4): una forma de marcar una posición para que **no aporte**
+candidatos a la inferencia.
+
+```tsx
+type SelectProps<T extends string | number> = {
+  options: readonly T[];
+  value: NoInfer<T>; // T sale solo de options
+  onChange: (value: T) => void;
+};
+```
+
+Ahora `value="azul"` es un error (TS2322), y `onChange` recibe `"claro" | "oscuro"`.
+
+<Pregunta id="cgp-select-noinfer" />
+
+### Una tabla: claves que dependen de la fila
+
+Las tablas añaden una dificultad: cada columna apunta a **una propiedad** de la fila. Con
+`key: keyof T` el compilador comprueba que la clave exista:
+
+```tsx
+type Column<T> = { key: keyof T; header: string };
+type TableProps<T> = { rows: readonly T[]; columns: readonly Column<T>[] };
+```
+
+`<Table rows={filas} columns={[{ key: "nombre", header: "N" }]} />` es un error si `Fila` no tiene
+`nombre`. Pero dentro del componente, `row[col.key]` es de tipo `T[keyof T]`: la unión de los tipos
+de **todas** las propiedades, porque el compilador no sabe qué columna es. Para relacionar cada
+clave con el tipo de su valor, hay que generar una variante de columna por clave:
+
+```tsx
+type Column<T> = {
+  [K in keyof T]: { key: K; header: string; render?: (value: T[K], row: T) => ReactNode };
+}[keyof T];
+```
+
+Con eso, en `{ key: "name", render: (v) => v.toUpperCase() }`, `v` es un `string`, y en la columna
+`id` es un `number`. Es más difícil de leer, y por eso merece la pena solo cuando tienes muchas
+tablas con `render` por columna.
+
+<Pregunta id="cgp-tabla-claves" />
+
+### Genéricos y `ref`
+
+Hasta React 18 reenviar un `ref` exigía `forwardRef`, y `forwardRef` **tira el genérico**: el
+componente que devuelve tiene un tipo fijo, y `T` pasa a `unknown`. Desde React 19, `ref` es una prop
+más de los componentes de función (el blog de React 19 lo documenta), así que basta con declararla
+en las props y la función sigue siendo genérica.
+
+```tsx
+import type { Ref } from "react";
+
+type ListProps<T> = {
+  items: readonly T[];
+  renderItem: (item: T) => ReactNode;
+  ref?: Ref<HTMLUListElement>;
+};
+
+function List<T>({ items, renderItem, ref }: ListProps<T>) {
+  return <ul ref={ref}>{items.map(renderItem)}</ul>;
+}
+```
+
+<Pregunta id="cgp-forwardref-generico" />
+
+<Ejercicio id="ts-lista-y-select-genericos" />
+
+## Componentes polimórficos
+
+### La prop `as`
+
+Un botón y un enlace comparten estilos, tamaño y variantes; difieren en el elemento. La solución
+más habitual en sistemas de diseño es una prop `as` que elige la etiqueta:
+
+```tsx
+<Button as="a" href="/pedidos">Ver pedidos</Button>
+<Button type="submit">Guardar</Button>
+```
+
+El comportamiento es corto: `const Tag = as ?? "button"; return <Tag {...rest} />`. Lo difícil son
+los tipos: las props válidas **dependen** de `as`. En un `<a>` va `href`; en un `<button>`, `type`.
+
+<AntesDeSeguir>
+
+Sin tipos, este `Box` en JavaScript acepta `Box({ href: "/x" })` (un `<button href>`) y
+`Box({ as: "a", disabled: true })` (un `<a disabled>`). ¿Lo impide algo?
+
+<Respuesta>
+
+Nada. En ejecución es JavaScript: ambas llamadas fabrican HTML sin sentido y no fallan. Por eso el
+polimorfismo **tipado** consiste en que esas dos combinaciones sean errores del compilador.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cgp-as-sin-tipos" />
+
+### `ComponentProps` y compañía
+
+`@types/react` ofrece tres utilidades para sacar las props de cualquier etiqueta o componente:
+
+| Utilidad | Qué da |
+|---|---|
+| `ComponentProps<"button">` | Todas las props del elemento, `ref` incluido |
+| `ComponentPropsWithoutRef<"button">` | Las mismas sin `ref` |
+| `ComponentPropsWithRef<"button">` | Las props con el `ref` propio del elemento |
+
+Con ellas, un botón "normal" que añade una variante se escribe sin repetir `onClick`, `disabled`,
+`type`…:
+
+```tsx
+import type { ComponentProps } from "react";
+
+type ButtonProps = ComponentProps<"button"> & { variant?: "primary" | "ghost" };
+
+function Button({ variant = "primary", className, ...props }: ButtonProps) {
+  return <button className={`btn btn--${variant} ${className ?? ""}`} {...props} />;
+}
+```
+
+También sirve para sacar las props de un componente propio: `ComponentProps<typeof Button>`.
+
+<Pregunta id="cgp-componentprops-ref" />
+
+### Tipar `as`
+
+El tipo polimórfico tiene tres piezas: las **propias** (`variant`), la prop **`as`** (qué elemento) y
+las **del elemento** elegido, menos las que las propias ya definen:
+
+```tsx
+import type { ComponentPropsWithoutRef, ElementType } from "react";
+
+type PolyProps<E extends ElementType, Own = {}> = Own & { as?: E } &
+  Omit<ComponentPropsWithoutRef<E>, keyof Own | "as">;
+
+type BoxOwn = { variant?: "primary" | "ghost" };
+
+function Box<E extends ElementType = "button">({ as, variant, ...rest }: PolyProps<E, BoxOwn>) {
+  const Tag: ElementType = as ?? "button";
+  return <Tag className={`box box--${variant ?? "primary"}`} {...rest} />;
+}
+```
+
+`E` se infiere desde `as`; si no hay `as`, vale el valor por defecto (`"button"`). `ElementType`
+incluye las etiquetas intrínsecas (`"a"`, `"div"`…) y los componentes (por ejemplo, un `Link`
+propio). Con eso:
+
+```tsx
+<Box>ok</Box>                                  // button
+<Box type="submit" disabled>ok</Box>           // button
+<Box as="a" href="/x" variant="ghost">ok</Box> // a
+<Box as={Link} to="/x">ok</Box>                // las props de Link
+<Box as="a" disabled>no</Box>                  // error: un <a> no tiene disabled
+<Box href="/x">no</Box>                        // error: sin as es un button
+```
+
+<Pregunta id="cgp-poly-jsx-valido" />
+
+<Profundiza titulo="¿qué es exactamente ElementType?">
+
+En `@types/react` 19.3.0, `ElementType<P = any>` es la unión de dos cosas: los nombres de todas las
+etiquetas intrínsecas (las claves de `JSX.IntrinsicElements`: `"a"`, `"div"`…) y `ComponentType<P>`
+(un componente de función o de clase). Con `P = any` vale cualquiera de ellas. Si le das un `P`
+concreto, `ElementType<{ src: any }>` queda restringido a los que aceptan esas props, algo útil cuando
+quieres que `as` solo admita elementos que sepan recibir cierta prop. La definición está en el propio
+archivo de tipos, sin documentación en react.dev.
+
+</Profundiza>
+
+### Por qué cada pieza
+
+**El `Omit`.** Sin él, una prop propia que se llame igual que una nativa se *intersecta* con ella. Si
+`Box` ofrece `size?: "sm" | "lg"` y `<input>` tiene `size?: number`, la intersección
+`("sm" | "lg") & number` es `never` y la prop queda reducida a `undefined`: `size="sm"` falla. Con
+`Omit<…, keyof Own>` las propias **sustituyen** a las nativas.
+
+<Pregunta id="cgp-colision-size" />
+
+**El `ref`.** `ComponentPropsWithoutRef<E>` quita `ref`; así, `<Box as="input" ref={r}>` falla. Si el
+componente debe aceptarlo, se usa `ComponentPropsWithRef<E>`, y el tipo del `ref` sigue al elemento
+elegido: `Ref<HTMLInputElement>` para un `input`.
+
+<Pregunta id="cgp-polimorfico-ref" />
+
+<Ejercicio id="ts-props-polimorficas" />
+
+<Ejercicio id="tsx-box-polimorfico" />
+
+### La dificultad real
+
+Este tipo funciona, pero no es gratis, y conviene saberlo antes de ponerlo en un sistema de diseño:
+
+- **Los errores son largos.** El mensaje de `<Box as="a" disabled>` ocupa unos 500 caracteres porque
+  nombra el tipo de props entero (`IntrinsicAttributes & … & Omit<Omit<DetailedHTMLProps<…>>>`). La
+  información útil está en la última línea («Property 'disabled' does not exist»).
+- **`as` con una unión no funciona bien.** `<Box as={cond ? "a" : "button"} href="/x">` da error: `E`
+  se infiere como `"a" | "button"` y `Omit` no distribuye sobre uniones, así que solo quedan las props
+  que tienen en común los dos elementos (`className` sí, `href` no). Si necesitas alternar entre
+  elementos, renderiza dos ramas distintas en vez de una `as` calculada.
+- **El `ref` depende de `E`**, y obliga a elegir entre exponerlo (con la complejidad de tipos que ello
+  implica) y no hacerlo.
+- **Dentro del componente hay concesiones.** Con `E` genérico, el compilador **no comprueba** las
+  props que le pasas a `<Tag>`: lo he probado con `const Tag: ElementType = as ?? "button"` y también
+  sin la anotación, y en ambos casos `<Tag foo={1} />` compila. La seguridad está en la firma de
+  fuera; el cuerpo del componente es un acto de fe.
+- **Los tipos no sustituyen a pensar el diseño.** Si solo necesitas dos variantes (botón y enlace),
+  un componente `Button` y otro `LinkButton` que comparten estilos puede ser **más simple** que un
+  polimórfico; es una opinión de diseño, no una regla. En la siguiente lección verás otra forma de
+  decir «esta combinación de props es imposible»: las uniones discriminadas de props.
+
+<Callout type="clave">
+
+Un componente genérico deja que el tipo **fluya** desde los datos hasta los callbacks. Uno
+polimórfico deja que el tipo **de las props** dependa de una prop (`as`). En los dos casos el tipo es
+una comprobación en tiempo de compilación: en ejecución solo queda JavaScript.
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+Volvemos a los dos tickets.
+
+**#2305, el filtro que deja de filtrar.** El `Select` pasaba el texto del DOM. La corrección es un
+`Select<T>` que usa el **índice** como valor de la opción y devuelve `options[índice].value`: el
+`2` entra como número y sale como número. Y como `T` es el mismo en `options`, `value` y `onChange`,
+el compilador impide mezclarlos; con `NoInfer<T>` en `value`, tampoco puedes pasar un valor que no
+esté entre las opciones.
+
+**#2306, los tres botones.** Se unifican con un `Box` (o un `Button`) con `as`: `PolyProps<E, Own>`
+hace que las props válidas sean las del elemento elegido más las propias, que las propias sustituyan
+a las nativas y que `<Button as="a" disabled>` o `<Button href>` sin `as` sean errores. Con la
+salvedad que has visto: mensajes largos, uniones en `as` que no funcionan y un `ref` que depende del
+elemento.
+
+## Lo que ahora puedes explicar
+
+Si mañana alguien propone `options: { value: any }[]` en un select, sabes qué se pierde y qué
+alternativa dar. Si propone un `Button` con `as`, sabes qué escribir, qué va a quedar mal (mensajes
+de error, uniones, `ref`) y cuándo es más sencillo no hacerlo.
+
+Los dos componentes de hoy aceptan **cualquier** combinación de props válidas. A veces no basta:
+hay props que solo tienen sentido juntas (`href` sin `onClick`, o `loading` sin `disabled`). Hacer
+imposibles esas combinaciones, desde el tipo, es el tema de las props discriminadas.

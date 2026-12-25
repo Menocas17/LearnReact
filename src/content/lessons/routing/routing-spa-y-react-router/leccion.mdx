@@ -1,0 +1,434 @@
+## Un enlace que nadie puede compartir
+
+Un viernes entra este ticket en DevBoard, la app de gestión de proyectos que estás construyendo:
+
+> **#902 — "Los enlaces a tareas no se pueden compartir y Atrás nos saca de la app".** Mi
+> compañera me manda por chat el enlace a una tarea, lo abro y veo el listado de proyectos, no la
+> tarea. Además, si abro una tarea y pulso «Atrás» en el navegador, salgo de DevBoard y vuelvo a la
+> página que visité antes. Y cuando recargo, vuelvo siempre al principio.
+
+Abres el código y ves cómo se «navega» hoy:
+
+```tsx
+function App() {
+  const [pantalla, setPantalla] = useState({ nombre: "proyectos" });
+
+  if (pantalla.nombre === "tarea") return <Tarea id={pantalla.id} />;
+  return (
+    <Proyectos onAbrirTarea={(id) => setPantalla({ nombre: "tarea", id })} />
+  );
+}
+```
+
+La «ruta» es una variable de estado de React. La URL no se entera: siempre es `/`. Cuatro preguntas que
+esta lección va a responder:
+
+1. ¿Cómo se cambia la URL sin que el navegador recargue la página, y qué entra en el historial?
+2. ¿Cómo hace un router para «interceptar» un enlace, y qué pasa con Atrás?
+3. ¿Cómo declara React Router rutas anidadas, layouts y parámetros?
+4. ¿Qué cosas **no** hace por ti (ni el router ni el servidor)?
+
+---
+
+## Por qué existe esto
+
+En una web de varias páginas, cada URL es una petición al servidor y cada clic en un enlace recarga la
+página entera: el navegador gestiona la URL, el historial y el botón Atrás. Una aplicación de página
+única (SPA) carga un HTML y un JavaScript una vez, y después pinta pantallas distintas con JavaScript.
+La URL, entonces, deja de cambiar a menos que alguien se ocupe de ello. Una forma clásica de lograrlo
+fue usar el fragmento (`#`) de la URL, que el navegador no envía al servidor; esa opción sigue disponible
+en los routers como `HashRouter`. La **History API** (`history.pushState` y compañía) permite cambiar la
+URL real, con una ruta de verdad, también sin recargar.
+
+**React Router** es la biblioteca de enrutado más conocida de React. En su versión actual, la 8.5.5 que
+usamos aquí, se instala con `npm i react-router` (el paquete `react-router-dom` desapareció en la v8: los
+imports de DOM salen de `react-router/dom` y todo lo demás, de `react-router`) y exige React 19.2.7 o
+superior. Tiene tres modos, que añaden cosas uno encima del otro: **declarativo** (`<BrowserRouter>`,
+`<Routes>`, `<Route>`), **data** (`createBrowserRouter` y `<RouterProvider>`, con loaders y actions) y
+**framework** (un plugin de Vite). En esta lección usamos los dos primeros para el enrutado básico; los
+loaders y los demás temas del módulo vienen después.
+
+## El edificio con recepción
+
+Para toda la lección, una sola imagen. Tu aplicación es un **edificio de oficinas con recepción**:
+
+- La **URL** es la dirección escrita en el sobre: dice a qué sala quieres ir.
+- El **router** es la persona de recepción, con un **listín** (las rutas): lee la dirección y te acompaña
+  a la sala correspondiente (el componente) **sin salir del edificio**.
+- El **historial** es el libro de visitas: cada nueva visita se apunta tras la anterior; Atrás y Adelante
+  recorren el libro.
+- Un **layout** es el vestíbulo y el pasillo de una planta, que no se mueve cuando cambias de sala; el
+  `<Outlet />` es la puerta por la que se ve la sala del nivel siguiente.
+- Un **parámetro** (`:pid`) es un hueco del listín: «sala número…».
+
+Con eso, el ticket se lee distinto: DevBoard no tiene recepción; la gente entra y se mueve por dentro,
+pero el sobre siempre dice «`/`».
+
+---
+
+## Capa 1: la History API
+
+El navegador mantiene una **pila de entradas de historial** y una apunta a la actual. El objeto
+`history` ofrece (según MDN) estos métodos:
+
+| Método | Efecto |
+|---|---|
+| `history.pushState(state, "", url)` | Añade una entrada nueva tras la actual, la activa y cambia la URL **sin cargarla** |
+| `history.replaceState(state, "", url)` | Sustituye la entrada actual (no añade ninguna) |
+| `history.back()`, `history.forward()`, `history.go(n)` | Recorren el historial, igual que los botones del navegador |
+
+Tres reglas que conviene grabar:
+
+- La `url` debe ser del **mismo origen** que la actual; si no, el navegador lanza un error (`SecurityError`,
+  comprobado en jsdom) y no cambia nada. Una URL relativa se resuelve contra la actual.
+- El `state` se guarda con el algoritmo de copia estructurada, por lo que tiene que poder serializarse
+  (MDN indica que lanza `DataCloneError` si no es serializable, p. ej. con una función), y hay un límite de tamaño.
+- **`popstate` solo se dispara al recorrer el historial**, nunca al llamar a `pushState` o `replaceState`.
+  Su `event.state` es una copia del estado de la entrada a la que llegas (o `null` si no tenía).
+
+<Pregunta id="rt-pushstate-efecto" />
+
+Y `pushState` descarta las entradas de «adelante»: si vuelves una entrada atrás y empujas otra, la
+rama anterior se pierde. Es la pila de un libro de visitas al que solo puedes añadir hojas al final de lo que has leído.
+
+<AntesDeSeguir>
+
+Partes de `/` y haces `pushState` a `/a`, luego a `/b`, y pulsas Atrás dos veces. ¿En qué URL estás y
+cuántas entradas tiene el historial? ¿Cuántos `popstate` se han disparado?
+
+<Respuesta>
+
+Estás en `/`, el historial sigue teniendo **3** entradas (`/`, `/a`, `/b`: Atrás no las borra, solo
+mueve el puntero) y se dispararon **2** eventos `popstate` (los de las dos pulsaciones de Atrás); los dos
+`pushState` no dispararon ninguno.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rt-historial-pila" />
+
+### Lo que la History API no resuelve
+
+Cambiar la URL con `pushState` no cambia la pantalla: eso es cosa de tu código. Y la URL que has
+puesto en la barra **no existe en el servidor** salvo que lo configures. El primer problema lo resuelve el
+router; el segundo, el hosting:
+
+<Pregunta id="rt-recarga-spa" />
+
+---
+
+## Capa 2: cómo un router intercepta la navegación
+
+Un router de cliente hace en realidad tres cosas:
+
+1. **Interceptar los clics** en enlaces internos: el enlace sigue siendo un `<a href="/proyectos/42">`
+   real (se ve su destino al pasar el ratón, se puede copiar, funciona sin JavaScript), pero un
+   manejador de `onClick` llama a `preventDefault()` para evitar la carga de página y, en su lugar,
+   hace `pushState` y actualiza el estado.
+2. **Escuchar `popstate`** para actualizar el estado cuando la persona pulsa Atrás o Adelante.
+3. **Casar la URL actual** con una tabla de rutas y pintar el componente que corresponde.
+
+En código, los dos primeros cabrían en pocas líneas:
+
+```tsx
+function Link({ to, children }) {
+  const { navegar } = useRouter();
+  return (
+    <a href={to} onClick={(evento) => { evento.preventDefault(); navegar(to); }}>
+      {children}
+    </a>
+  );
+}
+
+// dentro del proveedor: navegar hace pushState y actualiza el estado
+useEffect(() => {
+  const alVolver = () => setRuta(window.location.pathname);
+  window.addEventListener("popstate", alVolver);
+  return () => window.removeEventListener("popstate", alVolver);
+}, []);
+```
+
+Pero ese `Link` es demasiado bruto: **intercepta clics que no debería**. Con Ctrl o Cmd (abrir en otra
+pestaña), con clic central o derecho, con `target="_blank"` o con `download`, el navegador debe actuar
+solo. React Router comprueba, en su código, que el clic sea el botón principal (`button` 0), sin ninguna
+tecla modificadora (Ctrl, Cmd, Shift, Alt), sin `target` o con `_self`, y que el enlace no tenga `download`.
+Y un enlace a otro origen se deja al navegador. Comprobado con `BrowserRouter` en jsdom:
+
+- clic normal en `<Link to="/a">`: `preventDefault`, se añade una entrada y cambia la pantalla;
+- Ctrl+clic y enlaces a otro origen: no se previene nada, navega el navegador;
+- un `Link` a una URL absoluta del **mismo** origen sí se intercepta;
+- un `Link` a la URL en la que ya estás **reemplaza** la entrada en vez de añadir otra (el historial
+  no crece al pulsar dos veces el mismo enlace);
+- Atrás actualiza la pantalla porque el router escucha `popstate`.
+
+<Pregunta id="rt-clic-interceptado" />
+
+Y el reverso: un `pushState` hecho por tu cuenta no avisa a nadie.
+
+<Pregunta id="rt-pushstate-manual" />
+
+<Callout type="clave">
+
+Un router es tres piezas: enlaces reales que interceptan el clic con `preventDefault` solo cuando
+corresponde, un oyente de `popstate` y una tabla que casa URL con componentes. Toda navegación debe
+pasar por él, porque es el único que sabe actualizar la URL **y** la pantalla a la vez.
+
+</Callout>
+
+---
+
+## Capa 3: React Router, la versión actual
+
+### Declarar las rutas
+
+En **modo declarativo**, las rutas son elementos de React:
+
+```tsx
+import { BrowserRouter, Routes, Route } from "react-router";
+
+createRoot(raiz).render(
+  <BrowserRouter>
+    <Routes>
+      <Route index element={<Inicio />} />
+      <Route path="proyectos/:pid" element={<Proyecto />} />
+    </Routes>
+  </BrowserRouter>,
+);
+```
+
+En **modo data**, las rutas son objetos creados fuera del árbol de React, y se pasa el router a
+`<RouterProvider>`, que en la versión 8 se importa de `react-router/dom`:
+
+```tsx
+import { createBrowserRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
+
+const router = createBrowserRouter([
+  { path: "/", Component: Raiz, children: [
+    { index: true, Component: Inicio },
+    { path: "proyectos/:pid", Component: Proyecto },
+  ] },
+]);
+
+createRoot(raiz).render(<RouterProvider router={router} />);
+```
+
+La documentación avisa de que el router de modo data no debe guardarse en el estado de React: se crea
+una vez, fuera del árbol. Ambas formas casan URL con componentes igual. En el resto de la lección verás
+la sintaxis declarativa y alguna vez la de objetos.
+
+### Rutas anidadas, layouts y el `<Outlet />`
+
+Las rutas hijas se declaran dentro de la padre y se pintan en su `<Outlet />`:
+
+```tsx
+<Routes>
+  <Route path="proyectos" element={<Proyectos />}>
+    <Route index element={<ListaDeProyectos />} />
+    <Route path=":pid" element={<Proyecto />} />
+  </Route>
+</Routes>
+```
+
+El `path` de la hija se añade al del padre: aquí salen `/proyectos` y `/proyectos/42`. `Proyectos`
+es el vestíbulo de la planta, con su `<Outlet />` por donde se ve la sala siguiente. Los tipos de rutas son:
+
+| Tipo | Cómo se declara | Qué hace |
+|---|---|---|
+| Ruta con `path` y `element` | `<Route path="x" element={…}>` | Casa en `/x` y pinta su elemento; sus hijas, en su `<Outlet />` |
+| Ruta de **layout** | `<Route element={…}>` (sin `path`) | Agrupa hijas con un layout común y **no añade segmentos** a la URL |
+| Ruta de **prefijo** | `<Route path="x">` (sin `element`) | Añade un prefijo a las hijas, sin layout intermedio |
+| Ruta **index** | `<Route index element={…}>` | Se pinta en el `<Outlet />` del padre cuando la URL es la del padre; no puede tener hijas |
+| **Parámetro** | `path=":pid"` | Un segmento cualquiera; se lee con `useParams()` |
+| **Comodín** | `path="*"` o `archivos/*` | Casa con todo lo que queda (`params["*"]`) |
+
+<AntesDeSeguir>
+
+Una ruta padre `proyectos` tiene la hija `:pid` y **no** tiene ruta index. ¿Qué se pinta en `/proyectos`?
+¿Y si el padre no pinta un `<Outlet />`?
+
+<Respuesta>
+
+En `/proyectos` casa la propia ruta `proyectos` (es una rama válida por sí misma): se pinta el padre con
+su `<Outlet />` **vacío**. Comprobado con React Router 8.5.5: el HTML fue solo el del padre. Para que haya
+algo que mostrar en esa URL, añade una ruta `index`. Y si el padre no incluye un `<Outlet />`, las hijas no se
+pintan en ningún sitio, aunque casen.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rt-layout-persiste" />
+
+### Cómo elige React Router: puntos, no orden
+
+Cuando varias rutas casan con la misma URL, React Router las **puntúa**: cada segmento estático suma más
+que uno dinámico (`:pid`), y los comodines restan. La que más puntos tiene gana, esté donde esté
+en tu código. Esto tiene una consecuencia práctica: no hace falta ordenar `proyectos/nuevo` antes que `proyectos/:pid`.
+
+<Pregunta id="rt-ranking-rutas" />
+
+Y una consecuencia incómoda: una rama solo casa si consume **toda** la URL, de modo que una URL
+que no encaja ni con los hijos de una sección no cae en un 404 «de la sección», sino en el comodín que
+esté más arriba:
+
+<Pregunta id="rt-404-anidado" />
+
+El ejercicio del emparejador te hace implementar exactamente esta lógica; el modelo se contrastó con
+`matchRoutes` de React Router 8.5.5 con miles de URL aleatorias sin diferencias para los
+casos que cubre (rutas estáticas, `:param`, `*`, index, layouts y anidamiento; sin barras repetidas en la URL).
+
+<Profundiza titulo="Los detalles de la puntuación">
+
+Según el código de React Router 8.5.5, la puntuación de una rama parte del número de segmentos de su
+path completo, suma 10 por cada segmento estático, 3 por cada dinámico y 1 por cada segmento vacío,
+resta 2 si hay un comodín, y suma 2 si la ruta es un index. Ante un empate entre hermanas manda la que está
+antes. Es un detalle de implementación: no lo uses para «ajustar» el orden de tus rutas; úsalo para entender
+por qué una ruta gana. Los parámetros opcionales (`:lang?`) se resuelven expandiendo la ruta en varias.
+
+</Profundiza>
+
+### Parámetros
+
+`useParams()` devuelve un objeto con los parámetros de la URL casada. Dos sorpresas, ambas
+comprobadas:
+
+- son siempre **strings**, y ya vienen decodificados (`a%20b%2Fc` llega como `a b/c`);
+- un layout padre ve también los parámetros de sus hijas.
+
+<Pregunta id="rt-params-layout" />
+
+<Pregunta id="rt-params-strings" />
+
+### Navegar: `Link`, `NavLink`, `useNavigate`
+
+- **`<Link to="…">`** renderiza un `<a href>` estándar, así que conserva lo que el navegador da de
+  serie para enlaces (según la documentación de accesibilidad del propio React Router): Tab, Enter,
+  el menú contextual y abrir en una pestaña nueva.
+- **`<NavLink to="…">`** es un `Link` que sabe si está **activo**: pone `aria-current="page"` y la clase
+  `active`. Por defecto, `to="/proyectos"` está activo también en `/proyectos/42`; con la prop `end` solo en
+  la URL exacta. `to="/"` es un caso especial: solo está activo en la raíz.
+- **`useNavigate()`** devuelve una función para navegar desde código. La documentación la reserva para
+  cuando la persona **no** está interactuando (por ejemplo, tras enviar un formulario o cerrar sesión por
+  inactividad); para el resto, un `Link` (que es un enlace de verdad, con todo lo que eso implica).
+- **`<Navigate to="…" replace />`** es la versión de componente, útil para redirigir al pintarse.
+
+Las rutas relativas tienen una sutileza: por defecto se resuelven contra la jerarquía de **rutas**, no
+contra los segmentos de la URL.
+
+<Pregunta id="rt-link-relativo" />
+
+---
+
+## Capa 4: lo que React Router no hace por ti
+
+La documentación de accesibilidad de React Router lo dice con claridad: cuando el router toma el
+control, no hace suposiciones sobre tu interfaz al cambiar de ruta, así que decidir **dónde queda el foco** y
+anunciar el cambio a quien usa lector de pantalla es cosa tuya. Es justo el «dedo en el suelo» de la
+lección de accesibilidad avanzada. Comprobado en Chrome con React Router 8.5.5 (enlace en un layout que
+no se desmonta): al pulsar Enter en un `Link`, la URL y el contenido cambian, pero el foco **se queda en el enlace**. Con
+un efecto que reacciona a la ruta y enfoca el título, el foco pasa al `h1`:
+
+```tsx
+function Layout() {
+  const { pathname } = useLocation();
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const primera = useRef(true);
+
+  useEffect(() => {
+    if (primera.current) { primera.current = false; return; } // no robar el foco al cargar
+    titulo.current?.focus();
+  }, [pathname]);
+
+  return (
+    <>
+      <nav>{/* NavLinks */}</nav>
+      <h1 ref={titulo} tabIndex={-1}>…</h1>
+      <Outlet />
+    </>
+  );
+}
+```
+
+Y fuera del navegador queda el servidor: la regla de reserva a `index.html` de la que hablamos antes.
+
+<Callout type="cuidado">
+
+Si te llevas una sola regla: **usa `Link` y `NavLink` para navegar y no toques `history` a mano**.
+Con `<a href>` y `onClick` propio pierdes lo que el router sabe (modificadores, `target`, `download`,
+origen, `replace` automático); con `pushState` directo, el router no se entera.
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #902.
+
+1. **¿Cómo se cambia la URL sin recargar?** Con `history.pushState`, que añade una entrada al historial
+   sin cargar nada (y sin `popstate`). La «variable de estado» de DevBoard pasa a ser la URL.
+2. **¿Cómo intercepta un router?** Enlaces `<a href>` reales con `onClick` que llama a `preventDefault`
+   solo con clic principal, sin modificadores y a un destino interno, y un oyente de `popstate` para Atrás.
+3. **¿Cómo declara React Router las rutas?** Un árbol de rutas con layouts y `<Outlet />`, `index`, `:pid` y `*`;
+   se elige por puntuación, no por orden.
+4. **¿Qué no hace?** El foco y el anuncio del cambio, y el servidor para recargas y enlaces compartidos.
+
+La solución del ticket:
+
+```tsx
+const router = createBrowserRouter([
+  {
+    path: "/",
+    Component: Layout,
+    children: [
+      { index: true, Component: Proyectos },
+      {
+        path: "proyectos/:pid",
+        Component: Proyecto,
+        children: [
+          { index: true, Component: Resumen },
+          { path: "tareas/:tid", Component: Tarea },
+        ],
+      },
+      { path: "*", Component: NoEncontrada },
+    ],
+  },
+]);
+```
+
+Ahora `/proyectos/42/tareas/7` es una URL de verdad: se puede compartir y recargar (con la regla de reserva
+en el servidor), Atrás vuelve a la pantalla anterior de DevBoard en vez de salir de la app, y `useParams()`
+da `pid` y `tid`.
+
+---
+
+## Práctica: construir la recepción
+
+Los ejercicios modelan las piezas; React Router no está en el sandbox, así que cada enunciado declara su
+simplificación. Empieza por el libro de visitas.
+
+<Ejercicio id="routing-historial-modelo" />
+
+Ahora la decisión que toma el `Link` en cada clic.
+
+<Ejercicio id="routing-interceptar-clic" />
+
+El listín: casar una URL con un árbol de rutas, como lo hace React Router.
+
+<Ejercicio id="routing-matcher-rutas" />
+
+Y por último, ponlo todo en un componente: un mini-router con layouts y `<Outlet />`.
+
+<Ejercicio id="routing-mini-router-react" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes que una SPA cambia la URL con `pushState` sin que el navegador recargue, que `popstate` solo
+avisa al recorrer el historial y que, por eso, un router tiene que interceptar los clics y escuchar Atrás.
+Sabes declarar con React Router 8 un árbol de rutas con layouts, `Outlet`, `index`, parámetros y comodines, y por qué gana
+la ruta con más puntos y no la primera. Y sabes qué queda fuera: el foco, el anuncio y el servidor. En la
+siguiente lección del módulo, las rutas dejan de ser solo UI: podrán cargar datos y recibir formularios.
