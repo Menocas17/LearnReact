@@ -1,0 +1,378 @@
+## Tres quejas en la pantalla de comentarios
+
+Un jueves llega este ticket, con un vídeo de pantalla:
+
+> **#2418 — "Comentarios: envíos duplicados y un 'Me gusta' lento".** (1) Si pulsas «Enviar» dos
+> veces rápido, el comentario sale duplicado. (2) Cuando el servidor rechaza el comentario por ser
+> demasiado corto, aparece el aviso pero **el campo se queda vacío** y hay que volver a escribirlo todo.
+> (3) El «Me gusta» tarda un segundo en cambiar de número; cuando el servidor falla, el contador se
+> queda con el valor equivocado hasta que recargas.
+
+Abres el formulario. Es el código de siempre, con `useState` para casi todo:
+
+```jsx
+function FormularioComentario({ enviar }) {
+  const [texto, setTexto] = useState("");
+  const [error, setError] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+
+  async function alEnviar(e) {
+    e.preventDefault();
+    setEnviando(true);
+    try {
+      await enviar(texto);
+      setTexto("");
+    } catch (err) {
+      setError(err.message);
+    }
+    setEnviando(false);
+  }
+
+  return (
+    <form onSubmit={alEnviar}>
+      <textarea value={texto} onChange={(e) => setTexto(e.target.value)} />
+      <button>Enviar</button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+```
+
+Tres estados a mano (`texto`, `error`, `enviando`), y se nota: el botón nunca usa `enviando`
+para deshabilitarse y ningún camino limpia el error anterior. Esta lección responde a cuatro preguntas:
+
+1. ¿Cómo guarda React el **resultado de la última Action** y qué recibe la siguiente?
+2. ¿Qué pasa cuando varias Actions se solapan, y cuándo se devuelve un error y cuándo se lanza?
+3. ¿Cómo sabe un botón que su formulario está **pendiente**, sin pasarle ninguna prop?
+4. ¿Cómo se muestra el resultado esperado **antes** de que responda el servidor, y qué ocurre si falla?
+
+---
+
+## De dónde viene esto
+
+Hasta React 18 casi todo formulario con servidor repetía el mismo andamio: un estado para «enviando», otro
+para el error, otro para el resultado. React 19 da nombre a ese patrón con las **Actions**: funciones
+(normalmente `async`) que React ejecuta dentro de una transición, de modo que sabe cuándo empiezan y
+cuándo terminan. La referencia de `useTransition` los define así: la función que pasas a `startTransition`
+es la Action. Y un `<form>` acepta una función en `action`: React la ejecuta en una transición y le pasa un
+`FormData` con los campos que tienen `name`.
+
+Sobre esa base, React 19 añadió tres piezas. Esta lección es sobre ellas:
+
+- **`useActionState`**: guarda el resultado de la última Action y el estado pendiente. En el anuncio de React 19
+  se explica que antes, en las versiones Canary, se llamaba `ReactDOM.useFormState`, y que ese nombre
+  quedó obsoleto.
+- **`useFormStatus`** (de `react-dom`): lee el estado del formulario padre, «como si el formulario fuera un
+  proveedor de contexto».
+- **`useOptimistic`**: muestra un valor provisional mientras una Action está en curso.
+
+Una imagen para las dos primeras partes: una **cocina con un libro de pedidos y una pizarra en la sala**.
+
+- Cada envío es una **comanda**. El **libro de pedidos** (`useActionState`) apunta el resultado de la última
+  comanda, y la siguiente comanda se escribe a partir de lo anotado: recibe el estado previo.
+- La cocina atiende las comandas **por orden**: hasta que no termina una no empieza la siguiente.
+- La **pizarra de sala** (`useOptimistic`) es lo que el camarero apunta «por adelantado» mientras la cocina
+  trabaja: «tu pizza ya va en camino». Cuando la cocina contesta, la pizarra se borra **sola** y manda lo que
+  diga el libro, haya salido bien o mal.
+
+El límite de la metáfora: la pizarra la borra React, no el camarero. Si la cocina falla, nadie tiene que
+acordarse de tachar nada.
+
+## Primera capa: el libro de pedidos
+
+`useActionState` recibe un **reductor-Action** y un estado inicial, y devuelve tres cosas:
+
+```jsx
+const [estado, accion, pendiente] = useActionState(reductor, estadoInicial);
+```
+
+- `estado`: en el primer render es `estadoInicial`; después, lo que devolvió la última ejecución del reductor.
+- `accion`: la función que llamas (o pasas a `<form action>`). Tiene identidad estable.
+- `pendiente`: `true` mientras hay Actions de este Hook en curso.
+
+El reductor recibe `(estadoPrevio, payload)` y puede ser `async` y tener efectos secundarios (a diferencia del de
+`useReducer`, que debe ser puro). Lo que devuelva es el siguiente estado, y React lo aplica dentro de una
+transición.
+
+<AntesDeSeguir>
+
+Un botón hace `startTransition(() => accion(5))` y el reductor es `async (previo, n) => previo + n` (tarda lo que
+tarde el servidor). El componente pinta `{estado}` y registra `pendiente` en cada render. ¿Qué valen `estado` y
+`pendiente` en el render que sigue al clic y en el que sigue a la respuesta?
+
+<Respuesta>
+
+Primero `estado = 0` y `pendiente = true`; después `estado = 5` y `pendiente = false`. Mientras la Action está en
+vuelo se sigue viendo el estado anterior, y el cambio llega de golpe cuando el reductor devuelve. Se comprobó
+ejecutando React real (19.3).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Hay dos reglas de uso que la documentación subraya. La primera: `accion` debe llamarse **dentro de una Action**
+(`startTransition`, o pasándola a una prop de Action como `<form action>`); si la llamas fuera, React avisa en
+desarrollo. La segunda: no la llames durante el render (provocaría un bucle).
+
+### La cola
+
+Si despachas varias veces seguidas, React las pone **en cola y las ejecuta una tras otra**; cada reductor recibe el
+resultado del anterior. La doc lo presenta como una decisión deliberada y avisa de que, para no hacer esperar a
+quien pulsa varias veces, se combina con `useOptimistic`.
+
+<Pregunta id="uas-cola-simulada" />
+
+### Qué reciben los reductores con un formulario
+
+Con `<form action={accion}>`, React llama al reductor con `(estadoPrevio, formData)`: el estado previo va
+**primero** y los datos del formulario segundos. Es el cambio de firma que más tropieza: un `action`
+«normal» recibe solo el `FormData`; con `useActionState` el `FormData` pasa a ser el segundo argumento.
+
+<Pregunta id="uas-argumentos-reductor" />
+
+### Devolver un error o lanzarlo
+
+La doc distingue dos tipos de error:
+
+- Los **conocidos** («el comentario es demasiado corto», «no queda stock») se **devuelven como parte del estado** y
+  se pintan. La cola sigue.
+- Los **desconocidos** se lanzan: React cancela las Actions que seguían en cola y relanza el error desde el Hook, de
+  modo que lo recoge el Error Boundary más cercano.
+
+<Pregunta id="uas-error-lanzado" />
+
+<Pregunta id="uas-error-devuelto" />
+
+<Callout type="clave">
+
+Un error que el usuario puede corregir es **estado**: devuélvelo. Un error que no esperabas es una **excepción**:
+déjala subir al Error Boundary. Mezclarlos es lo que hace que un simple «campo vacío» se lleve por delante el resto
+de envíos en cola.
+
+</Callout>
+
+### El estado inicial solo vale al montar
+
+`estadoInicial` funciona como en `useState`: es el valor de partida del primer render. La doc añade que React lo
+ignora una vez que se ha llamado a `accion` por primera vez; en la práctica, cambiar esa prop después no mueve el
+estado.
+
+<Pregunta id="uas-estado-inicial" />
+
+<Ejercicio id="uas-ej-reductor-comentario" />
+
+---
+
+## Segunda capa: el formulario y su estado pendiente
+
+Pasemos al ticket. El estado `enviando` a mano se convierte en el tercer valor de `useActionState`:
+
+```jsx
+function FormularioComentario({ enviar }) {
+  const [estado, accion, pendiente] = useActionState(async (previo, datos) => {
+    const texto = String(datos.get("texto")).trim();
+    if (texto.length < 3) return { ...previo, error: "Mínimo 3 caracteres", texto };
+    try {
+      await enviar(texto);
+      return { error: null, texto: "" };
+    } catch (e) {
+      return { ...previo, error: e.message, texto };
+    }
+  }, { error: null, texto: "" });
+
+  return (
+    <form action={accion}>
+      <textarea name="texto" defaultValue={estado.texto} />
+      <button disabled={pendiente}>{pendiente ? "Enviando…" : "Enviar"}</button>
+      {estado.error && <p role="alert">{estado.error}</p>}
+    </form>
+  );
+}
+```
+
+Dos detalles de este código tienen explicación en la referencia de `<form>`.
+
+El primero: cuando una función pasada a `action` termina sin lanzar, React **resetea los campos no
+controlados** del formulario. La doc incluye una frase que sorprende: **devolver un error de validación en vez de
+lanzarlo también dispara ese reset**. Por eso el campo se quedaba vacío en el ticket (2): el reset borraba lo
+escrito. La receta que da la documentación es devolver lo enviado en el estado y pintarlo como `defaultValue`,
+exactamente como hace el código de arriba.
+
+El segundo: al estar `pendiente` el botón se deshabilita, lo que cierra el ticket (1) sin una línea más de
+lógica.
+
+<Pregunta id="uas-reset-formulario" />
+
+<Callout type="nota">
+
+**Lo que no se puede ejecutar en el sandbox de la plataforma.** El DOM de los ejercicios (linkedom) no
+tiene un `FormData` compatible, así que un `<form action={función}>` no llega a ejecutar la Action cuando
+envías el formulario desde un test, y tampoco implementa `form.reset()`. Lo que dice esta sección sobre
+`<form action>` se contrastó con la documentación oficial y, para el comportamiento de React, con una prueba aparte
+en la que se le dio a linkedom un `FormData` y un `reset()` mínimos (React llamó al reductor con `(estadoPrevio,
+formData)`, puso `pendiente` a `true` y llamó a `form.reset()` al terminar). En los ejercicios, la Action se
+despacha con `startTransition` o con `onSubmit`, que sí funcionan (y el ejercicio de `useFormStatus` instala en su test un `FormData` mínimo, porque React crea uno al enviar cualquier formulario).
+
+</Callout>
+
+### useFormStatus: el botón que sabe en qué formulario está
+
+Un botón de «Enviar» reutilizable no debería recibir `pendiente` por props en cada formulario de la app.
+`useFormStatus` (de `react-dom`) lo lee del `<form>` padre, igual que un contexto, y devuelve
+`{ pending, data, method, action }`:
+
+```jsx
+import { useFormStatus } from "react-dom";
+
+function BotonEnviar() {
+  const { pending } = useFormStatus();
+  return <button disabled={pending}>{pending ? "Enviando…" : "Enviar"}</button>;
+}
+
+// en cualquier formulario:
+<form action={accion}>
+  <input name="titulo" />
+  <BotonEnviar />
+</form>
+```
+
+La regla de colocación es la trampa de este hook: debe llamarse desde un componente que se renderice **dentro** de
+un `<form>`. La doc avisa de que no devuelve información de un formulario renderizado en el mismo componente, y
+de que si no hay `<form>` ancestro, `pending` es siempre `false`. Es el error clásico: llamarlo en el componente
+que *contiene* el `<form>`.
+
+<Pregunta id="uas-formstatus-lugar" />
+
+<Profundiza titulo="pending también cuenta con onSubmit">
+
+La doc de `useFormStatus` dice que `pending` es `true` mientras el formulario padre «está enviando una Action o
+ejecutando una Transición desde `onSubmit`». Para eso se llama a `event.preventDefault()` y se arranca la
+transición a mano; la propia doc advierte de que, a diferencia de pasar una función a `action`, ese camino **no**
+resetea el formulario automáticamente. En el sandbox (con un `FormData` mínimo instalado, como en el ejercicio) se comprobó con React 19.3 que un botón hijo ve `pending =
+true` mientras una transición lanzada desde `onSubmit` está en curso y `false` al terminar. Es el camino que usa el
+ejercicio de esta sección.
+
+</Profundiza>
+
+<Ejercicio id="uas-ej-boton-pendiente" />
+
+<Ejercicio id="uas-ej-formstatus" />
+
+---
+
+## Tercera capa: la pizarra de sala
+
+Falta el ticket (3): el «Me gusta» que tarda. Con `useActionState` el estado nuevo solo llega cuando el servidor
+contesta, y la cola obliga a que cada pulsación espere a la anterior. Para mostrar el resultado **esperado** al
+instante está `useOptimistic`:
+
+```jsx
+const [valorMostrado, setOptimista] = useOptimistic(valorReal, reductor?);
+```
+
+- `valorReal` es lo que se muestra cuando no hay ninguna Action pendiente.
+- Mientras hay una Action en curso, se muestra lo que haya fijado `setOptimista`.
+- El segundo argumento es opcional: un **reductor** puro `(estadoActual, accion) => siguienteEstado`.
+
+La documentación formula la regla central así: el estado optimista solo se renderiza mientras hay una Action en
+curso; en caso contrario, se renderiza `value`. Y añade un detalle importante: no hay un render extra para
+«limpiar» la capa; cuando llega el valor nuevo, `value` y el optimista se actualizan en el mismo render.
+
+```jsx
+function MeGusta({ inicial, votar }) {
+  const [total, setTotal] = useState(inicial);
+  const [mostrado, sumarVoto] = useOptimistic(total, (actual, d) => actual + d);
+
+  function pulsar() {
+    startTransition(async () => {
+      sumarVoto(1);                                  // capa: se ve al instante
+      const nuevo = await votar();                   // el servidor responde con el total real
+      startTransition(() => setTotal(nuevo));        // valor real, dentro de otra transición
+    });
+  }
+
+  return <button onClick={pulsar}>👍 {mostrado}</button>;
+}
+```
+
+Fíjate en el segundo `startTransition`: la referencia de `useTransition` explica que, tras un `await`, las
+actualizaciones de estado todavía deben ir envueltas en otra transición, porque React pierde el contexto asíncrono
+(una limitación que, según la doc, se eliminará cuando exista `AsyncContext`).
+
+<AntesDeSeguir>
+
+El total real es 0. Se pulsa el botón del código de arriba y el servidor responde `1`. ¿Cuántas veces renderiza el
+componente desde el clic hasta el final y qué valen `total` y `mostrado` en cada una de esas renderizaciones?
+
+<Respuesta>
+
+Dos veces: `total = 0, mostrado = 1` (con la Action pendiente) y `total = 1, mostrado = 1` (al terminar). No hay un tercer
+render «de limpieza»: el valor real y la capa cambian en el mismo. Se comprobó ejecutando React 19.3.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Cuándo vuelve el valor real
+
+Mientras la Action siga pendiente se ve la capa; cuando termina, el valor real. Si todo fue bien, ese valor ya
+incluye el cambio. Si falló, el padre no actualizó `value` y vuelve a verse el de antes: la doc lo resume diciendo
+que el estado optimista es lo que `value` valga cuando la Action acaba. Tú solo tienes que capturar el error si
+quieres **avisar** al usuario.
+
+<Pregunta id="opt-reversion-simulada" />
+
+<Pregunta id="opt-error-revierte" />
+
+### Dentro de una Action, siempre
+
+La función de actualización solo tiene sentido dentro de una Action. Fuera de ella React lo avisa en desarrollo
+y el valor optimista se renderiza un instante para desaparecer enseguida.
+
+<Pregunta id="opt-fuera-de-accion" />
+
+### Reductor o valor
+
+Si el estado base puede cambiar mientras la Action está pendiente (otro usuario, otra pestaña, otra Action), usa un
+**reductor**: React lo vuelve a ejecutar con el valor base nuevo, y tu capa se apoya siempre en lo último. Un
+updater del estilo `setOptimista((lista) => [...lista, x])`, advierte la doc, solo vería el estado de cuando
+empezó la transición.
+
+<Pregunta id="opt-reductor-base-cambia" />
+
+<Callout type="cuidado">
+
+`useOptimistic` solo cambia **lo que ve el usuario**; no guarda nada. La operación real (el `fetch`, la Server
+Function) sigue siendo la que tiene que ocurrir. Y si pasas `useOptimistic(false)` con un valor fijo, al terminar
+la Action volverás a ver `false`: el valor base debe ser el estado de verdad (props o estado), no una constante.
+
+</Callout>
+
+<Ejercicio id="opt-ej-me-gusta" />
+
+---
+
+## El ticket, resuelto
+
+Volvamos a #2418 y respondamos las cuatro preguntas.
+
+1. **El resultado de la última Action** lo guarda `useActionState`: el reductor recibe `(estadoPrevio, formData)`
+   y lo que devuelve es el estado siguiente. Los tres `useState` del formulario (`texto`, `error`, `enviando`)
+   se convierten en un objeto de estado y un booleano `pendiente`.
+2. **Las Actions solapadas** se ejecutan en cola, una tras otra. Un error que el usuario puede corregir («muy
+   corto») se **devuelve** y la cola sigue; una excepción cancela lo que quedaba en cola y sube al Error Boundary.
+3. **Un botón pendiente sin props**: `useFormStatus` en un componente hijo del `<form>`. Si se llama en el
+   componente que renderiza el formulario, `pending` nunca será `true`.
+4. **El resultado esperado** se muestra con `useOptimistic` dentro de la Action: la capa dura lo que dura la
+   Action y desaparece sola, con éxito o con error.
+
+Y los tres síntomas del ticket: el doble envío se acaba al deshabilitar el botón con `pendiente`; el campo ya no
+se vacía cuando falla la validación porque el texto vuelve en el estado y se pinta como `defaultValue`; y el
+«Me gusta» responde al instante y se corrige solo si el servidor falla.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes explicar qué recibe cada Action y por qué el estado previo va primero, por qué se devuelven los errores
+esperables y se lanzan los demás, dónde debe vivir `useFormStatus`, y por qué `useOptimistic` no necesita código de
+reversión. Con esto tienes los ladrillos de los formularios modernos de React; la siguiente lección va en otra
+dirección: qué optimiza el compilador de React por ti, y qué cambia en las refs en React 19.

@@ -1,0 +1,337 @@
+## "La app se siente lenta"
+
+Esta semana llega a DevBoard el ticket #1415:
+
+> **#1415 — "La app se siente lenta".** (1) Al pulsar la pestaña "Informes", el contenido de "Tareas"
+> desaparece y sale "Cargando panel..." durante un segundo. (2) Escribir en el buscador de tareas va a
+> trompicones con muchas tareas. (3) Al guardar un cambio, el botón no da ninguna señal y, cuando termina, la
+> lista parpadea con "Cargando lista...". Nada de esto pasaba en la versión de papel.
+
+El código del primer síntoma es este:
+
+```tsx
+function Pestañas() {
+  const [tab, setTab] = useState("tareas");
+
+  return (
+    <>
+      <button onClick={() => setTab("informes")}>Informes</button>
+      <Suspense fallback={<p>Cargando panel...</p>}>
+        <Panel nombre={tab} />
+      </Suspense>
+    </>
+  );
+}
+```
+
+La lección anterior terminó con una pregunta: si el contenido que ya se mostró vuelve a suspender, ¿cómo le
+decimos a React que prefiero seguir viendo lo anterior? Esta lección responde cuatro preguntas:
+
+1. ¿Qué es una transición y en qué se diferencia de una actualización urgente?
+2. ¿Qué te da `isPending` y qué mantiene a la vista una transición?
+3. ¿Cuándo `useTransition` y cuándo `useDeferredValue`?
+4. ¿Qué es una Action, qué reglas tiene tras un `await`, cómo falla y qué cambia con `<form action>`?
+
+---
+
+## Un poco de historia
+
+El CHANGELOG de React registra que React 18.0.0 (29 de marzo de 2022) introdujo `startTransition`,
+`useTransition` y `useDeferredValue`: permiten marcar algunas actualizaciones como *no urgentes* para que las
+urgentes (por ejemplo, escribir en un campo) puedan interrumpirlas. React 19.0.0 (5 de diciembre de 2024)
+amplió la idea: `startTransition` pasó a aceptar funciones **async**, y a las funciones que se pasan a una
+transición se las llama **Actions**. Sobre ellas se construyeron `<form action>`, `useActionState`,
+`useFormStatus` y `useOptimistic`, que verás en las lecciones siguientes.
+
+## Una cocina con comandas
+
+Para toda la lección usaremos una sola imagen: **una cocina con comandas urgentes y platos de fondo**.
+
+- Una **actualización urgente** (escribir en un campo, pulsar un botón) es una comanda que hay que servir ya.
+- Una **transición** es un plato elaborado que se prepara **en segundo plano**: mientras tanto, la mesa sigue
+  viendo el plato anterior.
+- Si llega una comanda urgente, el cocinero **aparta el plato de fondo**, atiende la comanda y, después,
+  **empieza de nuevo** el plato (la documentación dice que React reinicia el trabajo de render de la
+  transición).
+- El plato de fondo solo sale a la mesa cuando está **listo del todo**.
+
+La imagen engaña en un punto: la cocina no se vuelve más rápida. `useDeferredValue` y las transiciones no
+hacen que renderizar sea más rápido; solo cambian **qué se prioriza y qué se muestra mientras tanto**.
+
+---
+
+## `startTransition` y `isPending`
+
+`useTransition()` devuelve un array con dos elementos: un booleano `isPending` y una función `startTransition`.
+La función que le pasas se ejecuta **de inmediato** (no se retrasa, como haría un `setTimeout`) y todas las
+actualizaciones de estado que programa *mientras se ejecuta* se marcan como transición.
+
+```tsx
+const [pendiente, startTransition] = useTransition();
+
+function ir(nombre: string) {
+  startTransition(() => setTab(nombre));
+}
+```
+
+<AntesDeSeguir>
+
+¿Qué imprime este código?
+
+```js
+console.log(1);
+startTransition(() => {
+  console.log(2);
+});
+console.log(3);
+```
+
+<Respuesta>
+
+`1, 2, 3`. La documentación lo dice expresamente: la función no se aplaza, React la ejecuta de inmediato;
+lo que cambia es que las actualizaciones que programe se tratan como transición. Lo comprobamos con React 19.3.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Qué mantiene a la vista una transición
+
+Aquí está el síntoma (1). Sin transición, la actualización de `setTab` es urgente: el panel nuevo suspende y
+el `Suspense` más cercano muestra su fallback, ocultando el panel de «Tareas» que ya se veía. Con una
+transición, React renderiza el panel nuevo **en segundo plano**; si suspende, no se esconde nada de lo ya
+revelado y el panel viejo sigue a la vista. `isPending` vale `true` hasta que el contenido nuevo está listo,
+y es lo que usas para dar feedback.
+
+<Pregunta id="trans-pestana-conserva-lo-visible" />
+
+Hay dos matices que conviene no olvidar. Primero, una transición solo espera lo suficiente para **no esconder
+contenido ya revelado**: si el panel nuevo tiene dentro un `Suspense` propio, ese fallback sí se verá. Segundo,
+cuando navegas a un contenido *distinto* (otro usuario, otra ficha) quizá prefieras ver el fallback en vez
+del contenido anterior; la documentación de `Suspense` lo resuelve con una `key` en el límite o por encima de
+él.
+
+<Callout type="clave">
+
+Una transición no hace nada más rápido: cambia la **prioridad** de una actualización y evita que React
+esconda lo que ya se mostró mientras espera. El indicador de pendiente es el feedback que sustituye al fallback.
+
+</Callout>
+
+### Qué no es una transición
+
+La función de `startTransition` marca las actualizaciones que ocurren **durante su ejecución síncrona**. Las
+que se programan después, desde un temporizador, no son transiciones. Lo comprobamos con React 19.3: una
+actualización lanzada desde un `setTimeout` dentro de `startTransition` es urgente y el `Suspense` muestra su
+fallback.
+
+<Pregunta id="trans-set-en-settimeout" />
+
+La documentación añade dos restricciones. Las actualizaciones de transición no sirven para controlar un
+campo de texto: la actualización del `<input>` en respuesta a `onChange` tiene que ser síncrona, y por eso
+recomienda un estado aparte para lo que se difiere. Y solo puedes envolver una actualización en una
+transición si tienes acceso a su `set`; si el valor te llega por una prop, hay `useDeferredValue`.
+
+---
+
+## `useDeferredValue`: el valor que llega tarde
+
+`useDeferredValue(valor)` devuelve una **versión diferida** del valor. Según la referencia, durante el
+render inicial devuelve el mismo valor (o el `initialValue` si lo pasas) y, en las actualizaciones, React
+primero renderiza con el valor **viejo** y después intenta otro render en segundo plano con el valor nuevo.
+Ese render de fondo se puede interrumpir si llega otra actualización del valor.
+
+<Pregunta id="trans-diferido-secuencia-de-renders" />
+
+La parte práctica se ve combinada con Suspense (síntoma 2): si lo que consume el valor diferido suspende, el
+render de fondo se abandona y se reintenta cuando llegan los datos, mientras el usuario sigue viendo lo
+anterior.
+
+<Pregunta id="trans-diferido-con-suspense" />
+
+<Callout type="cuidado">
+
+`useDeferredValue` no evita las peticiones: la documentación lo dice claramente. Lo que difiere es **qué se
+muestra** mientras llega la respuesta. Y los valores que le pases deben ser primitivos u objetos creados
+fuera del render; un objeto nuevo en cada render provoca renders de fondo innecesarios.
+
+</Callout>
+
+<Profundiza titulo="useTransition o useDeferredValue">
+
+Si controlas el `set` (por ejemplo, un cambio de pestaña), `useTransition` te da además `isPending` y es la
+herramienta natural; es lo que usan los routers que son compatibles con Suspense para las navegaciones. Si el
+valor te llega ya hecho (una prop, un valor de un Hook de otra librería) o quieres que *parte* de la UI vaya
+con retraso mientras el resto se actualiza (el campo de búsqueda inmediato, la lista diferida),
+`useDeferredValue` es la opción. La documentación de `useDeferredValue` recomienda, para trabajo lento de
+render, envolver el componente lento en `memo` además de diferir su prop: sin `memo`, el componente volvería a
+renderizar con las props anteriores igual que con las nuevas y el truco no serviría.
+
+Dos detalles más de la referencia: si la actualización ya está dentro de una transición, `useDeferredValue`
+devuelve directamente el valor nuevo (no hace un render diferido adicional; lo comprobamos con React 19.3), y
+`useDeferredValue(valor, valorInicial)` devuelve `valorInicial` en el primer render y el valor real en un
+render posterior (lo comprobamos también: `a/[]` y luego `a/[a]`).
+
+</Profundiza>
+
+---
+
+## Actions: transiciones que esperan
+
+Hasta React 18 la función de `startTransition` solo podía ser síncrona. En React 19 puede ser **async**, y a esa
+función se la llama **Action**. Mientras una Action está en curso:
+
+- `isPending` es `true` desde que se lanza la primera hasta que **todas** las Actions en curso terminan y se
+  muestra el estado final (según la documentación).
+- Si la Action lanza o devuelve una promesa rechazada, el error se muestra con un **error boundary** que
+  envuelva al componente que llama a `useTransition`.
+
+Para esto último no hace falta un `try/catch` solo para avisar al usuario de que algo falló: lo hace el
+boundary, igual que con una promesa rechazada leída con `use`.
+
+<Pregunta id="trans-error-en-accion-async" />
+
+### `isPending`, con dos Actions
+
+Para entender cuándo vuelve a `false`, un modelo en JS puro: se cuenta cuántas Actions están activas y el
+indicador es `activas > 0`.
+
+<Pregunta id="trans-simulacion-pendiente-de-varias-acciones" />
+
+La documentación de `useTransition` incluye una advertencia: el ejemplo de la cantidad en un carrito no
+gestiona que las peticiones terminen **en distinto orden** al que se lanzaron; es una limitación que dicen
+que corregirán, y para los casos comunes recomiendan `useActionState`, `<form action>` o Server Functions,
+que sí se ocupan del orden. (El CHANGELOG de React 19.3.0 anota además que las transiciones ahora se renderizan
+de forma independiente en lugar de agruparse en un único render; esta lección no depende de ello.)
+
+---
+
+## La regla que más muerde: tras un `await`, vuelve a envolver
+
+Síntoma (3). La Action del guardado hace `await guardar()` y después sube la `version`. Pero la referencia
+de `useTransition` avisa: las actualizaciones de estado **posteriores a un `await` no se marcan como
+transición** y hay que envolverlas en otro `startTransition`. La razón que da es una limitación de
+JavaScript: React pierde el ámbito del contexto asíncrono (cuando exista `AsyncContext`, dicen, desaparecerá).
+
+Para ver la mecánica sin React, una simulación: un marcador que está activo solo mientras la función se
+ejecuta de forma síncrona.
+
+<Pregunta id="trans-simulacion-ambito-async" />
+
+Y con React de verdad, el ticket:
+
+<Pregunta id="trans-set-tras-await-es-urgente" />
+
+La corrección es envolver esa segunda actualización:
+
+```tsx
+function guardar() {
+  startTransition(async () => {
+    await guardarEnServidor();
+    startTransition(() => setVersion((v) => v + 1)); // otra vez, tras el await
+  });
+}
+```
+
+<Callout type="cuidado">
+
+El `await` dentro de la Action está permitido; lo que se pierde es el marcado de lo que ocurre **después**. Si
+tu Action tiene varios `await`, envuelve en `startTransition` las actualizaciones que vengan detrás de cada uno.
+
+</Callout>
+
+---
+
+## `<form action>`
+
+React 19 añade a `<form>` una nueva forma de enviar datos: si pasas una **función** a `action`, React la
+llama con un objeto `FormData` con los campos que tengan `name`, y no hace falta `onSubmit` ni
+`preventDefault`. Según la referencia, React ejecuta esa función **dentro de una transición**, deja el estado
+pendiente disponible para los componentes hijos del formulario mediante `useFormStatus`, propaga los errores
+al error boundary más cercano y, cuando la función termina sin lanzar, **reinicia los campos no controlados**.
+
+Es la misma maquinaria de Actions que acabas de ver: `isPending`, errores al boundary y orden de las
+actualizaciones, pero conectada al envío del formulario.
+
+<Callout type="nota">
+
+El runner de los ejercicios de esta plataforma usa un DOM simulado sin `FormData` ni `form.reset()`, así que
+los ejercicios de esta lección practican las Actions con `useTransition` y con un modelo propio. Las preguntas
+sobre `<form action>` las comprobamos con React 19.3 sustituyendo esas dos piezas; no medimos un navegador
+real.
+
+</Callout>
+
+Si `onSubmit` y `action` coexisten, la referencia dice que `action` se ejecuta después de `onSubmit` salvo que
+este llame a `preventDefault()`:
+
+<Pregunta id="actions-form-onsubmit-y-action" />
+
+Y el reinicio de campos tras una Action que termina bien:
+
+<Pregunta id="actions-form-reinicia-campos" />
+
+El estado pendiente de un formulario se lee con `useFormStatus`, con una condición:
+
+<Pregunta id="actions-usformstatus-en-hijo" />
+
+<Profundiza titulo="Más allá: useActionState, useOptimistic y Server Functions">
+
+Esta lección no cubre `useActionState`, `useFormStatus` en profundidad ni `useOptimistic`: son las dos
+siguientes. Tampoco las Server Functions, que permiten que `action` apunte a una función del servidor (la
+documentación de `<form>` explica cómo funciona la mejora progresiva: el formulario puede enviarse incluso
+antes de que cargue el JavaScript). Lo que sí debes llevarte es que todo eso se apoya en lo de esta lección: una
+Action es una función dentro de una transición.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1415.
+
+1. **Pestañas.** Cambiar de pestaña con `setTab` dentro de `startTransition` mantiene a la vista el panel
+   anterior mientras el nuevo carga en segundo plano. `isPending` sirve para decir «Cambiando de pestaña...».
+2. **Buscador.** El campo usa el valor real (`q`) y la lista usa `useDeferredValue(q)`: el texto escrito se ve
+   al instante y la lista anterior se queda mientras llegan los resultados nuevos. Comparar `q !== diferido` da
+   el aviso de que la lista está desactualizada. No reduce las peticiones.
+3. **Guardado.** La función de guardar es una Action: `await guardar()` y, tras el `await`, el cambio de
+   `version` envuelto otra vez en `startTransition`. Así la lista vieja no parpadea y `isPending` cubre todo el
+   proceso. Los errores van al error boundary.
+
+---
+
+## Práctica: del ticket al código
+
+Empieza por las pestañas: que el panel anterior no desaparezca y que haya feedback.
+
+<Ejercicio id="trans-pestanas-pendiente" />
+
+Ahora el buscador: la lista vieja se queda, con aviso de que está obsoleta.
+
+<Ejercicio id="trans-buscador-diferido" />
+
+Antes del guardado, un modelo de lo que has leído sobre Actions: pendiente hasta que acaban todas, errores a
+un manejador y tipos que rechazan lo que no es una Action.
+
+<Ejercicio id="actions-transicion-modelo" />
+
+Y por último, el guardado del ticket: una Action de verdad con la regla del `await`.
+
+<Ejercicio id="actions-guardar-nota" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves la actualización de la interfaz como una cocina con comandas urgentes y platos de fondo. Una
+transición es una actualización no urgente que React prepara en segundo plano sin esconder lo ya revelado;
+`isPending` te dice cuándo está en marcha; `useDeferredValue` retrasa un valor para que la parte pesada vaya
+detrás del resto. Sabes que una Action es una función, también async, dentro de una transición, que el estado
+pendiente dura hasta que acaban todas, que sus errores van a un error boundary y que lo que ocurre tras un
+`await` hay que volver a envolver. Y sabes que `<form action>` es esa misma maquinaria conectada al envío de un
+formulario.
+
+Queda una pregunta práctica: una Action devuelve algo (un mensaje de error, un resultado) y quieres mostrarlo
+sin escribir todo ese estado a mano. Es el siguiente concepto: **`useActionState` y `useFormStatus`**.

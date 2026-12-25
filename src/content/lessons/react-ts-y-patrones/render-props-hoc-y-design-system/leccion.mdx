@@ -1,0 +1,380 @@
+## Un panel con tres capas de envoltorios y tres rojos distintos
+
+Te incorporas a un equipo que mantiene un panel de administración de hace años. Tu primer ticket:
+
+> **#2310 — "Unificar el botón Eliminar y limpiar la pantalla de Usuarios".** 1) En Usuarios, Facturas
+> y Ajustes el botón "Eliminar" es rojo, pero cada uno es un rojo distinto y con un hover distinto.
+> Diseño quiere uno solo, con una variante "peligro" documentada. 2) La pantalla de Usuarios se
+> exporta con tres capas de envoltorios y nadie sabe qué props llegan realmente al componente.
+> 3) El equipo de Facturas dice que sus `Tooltip` se re-renderizan sin parar.
+
+Abres `Usuarios` y encuentras esto:
+
+```tsx
+export default withAuth(withTheme(withRouter(Usuarios)));
+
+// y dentro del componente
+<Mouse render={(pos) => <Cursor x={pos.x} y={pos.y} />} />
+```
+
+Y en el CSS, tres definiciones del rojo:
+
+```css
+.users .delete  { background: #e03131; }
+.billing .del   { background: #c92a2a; }
+.settings .remove { background: #fa5252; }
+```
+
+Esta lección responde cuatro preguntas:
+
+1. ¿Qué son una **render prop** y un **HOC**, y qué problema resolvían?
+2. ¿Qué trampas tienen, y por qué hoy los **hooks** los sustituyen en casi todo?
+3. ¿Cuándo los seguirás encontrando (y usando) de todos modos?
+4. ¿Qué es un **design system**: tokens, variantes y documentación, y qué aporta Storybook?
+
+---
+
+## Trasfondo: reutilizar lógica con estado era difícil
+
+Un componente de React junta tres cosas: estado, efectos y salida visual. Compartir la **salida
+visual** siempre fue fácil: es un componente. Lo difícil era compartir la **lógica con estado**
+("rastrea el ratón", "conéctate a un almacén", "abre y cierra"). La introducción oficial a los
+hooks (la versión 16.8.0 es la primera que los trae) lo plantea así: React no ofrecía una forma de
+"enganchar" comportamiento reutilizable a un componente, y los patrones que intentaban resolverlo,
+las render props y los componentes de orden superior (HOC), obligaban a reestructurar los
+componentes y acababan en un "wrapper hell": capas de providers, consumers y HOCs
+alrededor de cada pantalla.
+
+Una imagen sirve para toda la lección. Piensa en la **lógica reutilizable** como un
+**electrodoméstico** y en tu componente como la **habitación** donde lo quieres usar:
+
+- Un **HOC** es un **adaptador de enchufe**: envuelves *desde fuera* el componente y el
+  adaptador le entrega la corriente (las props) ya preparada.
+- Una **render prop** es una **ranura** en la pared: el componente que la ofrece pone la corriente
+  y tú dices qué enchufar, es decir, qué dibujar con ella.
+- Un **hook** es **enchufar directamente**: sin adaptadores ni ranuras, tu componente llama a la
+  lógica y ya.
+
+La imagen se rompe en un punto que es importante: un enchufe *comparte* la corriente de la red, pero
+el electrodoméstico de cada habitación es una unidad distinta. Con estos patrones ocurre lo mismo:
+reutilizas **la lógica**, no **el estado**. Cada uso crea el suyo.
+
+---
+
+## Capa 1: render props, la ranura
+
+La doc heredada de React lo define así: una *render prop* es una **prop de tipo función que un
+componente usa para saber qué renderizar**. El componente de la ranura sabe *cómo* mantener el
+estado; quien lo usa decide *qué dibujar* con él:
+
+```tsx
+function Toggle({ children }: { children: (s: { on: boolean; toggle: () => void }) => ReactNode }) {
+  const [on, setOn] = useState(false);
+  return children({ on, toggle: () => setOn((v) => !v) });
+}
+
+<Toggle>
+  {({ on, toggle }) => <button onClick={toggle}>{on ? "ON" : "OFF"}</button>}
+</Toggle>
+```
+
+Fíjate en dos detalles. La prop no tiene que llamarse `render`: la propia doc señala que sirve
+cualquier nombre y que `children` como función es igual de válido (el código de arriba lo usa). Y
+`Toggle` es un componente normal con su propio `useState`, así que **cada `<Toggle>` es una
+instancia independiente**.
+
+<AntesDeSeguir>
+
+Dos `<Toggle>` en la misma pantalla, cada uno con su botón, y el usuario hace clic en el primero.
+¿Comparten el estado?
+
+<Respuesta>
+
+No. Cada instancia crea su `useState`; la render prop solo dice cómo dibujarlo. Tras el clic, el
+primer botón muestra "ON" y el segundo sigue en "OFF" (comprobado con React 19.3).
+
+</Respuesta>
+</AntesDeSeguir>
+
+<Pregunta id="rh-render-prop-estado" />
+
+### La trampa de la función en línea
+
+Hay un coste que la doc heredada avisa para `React.PureComponent` y que se aplica igual a
+`React.memo`: si pasas la render prop como función escrita **dentro del render del padre**, es una
+función nueva en cada render. Los componentes puros comparan props por referencia, así que ven una
+prop "distinta" y se vuelven a renderizar: la render prop anula la ventaja. En una prueba con
+React 19.3, un componente `memo` con una prop de función en línea se ejecutó **3 veces** (montaje más
+dos clics del padre); con una función estable declarada fuera, **1**.
+
+<Pregunta id="rh-inline-memo" />
+
+Esto no es un fallo de las render props sino de la identidad de las funciones, algo que ya viste en
+los efectos y la memoización: el mismo mecanismo.
+
+### Hay una render prop que ya usas
+
+`Context.Consumer` es una render prop: su `children` es una función que recibe el valor del
+context. La doc de `createContext` lo llama el modo antiguo y poco usado de leer context: "sigue
+funcionando", pero el código nuevo debe usar `useContext`. En React 19.3 también funciona dentro del
+nuevo `<Contexto value={…}>` (lo comprobé). Es un buen ejemplo de la vida de estos patrones: no
+se eliminan, se quedan en la API como alternativa.
+
+---
+
+## Capa 2: HOCs, el adaptador
+
+La doc heredada lo define como **una función que recibe un componente y devuelve un componente
+nuevo**. El ejemplo de tu ticket, `withAuth(withTheme(withRouter(Usuarios)))`, son tres adaptadores
+puestos uno encima de otro:
+
+```tsx
+function withLoading<P extends object>(Component: ComponentType<P>) {
+  function WithLoading({ loading = false, ...rest }: P & { loading?: boolean }) {
+    if (loading) return <p role="status">Cargando…</p>;
+    return <Component {...(rest as unknown as P)} />;
+  }
+  WithLoading.displayName = "withLoading(" + (Component.displayName || Component.name || "Component") + ")";
+  return WithLoading;
+}
+```
+
+La doc fija unas convenciones que se ven en ese código y que te ahorran disgustos:
+
+- **Pasa las props que no son tuyas.** Un HOC añade su preocupación (aquí `loading`) y deja pasar
+  el resto sin tocar.
+- **No mutes el componente original; compón.** Devuelves uno nuevo que lo envuelve.
+- **Dale un `displayName`** con la forma `withLoading(Nombre)` para que las DevTools sean legibles.
+  Con tres HOCs anidados, el nombre se encadena: `withAuth(withTheme(withRouter(Usuarios)))`.
+- **Aplícalo fuera del componente, nunca dentro de `render`.** Esta es la que más duele.
+
+<Pregunta id="rh-hoc-displayname" />
+
+### Por qué no dentro de un render
+
+Cada llamada al HOC crea una función componente **nueva**. Para React, un tipo de componente nuevo
+en esa posición significa "otro componente": desmonta el anterior y monta uno nuevo, y su estado
+se pierde. Lo medí con React 19.3: un componente interno con un contador a 2, dentro de un padre que
+hacía `const Wrapped = withLabel(Inner)` en su cuerpo, **volvió a 0** al re-renderizar el padre y se
+montó dos veces; con el HOC aplicado fuera, el contador siguió en 2 y se montó una sola vez.
+
+<AntesDeSeguir>
+
+Un padre define `const Wrapped = withLabel(Inner)` *dentro* de su cuerpo. El usuario pulsa dos veces
+el botón de `Inner` (contador en 2) y después un botón del padre que solo cambia su propio estado.
+¿Qué verá en el contador de `Inner`?
+
+<Respuesta>
+
+Volverá a 0. Al re-renderizar, el padre ejecuta `withLabel(Inner)` otra vez y obtiene un componente
+distinto del anterior; React lo trata como un tipo nuevo, desmonta el viejo y monta el nuevo desde
+cero. La corrección es aplicar el HOC una sola vez, fuera del componente.
+
+</Respuesta>
+</AntesDeSeguir>
+
+<Pregunta id="rh-hoc-identidad" />
+
+### Los otros límites del adaptador
+
+La doc heredada avisa de dos más. Las **propiedades estáticas** del componente original no se
+copian al nuevo (en la prueba, `Base.estatico` seguía en `"hola"` y `withLabel(Base).estatico` era
+`undefined`); si las necesitas, hay que copiarlas a mano. Y los **refs**: la doc dice que no se pasan
+porque el ref apunta al contenedor más externo. Eso era cierto cuando `ref` no era una prop normal.
+Desde React 19, los componentes de función reciben `ref` **como una prop más** (el blog de React 19 lo
+anuncia), de modo que un HOC que reenvía `...props` también reenvía el ref. Lo comprobé: el ref llega
+al `<button>` del componente envuelto. Si trabajas con una versión anterior a 19, la doc heredada
+sigue siendo la referencia.
+
+<Pregunta id="rh-ref-hoc" />
+
+---
+
+## Capa 3: hooks, enchufar directamente
+
+Los hooks atacan justo el problema que describió la introducción oficial: reutilizar lógica con
+estado **sin cambiar la jerarquía de componentes**. El mismo `Toggle` de antes, como hook:
+
+```tsx
+function useToggle() {
+  const [on, setOn] = useState(false);
+  return [on, () => setOn((v) => !v)] as const;
+}
+
+function Cabecera() {
+  const [on, toggle] = useToggle();
+  return <button onClick={toggle}>{on ? "ON" : "OFF"}</button>;
+}
+```
+
+No hay capa extra en el árbol ni props mágicas que lleguen "de algún sitio": ves de dónde viene cada
+valor. Pero recuerda lo que decía la imagen de los electrodomésticos: la doc de React lo expresa así,
+los custom hooks comparten **lógica con estado, no el estado en sí**; cada llamada es
+completamente independiente. Si dos componentes deben ver el mismo valor, hay que subir el estado.
+
+<Pregunta id="rh-hook-no-comparte" />
+
+<Pregunta id="rh-ventaja-hooks" />
+
+### Entonces, ¿por qué los verás igual?
+
+- **Código heredado.** Mucho código con HOCs y render props sigue funcionando y nadie lo reescribe
+  de golpe. La propia doc de hooks lo dice: no recomienda reescribir los componentes existentes de
+  la noche a la mañana.
+- **Clases.** Los hooks no funcionan dentro de clases. Si una clase necesita una lógica que ya
+  existe como hook, el puente es un componente de función que llama al hook y pasa el resultado por
+  props: es decir, un HOC (o una render prop). El ejercicio de más abajo lo hace.
+- **Ranuras de dibujo.** Cuando un componente decide *cuándo y dónde* dibuja cada parte y tú solo
+  describes *cómo*, una prop función sigue siendo natural (una lista con `renderItem`, por
+  ejemplo). Y `Context.Consumer`, como viste, es una render prop que sigue en la API.
+
+<Pregunta id="rh-clase-heredada" />
+
+<Callout type="clave">
+
+Render props y HOCs no están "prohibidos": son una forma de **inyectar** lógica con estado desde fuera
+del componente. Los hooks la **llaman** desde dentro, y por eso casi siempre son más simples. Si lees
+código con `connect(...)`, `withX(...)` o `render={...}`, ya sabes cómo se leen: un adaptador o
+una ranura.
+
+</Callout>
+
+<Profundiza titulo="Por qué las clases no tenían atajo">
+
+Antes de los hooks, una clase no tenía forma directa de "enganchar" lógica con estado a otra clase.
+Por eso nacieron estos patrones como composición de componentes. La explicación que dan los docs
+oficiales de los hooks es la de la lección: los patrones existentes obligaban a reestructurar la
+jerarquía. No hace falta recordar más historia que esa: es la razón de ser de ambos patrones y
+también de su sustitución.
+
+</Profundiza>
+
+---
+
+## Capa 4: el design system, un estándar compartido
+
+Vuelve al ticket: tres rojos para el mismo botón. No es un problema de CSS sino de **falta de un
+estándar compartido**. Un design system es ese estándar hecho código y documentación. Se apoya
+en tres cosas, y siguen la misma imagen: si los patrones eran enchufes, un design system es la
+**norma de enchufes del país**: el voltaje (tokens), los tipos de clavija homologados (variantes) y el
+catálogo donde se ven todos (documentación).
+
+### Tokens: valores con nombre
+
+Un **token** es un valor de diseño con nombre: `color.brand.500`, `space.4`, `radius`. En la web se
+suelen materializar como **propiedades personalizadas de CSS** (`--color-brand-500`). MDN explica por
+qué sirven para esto: una propiedad definida con `--` hereda siempre el valor de su padre, y el
+selector donde la defines marca su ámbito (ese elemento y sus descendientes). Así, un tema entero es
+**un puñado de variables en un contenedor**, y un tema por zonas (una sección "peligro") es
+redefinir una variable más abajo.
+
+```css
+:root { --accent: #3b5bdb; }
+.peligro { --accent: #e03131; }
+.btn { background: var(--accent); }
+```
+
+<Pregunta id="rh-herencia-vars" />
+
+Con React, un `ThemeProvider` no necesita context: basta con poner las variables en el `style` de un
+contenedor (React las acepta como cualquier propiedad personalizada: `style={{ "--color-brand":
+"#3b5bdb" }}` se escribe tal cual en el HTML). Generarlas desde un objeto anidado tiene un detalle
+que aprendiste con los objetos de JavaScript: el orden de las claves que son números.
+
+<Pregunta id="rh-tokens-orden" />
+
+<Callout type="nota">
+
+Separar tokens "primitivos" (`blue-500`) de tokens "semánticos" (`action-primary`, `danger`) es una
+convención habitual, no una regla de CSS ni de React. Lo útil es que un componente pida
+`var(--danger)`, no `#e03131`: cambiar el rojo se hace en un solo sitio.
+
+</Callout>
+
+### Variantes: el conjunto cerrado de formas
+
+Una **variante** es una forma permitida de un componente: `Button` con `variant="primary" | "danger"`
+y `size="sm" | "md"`. En vez de que cada pantalla escriba su propio CSS, el componente ofrece
+un conjunto **cerrado** de combinaciones. Una forma sencilla de implementarlo es traducir la prop a
+un atributo (`data-variant="danger"`) o a una clase de un mapa fijo, y que el CSS use los tokens.
+Más adelante, con TypeScript, verás cómo hacer imposibles las combinaciones inválidas.
+
+### Documentación: ver cada variante
+
+Un sistema que nadie ve se copia y se rehace. **Storybook** es, según su documentación, un
+taller de desarrollo (*development-only workshop*) que renderiza los componentes **de forma aislada**,
+fuera de la lógica de tu app, para construirlos y revisarlos en todos sus estados. Lo
+que sigue está en su doc oficial:
+
+- Una **story** captura una variación concreta de un componente: sus props y datos de
+  prueba. Un componente tiene muchas stories.
+- Las stories se escriben en archivos con el formato **CSF** (*Component Story Format*), un estándar
+  abierto basado en módulos ES: un objeto "meta" describe el componente y cada
+  **exportación con nombre** del archivo es una story.
+- Los **args** son las props con las que se renderiza una story. Se pueden fijar a nivel de story,
+  de componente (se aplican a todas sus stories salvo que se sobrescriban) y global.
+- La **documentación automática** (*autodocs*) se activa con la etiqueta `autodocs` y genera una
+  página del componente con sus stories y una tabla de controles.
+
+No hace falta instalar nada para entender la idea central: **cada variante de tu sistema tiene una
+story**, de modo que la documentación es una pantalla que se puede revisar en lugar de un
+documento que se queda anticuado.
+
+<Pregunta id="rh-story-args" />
+
+<Callout type="cuidado">
+
+Storybook cambia de versión con frecuencia y su API de archivos de stories también (la doc actual
+usa un formato nuevo, CSF 4). Por eso esta lección no copia código de configuración: lee la doc de
+la versión que instales. El ejercicio de abajo **modela** la regla de los args con tu propio código;
+no usa Storybook.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+Volvamos al #2310.
+
+1. **Los tres rojos.** Se define un token semántico (`--danger`) en un `ThemeProvider` o en
+   `:root`, y el `Button` ofrece `variant="danger"`. Las tres pantallas dejan de escribir su propio
+   color; cambiarlo es tocar una variable. Para que diseño lo apruebe, hay una story por variante.
+2. **Las tres capas.** `withAuth(withTheme(withRouter(Usuarios)))` se lee como tres adaptadores. Si
+   `Usuarios` es una función, cada capa se puede sustituir por su hook (`useAuth()`, `useTheme()`, el
+   hook del router) y las props mágicas pasan a ser llamadas visibles. Si la capa alimenta una clase,
+   se mantiene como puente.
+3. **Los `Tooltip` que se re-renderizan.** Si el padre pasa una render prop escrita en línea a un
+   componente `memo`, la referencia cambia en cada render y la memoización no sirve. La solución es
+   una función estable, o evitar pasar una función donde basta con datos.
+
+## Práctica
+
+La historia continúa en el código. Primero la ranura, luego el adaptador, después el puente hacia la
+clase heredada y por último el sistema de tokens y su catálogo.
+
+Escribe tu propia render prop. Este ejercicio comprueba que cada instancia guarda su estado y que `children` recibe lo que toca.
+
+<Ejercicio id="rh-toggle-render-prop" />
+
+Ahora un HOC que cumpla las convenciones de la doc: props que pasan, sin mutar, con `displayName`.
+
+<Ejercicio id="rh-hoc-with-loading" />
+
+Pasa la lógica a un hook y deja un puente para la clase que no puedes tocar.
+
+<Ejercicio id="rh-hook-y-puente" />
+
+Por último, tokens y un mini catálogo. Aquí el catálogo es un modelo propio de la regla de los args, no Storybook real.
+
+<Ejercicio id="rh-tokens-y-stories" />
+
+## Lo que ahora puedes explicar
+
+Sabes qué problema resolvían las render props (una ranura donde decides qué dibujar) y los HOCs
+(un adaptador que envuelve el componente desde fuera), por qué un HOC no se aplica dentro de un
+render y por qué la función en línea anula un `memo`, y por qué los hooks los sustituyen: reutilizan
+lógica sin cambiar la jerarquía, aunque solo comparten lógica y no estado. También sabes qué es un
+design system en tres piezas, tokens heredados por CSS, variantes como conjunto cerrado y una story
+por variante como documentación. En la siguiente lección de estilos verás cómo Tailwind y los CSS
+Modules llevan esos tokens a las clases de tus componentes.

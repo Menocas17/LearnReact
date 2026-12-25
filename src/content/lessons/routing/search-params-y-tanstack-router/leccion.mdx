@@ -1,0 +1,327 @@
+## Filtros que no sobreviven a una recarga
+
+El ticket llega con una captura de pantalla y un enlace que no funciona:
+
+> **#1203 — "Los filtros de Tareas no se pueden compartir".** En el listado filtro por «abiertas»
+> y voy a la página 4. Si recargo, vuelvo a «todas» y página 1. Si le paso el enlace a una
+> compañera, ve otra cosa. Además, un día alguien escribió `?page=abc` en la barra de direcciones
+> y la pantalla se quedó en blanco con un «NaN» en el paginador. Y si estoy en la página 4 y
+> cambio el filtro, aparece «sin resultados» (el filtro nuevo solo tiene dos páginas).
+
+El código del listado guarda todo en `useState`:
+
+```tsx
+function Tareas() {
+  const [estado, setEstado] = useState("todas");
+  const [pagina, setPagina] = useState(1);
+  // …
+}
+```
+
+Funciona mientras no recargues, no compartas el enlace y no uses el botón «atrás». Es decir:
+casi nunca. Lo que te pide el ticket es sacar ese estado de la memoria del componente y ponerlo
+donde el navegador ya sabe guardar, compartir y restaurar cosas: **la URL**. Cuatro preguntas que
+la lección responde:
+
+1. ¿Qué estado tiene sentido en la URL y cuál no?
+2. ¿Cómo se lee y se escribe sin que `page=abc` rompa nada (y sin los errores clásicos con
+   `URLSearchParams`)?
+3. ¿Qué cambia con React Router y qué cambia con TanStack Router?
+4. ¿Qué significa que TanStack Router sea «type-safe» y «validado», y qué parte la hacen los
+   tipos y cuál el código que se ejecuta?
+
+---
+
+## La URL como estado compartible
+
+La URL tiene tres propiedades que ningún `useState` tiene: **sobrevive a la recarga**, **se puede
+copiar y mandar** y **se integra con el historial** (el botón «atrás» deshace el último filtro).
+React Router lo recomienda como casa natural de ese tipo de estado en su guía de gestión del
+estado: los parámetros de búsqueda son uno de los lugares donde guardar lo que de otro modo
+acabaría en un `useState`.
+
+La regla práctica es una pregunta: *¿alguien debería poder volver a ver esto con solo recibir el
+enlace?* Sí para el filtro, el orden, la página, la pestaña activa o el texto de una búsqueda ya
+enviada. No para lo efímero (un menú abierto, el texto a medio escribir de un campo) ni para lo
+que no se puede compartir. Y una advertencia práctica: la URL se copia, se guarda en el historial
+y suele quedar en registros de servidores y de herramientas intermedias, así que **nunca pongas
+en ella secretos** como un token.
+
+### La etiqueta de una caja
+
+Para esta lección piensa en el estado de la URL como **la etiqueta de una caja de envío**. Se
+pega por fuera, así que cualquiera que tenga la caja puede leerla, copiarla… y **reescribirla a
+mano**. La etiqueta debe contener lo mínimo para reconstruir lo que hay dentro (filtro, página,
+orden), y quien recibe la caja (tu código) no puede fiarse de que la etiqueta diga algo
+razonable: tiene que **revisarla** antes de abrirla. Todo lo que sigue es una variante de
+esa idea: etiquetar con lo mínimo, leer con cuidado, revisar siempre.
+
+---
+
+## URLSearchParams: lo que hay debajo de todo
+
+Detrás de `useSearchParams` de React Router, y de cualquier librería de URL, está una API
+estándar del navegador (y de Node): `URLSearchParams`. Conviene dominarla porque sus trampas
+llegan intactas hasta tu componente.
+
+<Pregunta id="sp-urlsearchparams-basico" />
+
+La regla de oro: **todo es texto**. `get("page")` devuelve `"2"`, no `2`. Y un parámetro que falta
+no es lo mismo que uno vacío (`null` frente a `""`). De ahí viene un clásico:
+
+<Pregunta id="sp-number-trampas" />
+
+Para leer un entero con seguridad hay que comprobar explícitamente, sin fiarse de `Number` ni de
+`Math.max`: algo como «si `Number.isInteger(n)` y `n >= 1`, vale; si no, el valor por defecto».
+Un parámetro vacío también es `0` con `Number`, así que distingue primero «no está» de «está».
+
+### Escribir también tiene trampas
+
+`set` reemplaza todas las apariciones de una clave, `append` añade una más, `delete` borra la
+clave. Y `toString()` codifica los espacios como `+`.
+
+<AntesDeSeguir>
+
+Una pantalla de listado aplica estos cambios. ¿Qué cadena sale?
+
+```js
+const sp = new URLSearchParams("q=hola&page=3&tag=a&tag=b");
+sp.set("q", "a b");
+sp.set("tag", "c");
+sp.delete("page");
+sp.append("tag", "d");
+console.log(sp.toString());
+```
+
+<Respuesta>
+
+```
+q=a+b&tag=c&tag=d
+```
+
+`set("tag", "c")` no añade: sustituye `tag=a&tag=b` por una sola pareja. Para una lista de
+valores se usa el patrón «borrar todo y volver a añadir» (`delete` y luego un `append` por
+cada valor). Y no te asustes por el `+`: es la forma estándar de escribir un espacio en una
+cadena de búsqueda.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="sp-set-delete-append" />
+
+---
+
+## En React Router: useSearchParams
+
+`useSearchParams()` devuelve una pareja como `useState`: el `URLSearchParams` actual y una
+función para cambiarlo. Cambiarlo **navega** a la URL nueva (con lo que las rutas reaccionan y el
+historial se actualiza).
+
+```tsx
+import { useSearchParams } from "react-router";
+
+function Tareas() {
+  const [params, setParams] = useSearchParams();
+  const estado = params.get("estado") ?? "todas";
+  const pagina = leerPagina(params.get("page")); // con validación, ver arriba
+
+  function elegirEstado(nuevo: string) {
+    setParams((prev) => {
+      prev.set("estado", nuevo);
+      prev.set("page", "1"); // otro filtro: vuelve a la primera página (ticket #1203)
+      return prev;
+    });
+  }
+  // …
+}
+```
+
+Dos detalles que fallan con frecuencia:
+
+**El valor que pasas es la URL entera.** Un objeto (`setParams({ page: "2" })`) no se mezcla con
+lo que había: sustituye la cadena de búsqueda. Para conservar el resto hay que partir de los
+parámetros actuales, con la forma funcional, que recibe el `URLSearchParams` anterior.
+
+<Pregunta id="sp-rr-set-reemplaza" />
+
+**La forma funcional no encadena.** No es la función actualizadora de `setState`: dos llamadas
+seguidas leen ambas la URL de ese momento. La documentación lo avisa expresamente.
+
+<Pregunta id="sp-rr-dos-llamadas" />
+
+Una última nota: `useSearchParams(valorPorDefecto)` acepta un valor inicial, pero la documentación
+precisa que **no cambia la URL** en el primer render: es un valor para leer, no una redirección.
+
+### Y los loaders
+
+En el router de datos de la lección anterior, un loader recibe el `Request` y puede leer los
+parámetros con `new URL(request.url).searchParams`. Cuando cambia la cadena de búsqueda, ¿se
+vuelven a ejecutar los loaders? Por defecto, sí: cualquier cambio de search params revalida los
+loaders de las rutas activas. Es la opción segura (un loader que lea un parámetro nunca se queda
+con datos viejos) aunque a veces sea más de lo necesario; para afinar existe `shouldRevalidate`.
+
+<Pregunta id="sp-rr-revalida-loaders" />
+
+---
+
+## TanStack Router: la URL con tipos
+
+TanStack Router parte de otra idea: si el estado vive en la URL, la URL debe ser tan fiable
+como el resto de tus datos. En lugar de dejarte con un `URLSearchParams` de strings, hace tres
+cosas:
+
+1. **Parsea y serializa** los valores como JSON cuando puede. Con el parser por defecto, `?a=12`
+   da un número, `?c=true` un booleano y un array se escribe como JSON codificado
+   (`?etiquetas=["a b","c"]`, con los caracteres especiales codificados). Si no es JSON válido, el valor
+   se queda como string (por eso `007` llega como texto).
+2. **Valida** lo que llega, con `validateSearch` en la definición de la ruta: recibe lo parseado
+   (de tipo desconocido) y devuelve el objeto tipado, o lanza.
+3. **Propaga los tipos**: lo que devuelve `validateSearch` es el tipo de `useSearch()` en esa
+   ruta y de la propiedad `search` de `<Link>` y `navigate` que apunten a ella.
+
+<Pregunta id="sp-tanstack-json" />
+
+```tsx
+import { createRootRoute, createRoute, createRouter, Link } from "@tanstack/react-router";
+import { z } from "zod";
+
+const rootRoute = createRootRoute();
+
+const tareasRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/tareas",
+  validateSearch: z.object({
+    page: z.number().int().min(1).catch(1),
+    estado: z.enum(["todas", "abiertas", "cerradas"]).catch("todas"),
+    etiquetas: z.array(z.string()).catch([]),
+  }),
+  loaderDeps: ({ search }) => ({ page: search.page, estado: search.estado }),
+  loader: ({ deps }) => cargarTareas(deps),
+});
+
+const router = createRouter({ routeTree: rootRoute.addChildren([tareasRoute]) });
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}
+
+function Tareas() {
+  const { page, estado } = tareasRoute.useSearch(); // { page: number; estado: "todas" | …; etiquetas: string[] }
+  return (
+    <Link to="/tareas" search={{ page: page + 1, estado, etiquetas: [] }}>
+      Siguiente
+    </Link>
+  );
+}
+```
+
+Con Zod 4 se pasa el esquema directamente (cualquier librería compatible con *Standard Schema*,
+como Valibot o ArkType, funciona igual); con Zod 3 se usa el adaptador `zodValidator`.
+
+### Qué hacen los tipos y qué hace el código
+
+Hay dos garantías distintas y conviene no confundirlas:
+
+- **Tipos (compilación).** Gracias a `Register`, `<Link to="/tareas" search={{ page: "dos" }}>`
+  no compila. Lo mismo ocurre con una ruta inexistente en `to`, con un parámetro de ruta de tipo
+  equivocado o con una clave de búsqueda que no existe. Los tipos protegen lo que **escribe tu
+  código**.
+- **Validación (ejecución).** Lo que llega por la barra de direcciones no lo ha escrito tu
+  código: nadie garantiza que `page` sea un entero. `validateSearch` se ejecuta con cada URL y
+  es lo que impide el «NaN» del ticket.
+
+<Pregunta id="sp-tanstack-tipos-link" />
+
+### Fallar o recuperarse
+
+Fíjate en que el esquema usa `.catch(1)`: si la URL trae basura, se usa el valor de respaldo y la
+pantalla sigue funcionando (comprobado: `?page=abc&estado=zzz&etiquetas=a` produce
+`{ page: 1, estado: "todas", etiquetas: [] }` y la ruta carga). Con `.default(...)` el
+comportamiento es distinto, y es una fuente habitual de confusión: el valor por defecto solo
+cubre el valor ausente.
+
+<Pregunta id="sp-tanstack-zod-default" />
+
+La decisión es de producto: un enlace compartido y roto, ¿debe mostrar un error o abrirse con los
+valores por defecto? Si lo segundo, `.catch`. Si `validateSearch` lanza, la ruta muestra su
+`errorComponent`.
+
+### loaderDeps: qué recarga qué
+
+En TanStack Router el loader no lee `search` directamente: declara qué parte de la búsqueda le
+importa en `loaderDeps`, y la ruta se recarga cuando esas dependencias cambian (el router las
+compara en profundidad). La documentación pide declarar solo lo que el loader usa de verdad:
+si devolvieras todo `search`, cualquier parámetro irrelevante provocaría una recarga. Es la
+contraparte exacta de React Router, que revalida por defecto y se afina después.
+
+<Pregunta id="sp-tanstack-loaderdeps" />
+
+<Callout type="nota">
+
+Esta lección describe **TanStack Router 1.172** (`@tanstack/react-router`) y **React Router 8**.
+Ambas librerías evolucionan rápido: la API de `validateSearch`, `loaderDeps` y `useSearch` es la
+documentada en las guías «Search Params» y «Data Loading» de TanStack.
+
+</Callout>
+
+### Un último ajuste fino: qué se conserva
+
+TanStack incluye «middlewares de búsqueda» para dos necesidades típicas: `retainSearchParams`
+conserva ciertos parámetros al construir enlaces (para que un filtro global viaje contigo por la
+app) y `stripSearchParams` quita de la URL los valores iguales al por defecto (así
+`?page=1&estado=todas` no ensucia las direcciones). Con React Router haces lo mismo a mano, y esa
+es justo la parte que modelas en uno de los ejercicios.
+
+---
+
+## El caso, resuelto
+
+**«Se pierde al recargar y no se puede compartir».** El filtro y la página pasan de `useState` a
+la URL: `?estado=abiertas&page=4`. Recargar, compartir y volver atrás funcionan porque es lo que
+el navegador ya sabe hacer con una URL.
+
+**«`?page=abc` rompe la pantalla».** La URL es entrada no confiable. Se lee con validación
+(`Number.isInteger` y un mínimo en React Router; `validateSearch` con `.catch` en TanStack Router)
+y se aplica un valor por defecto. Nada de `Number(params.get("page"))` a pelo: un `null` se
+convierte en `0` y `Math.max` no filtra los `NaN`.
+
+**«Cambio de filtro y aparece "sin resultados"».** Cambiar un filtro debe reiniciar la
+paginación: el cambio de `estado` y el `page = 1` van **en una sola** actualización (que además es
+la única que garantiza el resultado; dos llamadas seguidas se pisan).
+
+---
+
+## Práctica
+
+Modelarás la parte que hace el código de los dos mundos: leer y escribir la cadena de búsqueda
+con cuidado, el parseo con JSON y la validación de TanStack, y el sistema de tipos que hace
+viajar el tipo de `validateSearch` hasta el enlace. Son **simplificaciones propias**: ni
+`react-router` ni `@tanstack/react-router` se importan en el entorno de ejercicios, pero lo que
+modelas está comprobado ejecutando las librerías reales.
+
+<Ejercicio id="routing-leer-y-escribir-filtros" />
+
+<Ejercicio id="routing-actualizar-search" />
+
+<Ejercicio id="routing-mini-tanstack-search" />
+
+<Ejercicio id="routing-tipos-search-validado" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes qué estado merece vivir en la URL y por qué (compartir, recargar, historial), que todo valor
+de `URLSearchParams` es un string y que `Number(null)` es `0`, que `setSearchParams` con un
+objeto sustituye la cadena entera y que dos llamadas en el mismo ciclo se pisan. Sabes que
+React Router revalida los loaders ante cualquier cambio de search params y que TanStack Router
+carga de nuevo solo cuando cambian las dependencias declaradas en `loaderDeps`. Y sabes
+distinguir qué garantiza el compilador (lo que escribes tú) de lo que garantiza `validateSearch`
+(lo que escribe el mundo en la barra de direcciones).
+
+Queda una pieza del módulo de routing: hasta ahora todas las rutas se descargan juntas. El
+siguiente tema es el **code splitting por ruta**: cómo `lazy` y la carga diferida parten la
+aplicación en trozos, y cómo ese corte encaja con los loaders que ya conoces.

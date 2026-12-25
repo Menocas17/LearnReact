@@ -1,0 +1,431 @@
+## Un diálogo que no se cierra y un botón que no obedece
+
+Un miércoles, en DevBoard, llegan dos quejas que parecen la misma y no lo son:
+
+> **#1189 — "El diálogo de Eliminar proyecto es incómodo".** Con el teclado, `Esc` no lo cierra.
+> Si pulsas `Tab`, el foco se escapa a la página de detrás (y el lector de pantalla sigue leyendo
+> lo de atrás). Además, cuando se cierra, el foco se pierde: hay que volver a tabular desde el
+> principio.
+>
+> **#1190 — "El botón de marketing ignora el relleno".** Marketing escribió
+> `<Boton className="px-2">` para un botón más estrecho. En pantalla el botón sigue igual de ancho.
+
+Abres el código. El diálogo es un `<div>` con un `onClick` en el fondo. Y el botón es este:
+
+```tsx
+function Boton({ intent, className, ...props }) {
+  const base = "rounded px-3 py-1 font-medium";
+  const colores = intent === "danger" ? "bg-red-600 text-white" : "bg-blue-600 text-white";
+  return <button className={`${base} ${colores} ${className}`} {...props} />;
+}
+```
+
+La cadena que llega al navegador es `"rounded px-3 py-1 font-medium bg-blue-600 text-white px-2"`:
+el `px-2` está **al final**, y aun así no gana. Y cuando el componente se usa sin `className`,
+la cadena acaba en `undefined`. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué te da una primitiva como Radix que un `<div onClick>` no te da, y qué es `asChild`?
+2. ¿Qué significa que shadcn/ui sea "componentes que copias a tu repo"?
+3. ¿Cómo se declaran las variantes de un componente (`cva`) y qué hacen `clsx` y `tailwind-merge`?
+4. ¿Por qué el `px-2` del final no gana, y cómo se arregla de verdad?
+
+---
+
+## Por qué existen las primitivas
+
+Un diálogo modal parece sencillo hasta que haces la lista de lo que hay que cumplir: el foco entra
+al abrirlo y se queda dentro mientras esté abierto, `Esc` lo cierra y devuelve el foco al botón que
+lo abrió, el contenido de detrás queda inerte, el título y la descripción se anuncian, y los
+atributos `aria-*` y `role` reflejan el estado. Casi nadie los escribe bien a la primera, y casi
+todos los proyectos los reescriben mal.
+
+**Radix Primitives** se presenta en su documentación como una biblioteca de bajo nivel centrada en
+la accesibilidad: los componentes llegan **sin estilos** ("complete control over the look and feel")
+y siguen los patrones **WAI-ARIA** donde es posible, con gestión del foco, navegación por teclado y
+los atributos `aria` y `role` que corresponden.
+
+La imagen que usaremos en toda la lección: **un coche**. Radix es **el motor y los sistemas de
+seguridad** (frenos, airbags: el comportamiento y la accesibilidad), sin carrocería. La carrocería
+(el aspecto) la pones tú con Tailwind. No hay metáfora perfecta: en un coche la carrocería viene
+soldada; aquí es CSS que cambias cuando quieras.
+
+<Pregunta id="ui-radix-que-aporta" />
+
+### La anatomía de una primitiva
+
+Una primitiva es un conjunto de piezas que colaboran. En la documentación del diálogo, las partes
+son `Root` (contiene todo), `Trigger` (el botón que abre), `Portal` (mueve el overlay y el contenido
+al `body`), `Overlay`, `Content`, `Title`, `Description` y `Close`. Esa estructura es el patrón
+**compound** de React que ya conoces: las piezas comparten estado por contexto, y tú decides cuáles
+usar y cómo organizarlas.
+
+El reparto de trabajo es el que dice la documentación. En modo modal, el foco queda atrapado dentro
+del diálogo; `Tab` y `Shift + Tab` lo mueven dentro; `Esc` cierra y devuelve el foco al `Trigger`.
+El `Title` es necesario para los lectores de pantalla: si no quieres verlo, se oculta visualmente,
+no se elimina.
+
+Eso se ve en el HTML. Esto es lo que produce `@radix-ui/react-dialog` 1.3.6 (ejecutado con React 19
+y `renderToStaticMarkup`) para un diálogo cerrado y, después, abierto:
+
+```html
+<!-- cerrado: solo el trigger -->
+<button type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">Abrir</button>
+
+<!-- abierto -->
+<button type="button" aria-haspopup="dialog" aria-expanded="true" aria-controls="radix-…" data-state="open">Abrir</button>
+<div role="dialog" id="radix-…" data-state="open" tabindex="-1" style="pointer-events:auto">
+  <h2 id="radix-…">Título</h2><p id="radix-…">Desc</p><button type="button">X</button>
+</div>
+```
+
+Fíjate en tres cosas: el `role="dialog"` está en el contenido, no en el trigger; `aria-controls`
+solo aparece cuando el contenido existe; y los `id` los genera la primitiva, no tú.
+
+<Pregunta id="ui-radix-trigger-cerrado" />
+
+### asChild: el comportamiento sin la etiqueta
+
+Hay un problema obvio: el trigger de Radix es un `<button>`. ¿Y si quieres que el trigger sea tu
+propio componente `Boton`, o un enlace? La respuesta es `asChild`. Con `asChild`, Radix **no
+renderiza su elemento por defecto**: clona a tu hijo y le pasa sus props y su comportamiento.
+
+```tsx
+<Dialog.Trigger asChild>
+  <a href="/ayuda">Abrir</a>
+</Dialog.Trigger>
+```
+
+Resultado (ejecutado): un único `<a href="/ayuda" type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">Abrir</a>`.
+No hay `<button>` dentro de otro. La guía de composición de Radix pone dos condiciones al hijo: tiene
+que **propagar todas las props** al elemento del DOM (porque Radix le inyecta manejadores y atributos)
+y **reenviar la `ref`** (Radix la usa a veces para medir). Y una advertencia: al cambiar el
+elemento, la accesibilidad pasa a ser cosa tuya. Un trigger no debería ser un `div`.
+
+<Pregunta id="ui-radix-aschild-render" />
+
+<AntesDeSeguir>
+
+Radix y el hijo definen los dos un `className`, un `style`, un `title` y un `onClick`. Con `asChild`,
+¿cuáles se suman, cuáles se mezclan y cuáles gana el hijo? ¿En qué orden se llaman los `onClick`?
+
+<Respuesta>
+
+Se ve mejor en el código del mecanismo (`Slot`, de `@radix-ui/react-slot` 1.5.4). Los `className`
+se **concatenan** (los del slot primero), los `style` se **mezclan** con el hijo ganando en los
+conflictos, los manejadores `on*` se **encadenan** (primero el del hijo, luego el del slot) y
+cualquier otra prop, como `title`, **la gana el hijo**. Las que solo tiene el slot (por ejemplo
+`aria-expanded`) pasan tal cual. Lo comprobaré en la pregunta siguiente.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ui-radix-slot-fusion" />
+
+---
+
+## shadcn/ui: carrocería montada en tu garaje
+
+Con Radix tienes el motor, pero alguien tiene que montar la carrocería de cada componente: el
+overlay semitransparente, la animación de entrada, el botón de cerrar. Cada equipo acababa escribiendo
+las mismas 80 líneas. **shadcn/ui** reparte esas líneas ya escritas, pero de una forma peculiar.
+
+Su propia documentación empieza con una frase que merece la pena leer despacio: **"This is not a
+component library. It is how you build your component library."** No se instala como dependencia:
+te entrega el código de los componentes, y su capa superior está abierta a modificación. Se hace con
+una CLI:
+
+```bash
+pnpm dlx shadcn@latest add dialog
+```
+
+Esa orden **escribe el componente en tu proyecto** (la documentación del `Dialog` lo importa desde
+`@/components/ui/dialog`) y añade lo que necesite. A partir de ese momento el archivo es tuyo: lo
+editas con tu editor y lo revisas en tus pull requests. Si repites `add` sobre un archivo que ya
+existe, no lo sobrescribe a menos que pases `--overwrite` (por defecto, `false`); y `--diff` te
+enseña las diferencias. Las versiones de cada componente de la documentación se ofrecen sobre
+distintas bibliotecas de primitivas (en el Dialog: Radix UI, Base UI y React Aria), y en esta lección
+hablamos de la versión sobre Radix.
+
+En la imagen del coche: shadcn/ui es **la carrocería ya montada, y las llaves son tuyas**. La
+metáfora tiene un límite que importa: no hay "concesionario" que te actualice el coche solo; los
+cambios los traes tú, conscientemente.
+
+<Callout type="clave">
+
+"Componentes que copias a tu repo" tiene una consecuencia práctica a cada lado. A favor: puedes
+cambiar cualquier detalle sin pelearte con una librería (sin `!important`, sin envoltorios). En
+contra: el código ya es tuyo, con sus bugs y sus actualizaciones; ninguna versión nueva te llega por
+`pnpm update`. Es un intercambio, no una ventaja gratuita.
+
+</Callout>
+
+<Pregunta id="ui-shadcn-copiar-codigo" />
+
+<Profundiza titulo="Qué no he podido comprobar de shadcn/ui">
+
+La documentación pública de shadcn/ui describe la idea, la CLI y las variantes de cada componente,
+pero la página del botón no muestra el código fuente del componente generado. Por eso en esta lección
+**no afirmo** qué contiene exactamente `components/ui/button.tsx` en tu versión. Lo comprobarás tú en
+dos minutos: ejecuta `add button` en un proyecto de prueba y abre el archivo. Lo que sí encontrarás
+(la documentación del botón lista las variantes `default`, `outline`, `ghost`, `destructive`,
+`secondary` y `link`, y una prop `asChild`) es el patrón que estudiamos a continuación.
+
+</Profundiza>
+
+---
+
+## Variantes: la ficha de pedido
+
+Un botón con `variant` y `size` tiene una tabla de combinaciones. Escrita a mano, con ternarios, se
+convierte en el `Boton` del ticket. La solución habitual del ecosistema son tres piezas pequeñas
+que se usan juntas. Vamos de una en una, y todo lo que sigue está comprobado ejecutando cada paquete.
+
+### clsx: unir clases con condiciones
+
+`clsx` convierte una mezcla de cadenas, objetos y arrays en una cadena de clases, descartando lo
+falso. No sabe nada de Tailwind; solo une.
+
+```js
+clsx("a", false && "b", null, undefined, 0, "", "c"); // "a c"
+clsx({ a: true, b: false, c: 1, d: 0, e: "x" });      // "a c e"
+clsx(["a", ["b", { c: true }]], "d");                 // "a b c d"
+clsx(0, NaN, true, 1, "x");                           // "1 x"
+```
+
+El último caso es un recordatorio de que las reglas son las de JavaScript: `0` y `NaN` son falsos,
+`1` no. Y un objeto puede traer una sorpresa: `{ d: [] }` incluye `d`, porque un array vacío es
+verdadero.
+
+<Pregunta id="ui-clsx-valores" />
+
+### cva: declarar las variantes
+
+`class-variance-authority` (`cva`) recibe las clases base y una configuración, y devuelve una función
+que, dadas las props, calcula las clases. Es la ficha de pedido del coche: la base siempre se monta,
+y cada opción añade piezas.
+
+```ts
+const boton = cva("btn", {
+  variants: {
+    variant: { default: "bg-blue-600 text-white", ghost: "bg-transparent" },
+    size: { sm: "h-8 px-3", lg: "h-11 px-8" },
+  },
+  compoundVariants: [{ variant: "ghost", size: "lg", class: "font-bold" }],
+  defaultVariants: { variant: "default", size: "sm" },
+});
+
+boton();                                 // "btn bg-blue-600 text-white h-8 px-3"
+boton({ variant: "ghost" });             // "btn bg-transparent h-8 px-3"
+boton({ variant: "ghost", size: "lg" }); // "btn bg-transparent h-11 px-8 font-bold"
+```
+
+Tres reglas, todas comprobadas ejecutando la librería. Primero, el orden de salida: la base, las
+variantes en el orden en que las declaraste en `variants` y, al final, las `compoundVariants` cuyas
+condiciones se cumplen **todas**. Segundo, los `defaultVariants` solo se usan cuando la prop **no se
+pasa** (`undefined`): con `null` la variante se desactiva por completo, y con una clave que no existe
+(`size: "xl"`) no se aplica nada. Tercero, una clave `true`/`false` en las variantes se activa con
+booleanos, y las compuestas pueden listar varios valores aceptados con un array.
+
+<AntesDeSeguir>
+
+Con el `boton` de arriba, ¿qué devuelve `boton({ variant: null })`? ¿Y `boton({ size: "lg", variant: undefined })`?
+
+<Respuesta>
+
+```
+btn h-8 px-3
+btn bg-blue-600 text-white h-11 px-8
+```
+
+El primero desactiva `variant` (aunque haya un valor por defecto) y conserva el tamaño por defecto.
+El segundo trata `undefined` como "no pasada": vuelve el valor por defecto de `variant`. En el siguiente
+fragmento lo verás con una función propia que imita esa regla.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ui-cva-null-undefined" />
+
+<Pregunta id="ui-cva-compuestas" />
+
+### Tipos: VariantProps
+
+Con TypeScript, `VariantProps<typeof boton>` deriva las props del propio `cva`. Para una configuración
+con `intent` (`primary`/`secondary`) y una variante `disabled` con claves `true` y `false`, el
+compilador (TypeScript 5.9) la resuelve como `{ intent?: "primary" | "secondary" | null | undefined; disabled?: boolean | null | undefined }`.
+Todo es opcional y admite `null` y `undefined`; las claves `true` y `false` se convierten en `boolean`.
+
+<Pregunta id="ui-cva-variantprops-tipos" />
+
+### tailwind-merge: el problema que clsx no resuelve
+
+Volvamos al ticket. En CSS **no manda el orden de las clases en el atributo `class`**, manda el orden
+de las reglas en la hoja de estilos. Compilando Tailwind 4.3.3 se comprueba: `.px-2` se emite antes
+que `.px-3`, así que `px-3` gana aunque `px-2` esté al final de la cadena. Por eso `clsx` no basta:
+concatena (`clsx("p-2", "p-4")` es `"p-2 p-4"`) y deja que el CSS decida.
+
+`tailwind-merge` es la pieza que entiende Tailwind: dentro de una cadena, **elimina las clases en
+conflicto y deja la última**. La propia documentación lo plantea con este caso: un `p-3` pasado a un
+componente que ya tiene `px-2 py-1` se ignora por cómo funciona la cascada, y `twMerge` lo arregla.
+
+```js
+twMerge("p-2 p-4");                      // "p-4"
+twMerge("px-2 py-1 p-3");                // "p-3"
+twMerge("p-3 px-2");                     // "p-3 px-2"
+twMerge("hover:bg-red-500 bg-blue-500"); // "hover:bg-red-500 bg-blue-500"
+twMerge("hover:bg-red-500 hover:bg-blue-500"); // "hover:bg-blue-500"
+twMerge("text-lg text-blue-500");        // "text-lg text-blue-500"
+twMerge("foo p-2 bar p-4");              // "foo bar p-4"
+```
+
+Cada línea cuenta algo. `p-3` posterior elimina `px-2` y `py-1` anteriores, pero `px-2` posterior no
+elimina a `p-3` anterior: solo afina el eje horizontal. Un modificador distinto (`hover:`) crea
+un conflicto distinto. `text-lg` (tamaño) y `text-blue-500` (color) comparten prefijo pero no
+propiedad. Y las clases que no son de Tailwind (`foo`) se respetan.
+
+<AntesDeSeguir>
+
+¿Qué devuelve `twMerge("p-4 px-2")`?
+
+<Respuesta>
+
+`"p-4 px-2"`: se conservan las dos. Una clase más específica **después** de la general no la elimina,
+porque no son lo mismo: `p-4` da 16px en los cuatro lados y `px-2` los afina en horizontal. Es la regla
+contraria (`"px-2 p-4"` da `"p-4"`) la que puede sorprender.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ui-twmerge-asimetria" />
+
+<Pregunta id="ui-orden-css-no-cadena" />
+
+### Las tres piezas, juntas
+
+En la práctica se encadenan en una pequeña función que se repite en casi todos los proyectos con este
+stack:
+
+```ts
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...entradas: ClassValue[]) {
+  return twMerge(clsx(entradas));
+}
+
+cn("px-2 py-1", false, { "bg-red-500": true }, "px-4"); // "py-1 bg-red-500 px-4"
+```
+
+`clsx` aplana lo condicional, `twMerge` resuelve los conflictos, y el orden importa: si el llamante
+pasa su `className` el último, ese gana. Y `cva` produce la cadena con las variantes; se le puede pasar
+el `className` del llamante dentro del propio `cva` (`boton({ variant, className })`, que se añade al
+final) o, más claro, se envuelve en `cn`.
+
+<Callout type="cuidado">
+
+`cva` por sí solo **no** fusiona conflictos: `boton({ size: "sm", class: "px-8" })` devuelve
+`"btn bg-blue-600 text-white h-8 px-3 px-8"`, con las dos clases `px-*`. Si el CSS decide a favor de la
+equivocada, tu override se pierde. Con `twMerge(...)` alrededor queda `"... h-8 px-8"`.
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket de DevBoard, empezando por el botón (#1190), que es el más corto:
+
+```tsx
+import { Slot } from "@radix-ui/react-slot";
+import { cva, type VariantProps } from "class-variance-authority";
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+const cn = (...entradas: ClassValue[]) => twMerge(clsx(entradas));
+
+const botonVariants = cva("rounded px-3 py-1 font-medium", {
+  variants: {
+    variant: { default: "bg-blue-600 text-white", danger: "bg-red-600 text-white" },
+  },
+  defaultVariants: { variant: "default" },
+});
+
+type Props = React.ComponentProps<"button"> &
+  VariantProps<typeof botonVariants> & { asChild?: boolean };
+
+export function Boton({ variant, className, asChild = false, ...props }: Props) {
+  const Comp = asChild ? Slot : "button";
+  return <Comp className={cn(botonVariants({ variant }), className)} {...props} />;
+}
+```
+
+1. **Por qué el `px-2` no ganaba.** La cadena era `"… px-3 … px-2"`, pero en el CSS `.px-2` va antes que
+   `.px-3`, y manda la hoja de estilos, no la cadena. Con `cn`, el conflicto se resuelve **antes**: de
+   `"rounded px-3 py-1 bg-blue-600 text-white"` más `"px-2"` sale `"rounded py-1 bg-blue-600 text-white px-2"`.
+   (Y el `undefined` del ticket desaparece: `clsx` descarta los valores falsos.)
+2. **`variant` y `size` dejan de ser ternarios:** son una tabla declarativa que, además, TypeScript conoce
+   gracias a `VariantProps`.
+3. **`asChild`** permite que ese `Boton` sea un enlace sin repetir estilos.
+
+Para el diálogo (#1189), el cambio es de planteamiento. En vez de un `div`, se usa una primitiva (con la
+carrocería de shadcn/ui, que te da `DialogContent`, `DialogTitle`, etc.) y se deja de mantener a mano el
+foco, `Esc`, `role` y `aria-*`:
+
+```tsx
+<Dialog>
+  <DialogTrigger asChild>
+    <Boton variant="danger">Eliminar proyecto</Boton>
+  </DialogTrigger>
+  <DialogContent>
+    <DialogHeader>
+      <DialogTitle>¿Eliminar el proyecto?</DialogTitle>
+      <DialogDescription>Esta acción no se puede deshacer.</DialogDescription>
+    </DialogHeader>
+  </DialogContent>
+</Dialog>
+```
+
+Fíjate en `asChild`: el trigger es **tu** `Boton`, y recibe las props de accesibilidad y los manejadores
+sin que haya un `<button>` dentro de otro. Para que funcione, `Boton` tiene que propagar sus props y su
+`ref` al `<button>` (la condición de la guía de composición).
+
+---
+
+## Práctica: modela las piezas
+
+El runner no tiene Radix, `cva`, `clsx` ni `tailwind-merge`, así que **modelas su comportamiento con
+código propio**: es una simplificación declarada en cada enunciado, y los resultados esperados de los
+tests están comprobados ejecutando las librerías reales. Empieza por el mecanismo de `asChild`:
+
+<Ejercicio id="ui-radix-slot-aschild" />
+
+Ahora lo que la primitiva hace por ti en un diálogo: el foco atrapado, `Esc` y los atributos del trigger.
+
+<Ejercicio id="ui-radix-dialogo-foco" />
+
+Pasa a las variantes: `clsx` y `cva` con los valores por defecto, `null` y las compuestas.
+
+<Ejercicio id="ui-cva-clsx-modelo" />
+
+Y cierra con la pieza que resuelve el ticket: un `twMerge` simplificado con la cobertura asimétrica.
+
+<Ejercicio id="ui-tailwind-merge-modelo" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes decir qué aporta una primitiva como Radix (comportamiento y accesibilidad, sin estilos) y por qué
+un `div` con `onClick` no la sustituye; qué hace `asChild` (renderizar al hijo con las props fusionadas
+en lugar de un elemento propio, y qué se suma, qué se mezcla y qué gana el hijo); y qué significa que
+shadcn/ui sea código que copias a tu repo: control total a cambio de mantenerlo tú. Y del lado de las
+variantes: por qué `clsx` solo une, `cva` declara combinaciones (con `undefined` frente a `null` y
+variantes compuestas), `tailwind-merge` elimina conflictos con una regla que no es simétrica, y por qué
+el orden de la cadena `class` no decide nada en CSS.
+
+Queda una capa más de la interfaz que tampoco se resuelve con clases: el **movimiento** y el **tema**.
+¿Cómo se anima sin marear a quien ha pedido menos movimiento, y cómo se cambia entre claro y oscuro sin
+que la página parpadee al cargar? Es la siguiente lección.

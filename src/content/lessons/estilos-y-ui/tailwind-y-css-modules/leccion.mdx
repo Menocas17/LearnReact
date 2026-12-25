@@ -1,0 +1,328 @@
+## Un aviso sin color y un título que se escapa
+
+Llega este ticket al equipo de la tienda online:
+
+> **#3342 — "Avisos sin color en producción y el modal rompe las tarjetas."** 1) El componente
+> `Aviso` pinta su texto en rojo o verde según una prop. Los avisos verdes se ven bien, pero los rojos
+> salen en negro. 2) Desde que alguien añadió un modal, los títulos de las tarjetas del catálogo
+> tienen otra tipografía. Nadie tocó el CSS de las tarjetas.
+
+Abres los dos sitios. El primero:
+
+```tsx
+function Aviso({ color, children }: { color: "red" | "green"; children: ReactNode }) {
+  return <p className={`text-${color}-600`}>{children}</p>;
+}
+```
+
+El segundo está en una hoja de estilos global:
+
+```css
+/* modal.css */
+.title { font: 700 1.5rem/1.2 serif; }
+
+/* catalogo.css */
+.title { font: 500 1rem/1.4 system-ui; }
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo decide Tailwind qué CSS genera, y por qué `text-${color}-600` no funciona?
+2. ¿Cómo se leen y se componen las utilidades, las variantes (`hover:`, `md:`) y el tema (`@theme`)?
+3. ¿Qué hace un CSS Module para que dos `.title` no se pisen?
+4. ¿Cuándo uso cada uno, y qué queda para el CSS-in-JS?
+
+---
+
+## Trasfondo: dos soluciones a dos problemas distintos
+
+El CSS tradicional tiene dos problemas que crecen con el proyecto. El primero es **ponerle nombre a
+todo**: inventar `.card`, `.card--featured`, `.card__title`... y mantener esas hojas. El segundo es que
+los nombres de clase son **globales**: cualquier hoja puede pisar a cualquier otra, que es justo
+el segundo síntoma del ticket.
+
+**Tailwind** ataca el primero con clases **utilitarias** de una sola responsabilidad (`p-4`, `flex`,
+`bg-brand`) que compones directamente en el marcado. **CSS Modules** ataca el segundo: según su repositorio,
+un CSS Module es un archivo CSS donde todos los nombres de clase (y de animación) son **locales por
+defecto**, y el módulo exporta un objeto que traduce cada nombre local a un nombre global generado. No se
+excluyen: la doc de Next recomienda Tailwind para la mayor parte del estilo y los CSS Modules para el
+estilo propio de un componente cuando las utilidades no bastan, y este mismo proyecto usa Tailwind v4
+(`@import "tailwindcss"` en su `globals.css`).
+
+La imagen que usaremos en toda la lección es un **almacén de etiquetas**. El CSS final es el almacén;
+cada clase es una **etiqueta** pegada a un estante de reglas. Tailwind es un **fabricante a pedido**: lee
+tu código buscando etiquetas, y solo fabrica el producto cuyas etiquetas ve **escritas enteras**. Un
+CSS Module es un **portero de nombres**: a cada etiqueta que escribes en un archivo le pone un
+**código único con el nombre de ese archivo** antes de guardarla, y te da la tabla de traducción. La
+imagen aguanta hasta aquí; donde deje de aguantar lo diremos.
+
+---
+
+## Capa 1: Tailwind lee texto, no código
+
+La doc de Tailwind es explícita: trata todos los archivos como **texto plano** y no intenta
+analizarlos como código. Busca "palabras" que pueden ser clases y, por cada una que corresponde a una
+utilidad que conoce, genera su CSS. Por eso no entiende concatenaciones ni interpolaciones.
+
+```tsx
+// MAL: ni "text-red-600" ni "text-green-600" existen como texto
+<p className={`text-${color}-600`}>
+
+// BIEN: cada clase completa, escrita tal cual
+const colores = { red: "text-red-600", green: "text-green-600" };
+<p className={colores[color]}>
+```
+
+En el ticket, `text-red-600` no aparece escrita en ningún archivo, así que el CSS final no contiene nada con ese nombre.
+Los verdes funcionaban por casualidad: alguien había escrito `text-green-600` completa en otro componente. El generador
+no ejecuta tu programa, así que no ve la prop `color`. Esa es la explicación del primer síntoma. Pongamos a prueba la regla.
+
+<AntesDeSeguir>
+
+Este modelo propio (no es Tailwind) separa un texto en palabras y se queda con las que son clases
+conocidas. ¿Cuáles detecta en `` const c = `text-${color}-600`; const mapa = { red: "text-red-600" }; ``?
+
+<Respuesta>
+
+Solo `text-red-600`: está escrita completa dentro del objeto. De la plantilla salen trozos que no son
+clases. Con el escáner real de Tailwind 4.3.3 pasa lo mismo: de un archivo con la plantilla y un objeto con
+`"text-red-600"` y `"text-blue-600"`, los candidatos incluyen esas dos clases y nada derivado de la plantilla.
+
+</Respuesta>
+</AntesDeSeguir>
+
+<Pregunta id="tw-clase-dinamica" />
+
+<Pregunta id="tw-modelo-escaner" />
+
+La detección automática tiene límites que viene bien conocer: por defecto Tailwind no escanea lo
+que está en tu `.gitignore`, ni `node_modules`, ni archivos binarios ni CSS. Si una librería tuya con
+clases vive en `node_modules`, se registra con la directiva `@source`.
+
+### La clase como unidad: utilidades y valores
+
+Cada utilidad hace una cosa, y su valor sale del **tema** o de un valor arbitrario entre corchetes:
+
+```html
+<button class="bg-brand p-4 flex bg-[#316ff6]">
+```
+
+Compilado con Tailwind 4.3.3 (esto lo ejecuté, no es de memoria), `p-4` es `padding: calc(var(--spacing) * 4)`,
+`bg-brand` es `background-color: var(--color-brand)` y `bg-[#316ff6]` es `background-color: #316ff6`.
+Fíjate en que las utilidades no llevan el valor "a fuego": apuntan a variables del tema.
+
+### Variantes: la condición va delante
+
+Un prefijo con dos puntos es una **variante**: la utilidad solo se aplica cuando se cumple la
+condición. `hover:bg-brand` aplica el fondo al pasar el ratón; `md:flex` lo hace desde cierto ancho; se
+pueden apilar (`md:hover:p-2`, `disabled:hover:bg-sky-500`). Lo que hay detrás es CSS corriente:
+
+```css
+/* lo que genera hover:bg-brand */
+@media (hover: hover) {
+  .hover\:bg-brand:hover { background-color: var(--color-brand); }
+}
+
+/* lo que genera md:flex */
+@media (width >= 48rem) {
+  .md\:flex { display: flex; }
+}
+```
+
+Dos cosas importantes, ambas comprobadas compilando y documentadas en la guía de actualización:
+
+- En la v4, `hover:` solo se aplica si el dispositivo principal admite hover, y para ello se envuelve
+  en `@media (hover: hover)`. En un móvil el estilo no se queda "pegado" tras tocar.
+- Las variantes apiladas se aplican **de izquierda a derecha** (en v3 era de derecha a izquierda). En
+  la salida compilada, `md:hover:underline` envuelve primero en el `@media` del ancho y, dentro, el
+  del hover; `hover:md:underline` al revés.
+
+<Pregunta id="tw-hover-media" />
+
+### Responsive: mobile-first
+
+Los breakpoints por defecto compilan a `sm` = 40rem, `md` = 48rem, `lg` = 64rem, `xl` = 80rem, `2xl` = 96rem
+y se escriben como `@media (width >= …)`. Una clase sin prefijo vale para **todos** los tamaños; un
+prefijo `md:` significa "desde `md` hacia arriba". Se diseña primero para el móvil y se **añaden**
+cambios al crecer. Para limitar por arriba existe `max-md:`, y los valores a medida
+(`min-[500px]:`) también compilan.
+
+<Pregunta id="tw-mobile-first" />
+
+<Callout type="cuidado">
+
+Tailwind v4 cambió bastante respecto a v3: se carga con `@import "tailwindcss"` (ya no con
+`@tailwind base/components/utilities`), el modificador `!` va **al final** de la clase (`bg-red-500!`; el
+antiguo al principio sigue funcionando pero está deprecado), y el color por defecto de los bordes pasó a
+`currentColor`. Si copias un tutorial de v3, comprueba la versión.
+
+</Callout>
+
+---
+
+## Capa 2: el tema con `@theme`
+
+La imagen del almacén se extiende: el **tema** es el catálogo de materiales con los que el fabricante
+puede hacer productos. En v4 el tema se escribe en **CSS**, con la directiva `@theme`: variables
+especiales cuyo nombre decide qué utilidades existen.
+
+```css
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #3b5bdb;
+  --breakpoint-3xl: 120rem;
+}
+```
+
+El prefijo de cada variable es un **espacio de nombres** (`--color-*` crea `bg-*`, `text-*`...,
+`--breakpoint-*` crea variantes como `3xl:`, `--spacing-*`, `--radius-*`...). Al compilarlo,
+`bg-brand` existe y `3xl:grid-cols-6` compila a `@media (width >= 120rem)`. Tres matices que aparecen
+en la doc y que comprobé compilando:
+
+- **Solo se emiten las variables usadas.** Con `--color-unused` declarado y sin usar, no aparece en el
+  CSS final (`@theme static` fuerza a generarlas todas).
+- **`@theme` frente a `:root`**: usa `@theme` cuando el token deba generar utilidades y `:root` para
+  variables normales sin utilidad asociada.
+- **`@theme inline`** cuando un token apunta a otra variable: la utilidad usa el valor tal cual
+  (`var(--bg)`) en lugar de pasar por la variable del tema. Es lo que hace este proyecto en `globals.css`,
+  donde `--color-card: var(--card)` conecta las clases con las variables del modo claro y oscuro.
+
+<Pregunta id="tw-theme-solo-usadas" />
+
+<Pregunta id="tw-theme-inline" />
+
+Un tema propio también puede sustituir al de fábrica. Con `--color-*: initial;` dentro de `@theme`
+se vacía todo el espacio de colores y solo existen los tuyos.
+
+<Pregunta id="tw-namespace-initial" />
+
+<Profundiza titulo="Los tokens del design system y el tema de Tailwind">
+
+En la lección anterior viste los tokens como propiedades personalizadas. `@theme` es la misma idea con una
+vuelta más: cada token declarado en el espacio de nombres adecuado se convierte a la vez en **variable CSS**
+y en **clase**. Por eso `bg-brand` y `style={{ background: "var(--color-brand)" }}` dan el mismo
+color, y por eso el modo oscuro suele resolverse redefiniendo variables en un selector o en una media query en
+lugar de duplicar clases (de eso trata una lección posterior del módulo).
+
+</Profundiza>
+
+---
+
+## Capa 3: CSS Modules, el portero de nombres
+
+Vuelve al segundo síntoma. `.title` en dos hojas globales es la misma etiqueta; la última cargada gana
+en cada propiedad. Un CSS Module cambia la regla del juego: el archivo se llama `algo.module.css`, se
+importa como un objeto y cada clase local se convierte en un nombre único.
+
+```css
+/* card.module.css */
+.title { font-weight: 700; }
+```
+
+```tsx
+import styles from "./card.module.css";
+
+export function Card() {
+  return <h2 className={styles.title}>…</h2>;
+}
+```
+
+La doc de Next lo resume: los CSS Modules acotan el ámbito localmente generando nombres de clase únicos,
+para usar la misma clase en distintos archivos sin colisiones. Para ver con tus ojos qué pasa, pasé este mismo
+tipo de archivos por el plugin `postcss-modules`: `.title` de `card.module.css` y `.title` de `modal.module.css` reciben nombres
+distintos (con el formato que configuré yo, `card-module__title___X8Lvk`; el formato real depende de la herramienta
+que compile, no hay que memorizarlo) y cada módulo exporta su tabla, por ejemplo `{ "title": "card-module__title___X8Lvk" }`.
+
+<Pregunta id="cm-nombres-locales" />
+
+Algunas reglas de uso, todas comprobadas con ese plugin:
+
+- **Los selectores se reescriben, el resto no.** `h2 { margin: 0 }` queda igual; `.card:hover` se
+  convierte en `.<local>:hover`; `.card .title` cambia las dos clases; también se acotan los nombres de
+  animación de `@keyframes`.
+- **`:global(.dark)`** deja esa clase sin renombrar, para engancharte a una clase del DOM que no sale del módulo.
+- **`composes: base from "./base.module.css"`** hace que `styles.primary` exporte *dos* nombres (el propio y el de `base`).
+- **Nombres con guion**: `.card-title` se importa como `styles["card-title"]`, no como `styles.cardTitle` (con el
+  mapeo por defecto del plugin; algunas herramientas permiten otra convención).
+
+<Pregunta id="cm-global" />
+
+Dos precauciones de la doc de Next: el orden del CSS depende del **orden en que importas**
+los estilos, así que conviene no depender de que una hoja gane a otra; y mantener un nombre coherente
+(`<nombre>.module.css`) junto al componente.
+
+### Tipos: `styles` no es `any`
+
+TypeScript no sabe qué es un `.module.css`: Next incluye una declaración
+global equivalente a `declare module "*.module.css" { const classes: { readonly [key: string]: string }; export default classes }`.
+Con esa firma, `styles.card` se lee como `string` y no se puede asignar; y con
+`noUncheckedIndexedAccess`, `styles.card` pasa a ser `string | undefined` (porque es una firma de
+índice, no una propiedad conocida). El ejercicio de tipos lo comprueba con el compilador.
+
+### ¿Y el CSS-in-JS?
+
+Librerías como styled-components escriben el CSS dentro de JavaScript. En el App Router, la doc de Next
+las admite en **Client Components** y exige un **registro de estilos** que recoja las reglas durante el render y
+las inyecte con `useServerInsertedHTML`; además avisa de que usar CSS-in-JS con Server Components y
+streaming exige que los autores de la librería soporten el React actual. No hay "ganador" universal, pero
+con Server Components el CSS estático (Tailwind, CSS Modules) no necesita ese registro.
+
+<Pregunta id="cm-css-in-js" />
+
+<Pregunta id="cm-regex-ingenuo" />
+
+<Callout type="clave">
+
+Tailwind y los CSS Modules comparten una idea: **el CSS lo decide el build, no el runtime**. Tailwind
+lee tu texto y fabrica solo lo que ve escrito; un CSS Module renombra tus clases antes de que
+lleguen al navegador. En ambos, un nombre construido en tiempo de ejecución es un nombre que el build
+no pudo ver. La diferencia: Tailwind te da un vocabulario compartido (el tema); un CSS Module te da un
+ámbito propio.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+1. **El aviso sin color.** `text-${color}-600` no se podía detectar: se escribe un mapa
+   `{ red: "text-red-600", green: "text-green-600" }` con las clases completas (el ejercicio `badgeClass`
+   lo hace y comprueba que cada clase aparece entera como texto).
+2. **El título que se escapa.** Los dos `.title` globales compiten. Pasar el CSS del modal (y el de las
+   tarjetas) a `modal.module.css` y `card.module.css` los acota: cada archivo exporta su propio nombre y
+   dejan de verse. Si hacía falta tocar algo del exterior (el tema oscuro, por ejemplo), `:global(.dark)`
+   es la salida controlada.
+3. **Cuál usar.** Para el estilo de cada pantalla, las utilidades con el tema compartido; para
+   piezas con CSS propio que las utilidades no expresan bien (una animación, un selector complejo),
+   un CSS Module junto al componente.
+
+## Práctica
+
+Los ejercicios modelan el comportamiento con **código propio**, porque Tailwind y un compilador de CSS Modules
+no están disponibles en el entorno de pruebas; cada enunciado declara qué simplifica.
+
+Empieza por el generador: de clases a CSS, con tema y variantes.
+
+<Ejercicio id="tw-mini-generador" />
+
+Ahora el ticket del aviso: clases completas que el escáner pueda ver.
+
+<Ejercicio id="tw-clases-completas" />
+
+Escribe tu propio portero de nombres para CSS Modules (cuidado con las URLs).
+
+<Ejercicio id="cm-scope-css" />
+
+Cierra con tipos: la declaración del módulo y un conjunto cerrado de variantes.
+
+<Ejercicio id="cm-tipos-variantes" />
+
+## Lo que ahora puedes explicar
+
+Sabes que Tailwind lee tu código como texto y solo genera lo que ve escrito entero, por qué
+las clases dinámicas fallan y cómo se arreglan, cómo se leen las variantes y los breakpoints
+(mobile-first) y cómo `@theme` convierte tokens en variables y utilidades. Sabes también que un CSS
+Module renombra las clases locales a nombres únicos y exporta la tabla, qué hace `:global` y cómo
+tipar `styles`. En la siguiente lección verás cómo se combinan estas piezas para construir variantes
+de componentes sin pelear con la cascada.

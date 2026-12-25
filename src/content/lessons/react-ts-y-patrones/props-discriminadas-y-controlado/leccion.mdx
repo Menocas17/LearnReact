@@ -1,0 +1,343 @@
+## Un ticket con tres síntomas
+
+Revisando el PR del carrito de compras, QA abre un único ticket con tres capturas:
+
+> **#1187 — "Carrito: el campo de cantidad no deja escribir, y otros fallos de la misma librería."**
+>
+> 1. En el carrito, el campo de cantidad está bloqueado: pulsas teclas y no pasa nada. En la consola
+>    hay un aviso de React sobre un campo "de solo lectura".
+> 2. En la ficha de producto, que carga la cantidad guardada desde la API, la consola avisa de que
+>    "un input no controlado pasa a controlado".
+> 3. El toast de "Guardado" mostró un botón "Reintentar" que no hace nada.
+
+Los tres vienen de la misma raíz: componentes que declaran todas sus props como opcionales y dejan
+que cualquier combinación compile. El `QuantityField` de la librería se escribió así:
+
+```tsx
+type QuantityFieldProps = {
+  value?: number;
+  defaultValue?: number;
+  onChange?: (n: number) => void;
+};
+```
+
+`<QuantityField value={cart.qty} />` compila (sin `onChange`, así que es un campo de solo lectura),
+`<QuantityField value={cart.qty} defaultValue={1} />` también, y `value={undefined}` mientras llegan los
+datos, también. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué significa que un componente sea **controlado** y por qué `value` sin `onChange` lo congela?
+2. ¿Qué es un cambio de modo (no controlado a controlado) y cómo se evita?
+3. ¿Cómo haces que **tus** componentes acepten `value` o `defaultValue`, como hace un `input`?
+4. ¿Cómo tipas las props para que las combinaciones inválidas ni siquiera compilen?
+
+---
+
+## Por qué los componentes tienen "modos"
+
+Un `<input>` de HTML guarda su propio valor: lo que escribes vive en el DOM. React lo permite
+(`<input />` es **no controlado**; con `defaultValue` solo fijas el valor inicial), pero también ofrece
+lo contrario: si pasas `value`, React **fuerza** que el input muestre siempre ese valor, y lo que escribas
+solo cambia si tu código actualiza ese `value`. La documentación de React usa estas palabras también para
+tus componentes: un componente es **controlado** cuando la información importante de su interior viene de
+las props, y no controlado cuando la guarda en su estado local. Como apunta la propia documentación,
+"controlado" y "no controlado" no son términos estrictamente técnicos: la mayoría de los componentes mezclan
+las dos cosas.
+
+Lo que sí es estricto es el contrato del `<input>`: no puede ser ambas cosas a la vez, y tampoco puede
+cambiar de una a otra durante su vida. Esa regla es el origen de buena parte de los avisos de la consola.
+
+En TypeScript, el problema es de otra naturaleza pero rima: un componente con dos modos acaba con un conjunto
+de props en el que unas combinaciones tienen sentido y otras no. La herramienta es la **unión discriminada**,
+que ya conoces del módulo de TypeScript: un tipo por cada situación, y una propiedad con un valor literal
+(el discriminante) que dice en cuál estás. Aplicada a las props de un componente, el compilador deja de
+aceptar "lo que quepa" y solo acepta las combinaciones que has diseñado.
+
+## El aparato con selector de modo
+
+Usaremos una sola imagen. Un componente es **un aparato con un selector de modo** (de esos que traen
+una rueda con las posiciones "auto" y "manual"). Cada posición del selector deja unos mandos conectados
+y otros desconectados. Un tipo de props plano es un aparato con **todos los mandos siempre cableados**:
+pulsas dos que se contradicen y nadie te lo impide.
+
+- Con **props discriminadas**, el selector es el discriminante y el tipo decide qué mandos existen en
+  cada posición.
+- Con **controlado / no controlado**, el selector responde a "¿quién lleva la cuenta?": en modo
+  autónomo el aparato recuerda su propio valor; en modo mando a distancia, el padre lo dicta, y el aparato
+  solo avisa de lo que el usuario intenta.
+
+La imagen tiene un límite honesto: en un aparato real el selector es una pieza física. En un componente de
+React, el "selector" de controlado es **implícito** (la presencia de `value`), y por eso conviene que el tipo
+lo haga explícito.
+
+---
+
+## Capa 1: props discriminadas
+
+### El problema: todos los mandos cableados
+
+```tsx
+type ToastProps = {
+  tone: "info" | "success" | "error";
+  message: string;
+  onRetry?: () => void;
+};
+```
+
+`<Toast tone="success" message="Guardado" onRetry={reintentar} />` compila. El compilador valida cada
+propiedad por su cuenta; no sabe que `onRetry` solo tiene sentido con `tone="error"`.
+
+<Pregunta id="rtp-props-planas-compilan" />
+
+### La unión: un tipo por situación
+
+```tsx
+type ToastProps =
+  | { tone: "info"; message: string }
+  | { tone: "success"; message: string; onUndo?: () => void }
+  | { tone: "error"; message: string; onRetry: () => void };
+```
+
+Cuando todos los miembros de una unión comparten una propiedad con tipos literales, TypeScript la trata como
+discriminante: comprobar `props.tone === "error"` dentro del componente estrecha `props` al tercer miembro
+y `props.onRetry` pasa a ser una función segura de llamar. Fuera, el compilador ahora rechaza
+`<Toast tone="error" message="x" />` (falta `onRetry`) y también `<Toast tone="success" ... onRetry={f} />`
+cuando el objeto es un literal escrito en el propio JSX.
+
+### Desestructurar y `?: never`
+
+Los componentes casi siempre desestructuran las props en la firma. Con una unión, eso tiene una trampa:
+
+<AntesDeSeguir>
+
+Con la unión de arriba, escribes `function Toast({ tone, message, onRetry }: ToastProps)`. ¿Compila?
+
+<Respuesta>
+
+No: error `TS2339`, `onRetry` no existe en el tipo `ToastProps`. Desestructurar lee propiedades de la unión
+completa, y la variante `info` no declara `onRetry`. Desde TypeScript 4.6, desestructurar una unión
+discriminada en una constante o en un parámetro que nunca se reasigna permite además estrechar las demás
+variables al comprobar el discriminante, pero para eso la propiedad tiene que existir en todos los miembros.
+
+La solución es declararla como imposible en los miembros que no la usan:
+
+```ts
+| { tone: "info"; message: string; onRetry?: never }
+```
+
+Con `onRetry?: never`, su tipo es `undefined` en esa variante y `(() => void) | undefined` en la unión; tras
+`if (tone === "error")` ya es `() => void`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtp-desestructurar-union" />
+
+`?: never` tiene un segundo efecto, menos visible. La comprobación de propiedades sobrantes solo se aplica a
+**literales de objeto frescos**: si el objeto llega por una variable, una propiedad de más pasa desapercibida.
+Con `onRetry?: never`, esa propiedad deja de ser inocua y el compilador la rechaza también por una variable.
+
+<Pregunta id="rtp-variable-no-fresca" />
+
+<Callout type="clave">
+
+Una unión discriminada de props se escribe con tres ingredientes: un discriminante literal (`tone`), las
+propiedades propias de cada variante y `?: never` para las propiedades que **no** pertenecen a esa variante.
+Así se pueden desestructurar, y se rechazan también los objetos que no son literales.
+
+</Callout>
+
+### Envolver un componente: `Omit` rompe la unión
+
+Los componentes de una librería se envuelven unos a otros: `FancyButton` fija el `className` y expone
+"las props de `Button` menos `className`". El reflejo es `Omit<ButtonProps, "className">`, y con una unión
+falla de una manera difícil de ver:
+
+<AntesDeSeguir>
+
+¿Qué claves tiene `keyof ({ a: 1; b: 1 } | { a: 1; c: 1 })`?
+
+<Respuesta>
+
+Solo `"a"`: `keyof` de una unión es lo que **todos** los miembros tienen en común (una propiedad sobre la unión
+solo se puede leer con seguridad si está en todos). `Omit<T, K>` se define en la librería de TypeScript como
+`Pick<T, Exclude<keyof T, K>>`, así que sobre una unión solo conserva las claves comunes: `b` y `c`, y con ellas
+la discriminación, desaparecen.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rtp-omit-colapsa-union" />
+
+La solución usa un **tipo condicional distributivo**: cuando un tipo condicional actúa sobre un parámetro de
+tipo desnudo y recibe una unión, se aplica a cada miembro por separado.
+
+```ts
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+```
+
+Lo practicarás en un ejercicio. Antes, el primero, que es el toast del ticket:
+
+<Ejercicio id="rtp-toast-props-discriminadas" />
+
+<Ejercicio id="rtp-distributive-omit" />
+
+### Los tipos no existen en ejecución
+
+Una advertencia que evita confusiones: todo lo anterior vive en el compilador. Si un `Toast` recibe un objeto de
+una API (`JSON.parse`, `fetch`), el compilador no ha visto esos datos y nada impide que falte `onRetry`. Las
+uniones protegen el código que escribes tú; los datos externos se validan en ejecución, como viste con Zod.
+
+<Pregunta id="rtp-tipos-no-existen" />
+
+---
+
+## Capa 2: quién lleva la cuenta
+
+### Controlado, no controlado y los dos avisos de la consola
+
+Volvamos a los síntomas 1 y 2 del ticket. Ambos son contratos del `<input>` de React:
+
+- `<input value="Pérez" />` sin `onChange` es un campo controlado que nadie puede actualizar. React lo avisa
+  como "campo de solo lectura" y tampoco deja escribir. Si querías un valor inicial editable, es `defaultValue`;
+  si querías de verdad que no se editara, `readOnly`.
+- `value={undefined}` hace el input **no controlado**; cuando llega una cadena pasa a controlado, y React
+  avisa de ese cambio de modo. La documentación pide que un `value` sea siempre una cadena durante toda su
+  vida: inicializa el estado con `""` o usa `value={dato ?? ""}`. En los checkboxes, `checked` debe ser siempre un
+  booleano (y su valor inicial no controlado es `defaultChecked`, no `defaultValue`).
+
+<Pregunta id="rtp-value-sin-onchange" />
+
+<Pregunta id="rtp-value-undefined-pasa-a-controlado" />
+
+Hay un tercer sitio donde se cuela el mismo contrato. `defaultValue` solo se lee **al montar** el input:
+
+<Pregunta id="rtp-default-value-solo-al-montar" />
+
+Cuando de verdad quieres que un campo no controlado empiece de cero con otro valor inicial, el mecanismo
+de React es la `key`: React usa la `key` como parte de la posición del componente en el árbol, y si cambia, lo
+trata como otro componente y lo recrea con su estado inicial. La propia documentación de `useState` recomienda
+pasar una `key` distinta para reiniciar el estado de un árbol de componentes.
+
+### El patrón value / defaultValue / onChange en tus componentes
+
+Un buen componente de librería imita al `<input>`: acepta `value` y `onChange` (controlado) o `defaultValue`
+(no controlado), y `onChange` opcional también en el segundo modo para enterarse de lo que ocurre.
+Hay tres errores típicos al escribirlo:
+
+1. **Copiar la prop en el estado** (`useState(props.value)`). El argumento de `useState` se ignora después del
+   primer render, así que el componente deja de seguir al padre. Tienes dos fuentes de verdad.
+2. **Decidir el modo con un valor "falsy"** (`if (value)`): `0` y `""` son valores controlados legítimos. El
+   test correcto es `value !== undefined`.
+3. **Llamar a `onChange` solo en un modo**: el padre de un componente no controlado también quiere enterarse.
+
+<Pregunta id="rtp-copiar-prop-en-estado" />
+
+La lógica correcta es pequeña y se repite en todos los componentes de la librería, así que se extrae a un hook:
+
+```ts
+export function useControllableState<T>({ value, defaultValue, onChange }: Options<T>) {
+  const [inner, setInner] = useState(defaultValue);
+  const isControlled = value !== undefined;
+  const current = isControlled ? value : inner;
+
+  function set(next: T) {
+    if (Object.is(next, current)) return;
+    if (!isControlled) setInner(next);
+    onChange?.(next);
+  }
+
+  return [current, set] as const;
+}
+```
+
+Léelo con la metáfora del selector: el selector es `isControlled`. En modo mando a distancia, `set` no
+toca nada: solo avisa al padre y el valor mostrado cambia **cuando el padre cambia `value`**. En modo
+autónomo guarda el valor y avisa. Siempre se llama a `useState`, aunque no se use: los hooks no pueden ser
+condicionales. Las librerías reales (Radix, por ejemplo, tiene su propio `useControllableState`) añaden casos
+que aquí hemos dejado fuera: avisar si el modo cambia durante la vida del componente y aceptar funciones
+actualizadoras.
+
+Sigue esta simulación con papel y lápiz antes de responder:
+
+<Pregunta id="rtp-simulacion-controlado" />
+
+### Hacer explícito el selector: props discriminadas otra vez
+
+Este hook resuelve el comportamiento, pero el tipo de props de `QuantityField` sigue permitiendo los usos del
+ticket. Las dos mitades de la lección se juntan aquí:
+
+```tsx
+type Controlado = { value: number; onChange: (n: number) => void; defaultValue?: never };
+type NoControlado = { value?: never; defaultValue?: number; onChange?: (n: number) => void };
+type QuantityFieldProps = Controlado | NoControlado;
+```
+
+Ahora `<QuantityField value={5} />` (sin `onChange`) y `<QuantityField value={5} defaultValue={1} onChange={f} />`
+son errores de compilación. Aquí el "discriminante" no es una propiedad con un literal, sino la presencia o
+ausencia de `value` y `defaultValue`: es el mismo mecanismo, con `undefined` como valor distintivo.
+
+<Pregunta id="rtp-control-never-rechazada" />
+
+Y un límite que conviene conocer: si `value` tiene el tipo `number | undefined` (por ejemplo, un dato de una API
+sin cargar) y pasas también `onChange`, el código **compila**. TypeScript descompone el objeto de props en las
+combinaciones posibles y cada una encaja en alguna variante. El tipo no te salva del `undefined` que llega
+de los datos; hay que resolverlo donde nace (`value={dato ?? 0}`, o no renderizar el campo hasta tener el dato).
+Esa es, de hecho, la raíz del síntoma 2.
+
+<Callout type="cuidado">
+
+En `useControllableState`, `undefined` significa "no controlado". Por eso un valor controlado no puede ser
+legítimamente `undefined` (usa `null` para "sin valor", y tipa `T` en consecuencia). Y como el modo se decide
+en cada render, un `value` que a veces es `undefined` hace que el componente cambie de modo a mitad de vida.
+
+</Callout>
+
+<Ejercicio id="rtp-use-controllable-state" />
+
+<Ejercicio id="rtp-quantity-field" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1187.
+
+1. **Controlado y `value` sin `onChange`.** Controlado es que el valor viene de las props; React fuerza
+   que el input muestre `value`, y solo cambia si el padre lo actualiza. Sin `onChange`, nadie puede hacerlo:
+   el carrito pasaba `value={cart.qty}` y el campo quedó de solo lectura.
+2. **El cambio de modo.** En la ficha, `value` era `undefined` mientras cargaba la API y una cadena después:
+   el input pasaba de no controlado a controlado. Se evita con un valor siempre definido (`?? ""`,
+   o un valor inicial en el estado).
+3. **Un componente con los dos modos.** `QuantityField` pasa a apoyarse en `useControllableState`: lo que ve
+   el usuario viene del hook, y el padre decide si manda (con `value` y `onChange`) o solo observa.
+4. **Tipos sin combinaciones imposibles.** Las props de `QuantityField` son la unión `Controlado | NoControlado`
+   y las de `Toast`, una unión por `tone` con `?: never`. El toast de "Guardado" ya no puede llevar
+   `onRetry`; el compilador lo rechaza en la revisión del PR en lugar de descubrirse en producción.
+
+---
+
+## Práctica
+
+Los cuatro ejercicios se pueden hacer en cualquier orden y repartirse entre las dos mitades de la lección:
+dos de tipos (comprobados con el compilador real, con tipos mínimos propios porque el sandbox no incluye
+`@types/react`) y dos de comportamiento (con React real): el hook y el componente del ticket.
+
+Cuando termines, repasa los enlaces de las fuentes: la página del `<input>` de la documentación de React
+resume todos los avisos de la consola de esta lección.
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decir por qué un componente con muchas props opcionales es un aparato con todos los mandos
+cableados, cómo una unión discriminada (con `?: never` y un `Omit` distributivo) deja solo las combinaciones
+válidas, y que esa protección vive en el compilador, no en los datos que llegan en ejecución. También puedes
+explicar quién lleva la cuenta en un componente: cuándo es controlado, por qué `value` sin `onChange`
+congela un campo, por qué `defaultValue` solo se lee al montar y qué hace la `key`, y cómo escribir un
+`useControllableState` que sirva a ambos modos.
+
+Queda una pieza: hasta ahora el estado compartido ha ido por props. Cuando varios componentes tienen que
+cooperar sin pasarse todo por props (las pestañas y su contenido, un menú y sus elementos), entra el
+contexto, y con él los **compound components** y los componentes **headless**: es la siguiente lección.

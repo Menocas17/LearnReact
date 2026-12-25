@@ -1,0 +1,360 @@
+## Un spinner que tapa la pantalla y una ficha que no carga
+
+Esta semana llega a DevBoard el ticket #1388:
+
+> **#1388 — "La ficha de proyecto no hay quien la use".** (1) Al pasar de un proyecto a otro, toda la
+> pantalla (menú, cabecera, todo) desaparece detrás de un spinner enorme y luego vuelve. (2) Probé a
+> migrar la carga de datos a `use` y ahora la ficha se queda en "Cargando..." para siempre; la pestaña
+> de red se llena de peticiones iguales y el portátil se pone a rugir.
+
+El código del segundo síntoma es este:
+
+```tsx
+function Ficha({ id }: { id: string }) {
+  const proyecto = use(fetch(`/api/proyectos/${id}`).then((r) => r.json()));
+  return <h1>{proyecto.nombre}</h1>;
+}
+```
+
+Y el layout, con un único `Suspense` en la raíz:
+
+```tsx
+<Suspense fallback={<SpinnerDePantallaCompleta />}>
+  <Menu />
+  <Cabecera />
+  <Ficha id={id} />
+</Suspense>
+```
+
+React no se ha roto: los dos síntomas salen de entender qué significa que un componente *suspenda*. La
+lección responde cuatro preguntas:
+
+1. ¿Qué es suspender y qué límite muestra su fallback?
+2. ¿Cómo se reparten los límites para que solo "parpadee" lo necesario?
+3. ¿Por qué `use(fetch(...).then(...))` no termina nunca y qué es una promesa estable?
+4. ¿Dónde se manejan los errores de una promesa que se rechaza, y qué más puede leer `use`?
+
+---
+
+## Un poco de historia
+
+Antes de `use` ya existía Suspense. El CHANGELOG de React registra que la versión 16.6.0 (23 de octubre de
+2018) añadió `React.lazy()` para cargar componentes por trozos y renombró `unstable_Placeholder` a
+`Suspense`. Durante años su uso oficial fue ese: esperar *código* que se carga bajo demanda. Esperar
+*datos* quedó en manos de librerías y frameworks compatibles con Suspense. React 19 (5 de diciembre de
+2024) añadió la API `use`, que lee una promesa (o un contexto) durante el render y suspende mientras la
+promesa está pendiente. Por eso esta lección trata de las dos cosas a la vez: `Suspense` es el *dónde se
+espera* y `use` es una de las formas de *pedir que se espere*.
+
+## Una persiana con cartel
+
+Para toda la lección usaremos una sola imagen: **un centro comercial con persianas**.
+
+- Cada **límite `Suspense`** es una persiana con un cartel. El cartel es su `fallback`.
+- Un **componente que suspende** es un local que todavía no está listo para abrir.
+- Cuando un local no está listo, baja **la persiana más cercana por encima de él** y se ve su cartel. Esa
+  persiana tapa **todo lo que hay detrás**, no solo el local que falla.
+- Los locales que están fuera de esa persiana siguen abiertos.
+
+La imagen deja de servir en un punto que veremos más adelante (qué pasa con un local que ya estaba abierto);
+cuando llegue, la corregiremos.
+
+Aplicado al ticket: el síntoma (1) es una sola persiana gigante en la raíz del centro comercial. Cualquier
+local que no esté listo baja *esa* persiana y tapa todo.
+
+<AntesDeSeguir>
+
+Una página tiene `<h1>Proyecto</h1>` y, dentro de un `Suspense` externo, un `Resumen` normal y un segundo
+`Suspense` interno con una `Actividad` que lee una promesa pendiente. ¿Qué se ve mientras tanto? ¿Y si no
+hubiera `Suspense` interno?
+
+<Respuesta>
+
+Con el límite interno se ve el `<h1>`, el `Resumen` y el cartel de la `Actividad`: baja la persiana más
+cercana a quien suspende. Sin él, `Resumen` y `Actividad` comparten persiana y se tapan juntos con el
+cartel externo; el `<h1>`, que está fuera de cualquier límite, queda a la vista. Lo comprobamos ejecutando
+React 19.3 con un DOM simulado.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="susp-limite-mas-cercano" />
+
+### Lo que hay detrás de una persiana se abre a la vez
+
+Un límite trata a sus hijos como una unidad. La documentación lo llama *revealing content together at
+once*: mientras cualquiera de ellos suspende se ve el cartel, y cuando todo está listo se revela todo junto.
+Si un compañero tarda y otro no, el rápido no se adelanta salvo que tenga su propia persiana. Es una decisión
+de diseño, no una limitación: la guía oficial recomienda que los límites no sean más granulares que la
+secuencia de carga que quieres que viva el usuario, y que consultes dónde han puesto los estados de carga los
+diseñadores.
+
+<Pregunta id="susp-hermanos-aparecen-juntos" />
+
+<Callout type="clave">
+
+Un componente que suspende hace que se vea el `fallback` del límite `Suspense` más cercano por encima de él,
+en lugar de **todos** los hijos de ese límite. Más límites, más trozos que cargan y aparecen por separado.
+
+</Callout>
+
+<Profundiza titulo="¿Y si el propio cartel tarda en estar listo?">
+
+El `fallback` es también un trozo de árbol que React renderiza. Si el `fallback` suspende, activa el
+límite `Suspense` padre (la documentación lo dice expresamente). Lo comprobamos con React 19.3: con un
+`Suspense` dentro de otro, cuyo fallback interno lee una promesa pendiente, se ve el fallback del externo.
+Por eso conviene que un fallback sea ligero: un esqueleto o un texto, no otra carga.
+
+</Profundiza>
+
+---
+
+## Qué hace que un límite entre en acción
+
+No cualquier espera activa un límite. La referencia de `Suspense` enumera lo que sí lo hace; para nuestro
+caso, dos cosas: cargar código con `lazy` y leer una promesa con `use` (directamente o a través de un
+framework compatible con Suspense). Y avisa de lo contrario: **Suspense no detecta datos que se piden en un
+efecto o en un manejador de eventos**.
+
+Esto último es el motivo de que migrar a `use` cambie la historia: un `useEffect` que hace `fetch` y guarda
+el resultado con `setState` le dice a React "renderiza lo que tengas, ya te avisaré"; `use` le dice "no
+puedo renderizar todavía, espérame".
+
+<Pregunta id="susp-que-activa-un-limite" />
+
+---
+
+## Leer una promesa con `use`
+
+`use` recibe una promesa y devuelve su valor ya resuelto:
+
+```tsx
+function Albums({ albumsPromise }) {
+  const albums = use(albumsPromise); // el valor, no la promesa
+  return <ul>{albums.map((a) => <li key={a.id}>{a.title}</li>)}</ul>;
+}
+```
+
+Si la promesa está pendiente, el componente **suspende**: React interrumpe ese render y muestra el fallback
+del límite más cercano. Cuando la promesa se asienta, React vuelve a intentar el render. Si está rechazada,
+el motivo se lanza durante el render y lo recoge un error boundary (más abajo).
+
+Dos detalles de la documentación que conviene fijar desde ya. Primero, a pesar del nombre, `use` **no es un
+Hook**: puede llamarse dentro de condicionales y bucles. Segundo, solo puede llamarse desde un componente o
+un Hook.
+
+### El detalle que rompe el ticket: la promesa tiene que ser la misma
+
+Aquí está el segundo síntoma. La documentación de `use` dice que las promesas deben estar **cacheadas**: la
+misma instancia entre renders. Y explica por qué: React no conserva el estado de un render que suspendió
+antes de montarse; cuando la promesa se resuelve, **vuelve a ejecutar el componente desde cero**. Si ese
+render crea una promesa nueva, vuelve a suspender, y así indefinidamente.
+
+La documentación lista formas de crear una promesa nueva sin querer: llamar a `fetch` directamente en el
+render, llamar a una función `async` sin caché, o añadir `.then` (que siempre devuelve una promesa nueva
+aunque la original esté cacheada). Eso es lo que hace el código del ticket.
+
+<AntesDeSeguir>
+
+Una caché devuelve la misma promesa para el mismo `id`. ¿Qué valen `cargar(1) === cargar(1)` y
+`cargar(1).then((p) => p) === cargar(1)`?
+
+<Respuesta>
+
+La primera es `true` y la segunda `false`: `.then` crea siempre otra promesa. Para `use` esa es otra
+instancia, aunque lleve el mismo dato.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="use-identidad-de-promesas" />
+
+Para ver el mecanismo sin React por medio, la siguiente pregunta es una simulación: un "límite" que reintenta
+cuando la promesa lanzada se resuelve, y dos componentes, uno que crea la promesa en su cuerpo y otro que la
+guarda. Es un modelo del mecanismo, no React.
+
+<Pregunta id="use-simulacion-reintentos" />
+
+Ahora con React de verdad. El ticket con una promesa que se resuelve en milisegundos:
+
+<Pregunta id="use-promesa-nueva-en-cada-render" />
+
+<Callout type="cuidado">
+
+Con una promesa nueva por render no hay error ni aviso evidente: la pantalla se queda en el fallback y el
+componente se ejecuta una y otra vez. Cuando una carga "no termina" y la red se llena de peticiones
+repetidas, sospecha primero de la identidad de la promesa.
+
+</Callout>
+
+### Dónde crear la promesa
+
+Si crear la promesa dentro del componente que suspende no sirve, ¿dónde? La documentación lo resume: de una
+caché, de un framework compatible con Suspense, o creada **antes de renderizar**: en un manejador de eventos,
+en el loader de una ruta o en un Server Component, y pasada como prop.
+
+Una tentación es guardarla en `useState` del mismo componente que la lee. Funciona en un componente que
+ya esté montado (por ejemplo, el padre), pero no en el que suspende: ese estado no existe todavía cuando el componente
+suspende por primera vez.
+
+<Pregunta id="use-promesa-en-estado-del-que-suspende" />
+
+<Profundiza titulo="Qué pasa con una promesa que ya estaba resuelta">
+
+Cuando `use` recibe de nuevo una promesa que React ya ha visto resolverse, lee su valor **sin suspender**
+(la documentación lo dice en el ejemplo de la caché: lee el valor ya resuelto de forma síncrona). Eso es lo
+que permite volver a un proyecto ya cargado sin ver el fallback, como harás en uno de los ejercicios. Cuántas
+veces se ejecuta el cuerpo del componente durante una suspensión es un detalle interno que puede variar: no
+lo uses en tus razonamientos.
+
+</Profundiza>
+
+---
+
+## Cuando la promesa falla
+
+Suspense solo gestiona la **espera**. Si la promesa se rechaza, `use` lanza el motivo durante el render y
+ese error sube al error boundary más cercano, igual que cualquier otro error de render. Por eso el patrón
+completo es un error boundary por fuera y un `Suspense` por dentro:
+
+```tsx
+<ErrorBoundary fallback={<p>No se pudo cargar</p>}>
+  <Suspense fallback={<Cargando />}>
+    <Ficha promesa={promesa} />
+  </Suspense>
+</ErrorBoundary>
+```
+
+<Pregunta id="use-promesa-rechazada" />
+
+Y de aquí sale una regla importante de la documentación: **`use` no se puede llamar dentro de un `try/catch`**.
+La razón es mecánica. Para suspender, `use` lanza internamente una excepción especial; un `catch` la captura,
+el componente devuelve su propio resultado y React no se entera de que debía esperar.
+
+<AntesDeSeguir>
+
+Un componente envuelve `use(promesa)` en un `try` y devuelve «No se pudo cargar» en el `catch`. La promesa
+está pendiente y se resolverá bien. ¿Qué ve el usuario?
+
+<Respuesta>
+
+«No se pudo cargar», desde el primer render, y no cambia al resolverse la promesa. Es lo que mide React 19.3
+y lo que avisa el propio mensaje de la excepción interna: hay que relanzarla o sacar `use` del `try`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="use-dentro-de-try-catch" />
+
+---
+
+## La persiana de un local que ya estaba abierto
+
+Ahora corregimos la imagen. Un local que **nunca llegó a abrir** no tiene mobiliario que conservar: por eso
+React no guarda el estado de un componente que suspende antes de montarse. Pero un local **que ya estaba
+abierto** y vuelve a quedar "no listo" no se derriba: la persiana baja *delante*, el mobiliario se queda
+dentro y, cuando el local vuelve a estar listo, sube y todo está donde estaba.
+
+En términos de React: si un contenido ya mostrado vuelve a suspender, React lo oculta (el DOM sigue en la
+página), muestra el fallback y conserva su estado. La referencia añade un detalle: los efectos de layout se
+limpian al ocultarlo y se ejecutan de nuevo al mostrarlo, para que no midan el DOM mientras está escondido.
+
+<Pregunta id="susp-estado-al-volver-a-suspender" />
+
+Y aquí vuelve el síntoma (1) del ticket: el spinner gigante aparece porque al cambiar de proyecto el contenido
+**ya revelado** vuelve a suspender y su persiana está en la raíz. Hay dos remedios que se combinan: poner el
+límite más cerca del contenido que cambia (esta lección) y marcar el cambio de proyecto como una *transición*
+para que React mantenga a la vista lo ya revelado en vez de volver a mostrar el fallback (la próxima lección).
+
+<Callout type="nota">
+
+La referencia de `Suspense` dice que el fallback se vuelve a mostrar si el contenido suspende de nuevo,
+**salvo** que la actualización venga de `startTransition` o de `useDeferredValue`. En la siguiente lección
+verás cómo funcionan.
+
+</Callout>
+
+---
+
+## `use` también lee contexto
+
+`use(Contexto)` hace lo mismo que `useContext`: devuelve el valor del proveedor más cercano por encima, o el
+valor por defecto de `createContext` si no hay ninguno. La diferencia, según la documentación, es que `use`
+puede llamarse **en condicionales y bucles**, por ejemplo después de un `return` anticipado:
+
+```tsx
+function Etiqueta({ mostrar }) {
+  if (!mostrar) return <p>oculta</p>;
+  const tema = use(Tema); // permitido aquí
+  return <p>{tema}</p>;
+}
+```
+
+Como en `useContext`, `use(contexto)` solo mira los proveedores que están **por encima** del componente que
+lo llama, no los que ese mismo componente renderiza.
+
+<Pregunta id="use-contexto-condicional" />
+
+La documentación describe además un patrón que combina las dos formas: poner una **promesa** como valor del
+contexto y leerla con dos `use` (uno para el contexto, otro para la promesa), porque el valor del contexto no
+se espera solo. Úsalo con criterio: la documentación advierte de que, con Server Components, refrescar la
+promesa obliga a refrescar el componente servidor que la pone en el contexto, así que conviene no ponerla
+muy arriba del árbol.
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1388.
+
+1. **Qué es suspender y quién muestra el fallback.** Un componente que llama a `use` con una promesa
+   pendiente interrumpe su render y se ve el `fallback` del `Suspense` más cercano por encima, en lugar de
+   *todos* los hijos de ese límite.
+2. **Cómo repartir los límites.** El spinner de pantalla completa era un único límite en la raíz. Menú y
+   cabecera deben quedar fuera, y la ficha, con su propio `Suspense` y un esqueleto ligero como fallback.
+   Si hay bloques independientes (resumen, actividad), cada uno con el suyo.
+3. **Por qué no cargaba.** `use(fetch(...).then(...))` crea una promesa nueva en cada render, y React
+   reintenta el render desde cero cada vez que la promesa se resuelve. La solución es una promesa estable:
+   una caché por `id`, o crearla en un manejador o loader y pasarla como prop.
+4. **Errores y otras lecturas.** Los rechazos los recoge un error boundary por fuera del `Suspense`; `use` no
+   va en `try/catch`; y `use(Contexto)` lee contexto, incluso tras un `return` anticipado.
+
+---
+
+## Práctica: del ticket al código
+
+Empieza por los límites: la ficha tiene que dejar de bajar toda la persiana por culpa de un solo bloque.
+
+<Ejercicio id="susp-limites-ficha" />
+
+Antes de arreglar el bug real, un modelo mínimo de lo que hace `use`: el estado de la promesa como unión
+discriminada, la lectura que lanza la promesa y una caché por clave.
+
+<Ejercicio id="use-modelo-recurso" />
+
+Ahora el bug del ticket en un componente real: una promesa estable por proyecto, el fallback correcto y el
+error boundary para el rechazo.
+
+<Ejercicio id="use-promesa-estable" />
+
+Y para cerrar, `use` con contexto: un usuario compartido como promesa, con lectura condicional.
+
+<Ejercicio id="use-contexto-promesa" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un `Suspense` como una persiana con cartel: un componente que no está listo baja la persiana más
+cercana por encima de él y se ve su fallback en lugar de todo lo que hay detrás, que se revela junto cuando
+todo está listo. Sabes que `use` lee promesas y contexto, que no es un Hook y por eso puede ir tras un
+`return` anticipado, que no se puede envolver en `try/catch` y que los rechazos se atienden con un error
+boundary. Y sabes lo más traicionero: la promesa tiene que ser **la misma** entre renders, porque un
+componente que suspende se vuelve a ejecutar desde cero.
+
+Queda una pregunta abierta. Si el contenido ya revelado vuelve a suspender y no quieres ver el cartel, sino
+seguir mostrando lo anterior mientras llega lo nuevo, ¿cómo se le dice a React que esa actualización puede
+esperar? Es el siguiente concepto: **transiciones** y `useDeferredValue`.

@@ -1,0 +1,382 @@
+## Un modal en verde que no se puede usar
+
+El jueves cae este ticket en el repositorio de DevBoard:
+
+> **#1187 — "No puedo eliminar un proyecto sin ratón".** Con el teclado abro el modal «Eliminar
+> proyecto» y el foco se queda en el botón de detrás: Tab sigue recorriendo la página oculta, Escape
+> no hace nada y, al cerrar, el foco acaba al principio de la página. Con el lector de pantalla,
+> el modal ni se anuncia. **Pero el job de accesibilidad de CI está en verde: 0 violaciones.**
+
+Abres el componente y ves lo que cualquiera habría escrito:
+
+```tsx
+function ModalEliminar({ abierto, onCerrar, onConfirmar }) {
+  if (!abierto) return null;
+  return (
+    <div className="fondo" onClick={onCerrar}>
+      <div className="caja">
+        <h2>Eliminar proyecto</h2>
+        <p>Esta acción no se puede deshacer.</p>
+        <div className="boton" onClick={onConfirmar}>Eliminar</div>
+        <div className="boton" onClick={onCerrar}>Cancelar</div>
+      </div>
+    </div>
+  );
+}
+```
+
+El CI usa axe-core sobre el HTML renderizado. Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué axe no ve nada, y qué sí puede ver?
+2. ¿Dónde debe estar el foco al abrir el modal, mientras está abierto y al cerrarlo?
+3. ¿Qué teclas debe atender cada tipo de componente, y de quién es la responsabilidad?
+4. ¿Cuándo ayuda ARIA, y cuándo estorba?
+
+---
+
+## De dónde viene todo esto
+
+Los lectores de pantalla y otras tecnologías de asistencia no leen la página que ves: leen el **árbol
+de accesibilidad**, una versión derivada del DOM que el navegador construye con el rol, el nombre y
+el estado de cada elemento. Con HTML nativo ese árbol sale gratis: un `<button>` es un botón, se
+enfoca con Tab, se activa con Enter o con la barra espaciadora y tiene el nombre de su texto.
+
+El problema aparece cuando se construyen controles con `div`. **WAI-ARIA**, una especificación del W3C,
+nació para describir en el árbol de accesibilidad lo que el HTML no sabe expresar (un `div` que actúa
+como diálogo, un menú desplegable, una pestaña). Junto a ella, la **guía APG** (ARIA Authoring
+Practices Guide) del W3C documenta, patrón por patrón, qué roles, atributos y teclas debe tener cada
+widget. Y **axe-core**, de código abierto y de la empresa Deque, es el motor de reglas que muchos equipos
+ejecutan en sus pruebas: la versión 4.14.1 que usamos aquí trae 105 reglas (`axe.getRules()`).
+
+La documentación de ARIA resume la regla más importante en pocas palabras: si puedes usar un elemento
+HTML nativo con la semántica y el comportamiento que necesitas, úsalo en lugar de añadir un rol ARIA.
+Es la **primera regla de ARIA** y volverá varias veces.
+
+## El dedo y las etiquetas
+
+Para toda la lección usarás una sola imagen con dos piezas.
+
+- El **foco** es **un único dedo** sobre la página. Solo hay uno: el elemento que lo tiene recibe
+  el teclado. Si la pieza donde estaba el dedo desaparece, el dedo cae al suelo (`<body>`).
+- El **árbol de accesibilidad** es el **plano con etiquetas** que lee la tecnología de asistencia.
+  ARIA **cambia la etiqueta del plano, no el edificio**: puedes etiquetar un `div` como «botón», pero
+  el `div` sigue sin dejarse pulsar con Enter.
+
+Con esa imagen, el ticket se lee distinto: el modal no sabe dónde poner el dedo, y las «etiquetas» de
+sus botones son las de un `div` cualquiera.
+
+---
+
+## Capa 1: el foco, un solo dedo
+
+### Quién puede tener el foco
+
+Con el teclado, la tecla **Tab** recorre los elementos enfocables en un orden. Los controles nativos
+(`<button>`, `<a href>`, `<input>`…) entran solos. Para cualquier otro elemento decide `tabindex`:
+
+- `tabindex="0"`: entra en la secuencia del Tab, en su posición del DOM.
+- `tabindex="-1"`: **no** está en la secuencia del Tab, pero se puede enfocar desde código con `focus()`.
+- `tabindex` mayor que 0: salta el orden natural y va primero. Casi siempre es un error: la guía de
+  React indica directamente evitar valores distintos de `-1` y `0`.
+
+<Pregunta id="a11yav-orden-tab" />
+
+Un `<a>` sin `href` no es enfocable, y un `<div onclick>` sin `tabindex` tampoco: no aparecen en la
+secuencia. Por eso el ticket no se arregla en el CSS.
+
+<AntesDeSeguir>
+
+Un título `<h1 tabIndex={-1}>`: ¿puedes llegar a él pulsando Tab? ¿Y desde código, con `titulo.focus()`?
+
+<Respuesta>
+
+Con Tab, no: `-1` lo saca de la secuencia. Con `focus()`, sí. Es el patrón habitual para mover el foco
+al encabezado de una vista nueva: el título no es un control, pero recibe el foco por código, y desde ahí
+la siguiente pulsación de Tab sigue hacia los controles de la vista. Lo comprobamos en Chrome: con
+un botón de `tabindex=-1`, el Tab lo saltó y `focus()` lo enfocó.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Cuando el dedo cae al suelo
+
+El foco es del documento, no de React. Si desmontas el elemento que lo tiene, el navegador lo suelta y
+`document.activeElement` pasa a ser `<body>`. Una navegación entre «pantallas» de una SPA es justo eso:
+el contenido viejo sale, el nuevo entra y **nadie le dice a quien usa el teclado que algo cambió**.
+
+<Pregunta id="a11yav-foco-desmontado" />
+
+Tres momentos en los que **tú** decides dónde queda el dedo:
+
+1. **Al abrir algo modal**: el foco entra en el diálogo (al primer control o a uno concreto).
+2. **Al cerrarlo**: el foco vuelve a **quien lo abrió**; si ese elemento ya no existe, a un destino de
+   respaldo razonable (por ejemplo, el título de la página).
+3. **Al cambiar de vista**: el foco va al encabezado de la vista nueva (con `tabIndex={-1}`).
+
+La guía APG para diálogos modales lo describe así: al abrir, el foco se mueve a un elemento dentro del
+diálogo; al cerrar, vuelve al elemento que lo invocó, salvo que ya no exista.
+
+### Mover el foco en React
+
+La herramienta es una `ref` y `focus()`. La documentación de React recuerda que las refs son una
+«vía de escape» para cosas como gestionar el foco, y que `ref.current` es `null` hasta que React
+confirma (hace el *commit* de) los cambios. Eso importa:
+
+```tsx
+function empezar() {
+  setEditando(true);
+  campo.current?.focus(); // el campo aún no existe: no hace nada
+}
+```
+
+Las actualizaciones de estado se encolan; en la línea siguiente, el DOM sigue como antes. Tienes tres
+salidas: un **efecto** que reaccione a `editando`, el atributo `autoFocus` en el campo, o
+`flushSync` de `react-dom`, que fuerza a React a actualizar el DOM antes de seguir:
+
+```tsx
+import { flushSync } from "react-dom";
+
+flushSync(() => setEditando(true));
+campo.current?.focus();
+```
+
+<Pregunta id="a11yav-flushsync-foco" />
+
+<Callout type="cuidado">
+
+No quites nunca el indicador de foco (`outline: none`) sin poner otro: quien navega con teclado deja de
+saber dónde está. La guía APG lo resume así: el indicador de foco debe estar siempre visible. Y axe no
+lo detecta: con `button:focus { outline: none }` no dio ninguna violación.
+
+</Callout>
+
+<Pregunta id="a11yav-axe-limites" />
+
+Ahora la mitad de la lección está a la vista: lo que la prueba automática no ve es, sobre todo, **el
+movimiento del dedo**.
+
+---
+
+## Capa 2: el teclado
+
+### Lo nativo ya viene hecho
+
+Con un `<button>`, Enter y la barra espaciadora activan el botón; con `<a href>`, Enter sigue el
+enlace. Comprobado en Chrome: en un `<button>` con `onclick`, tanto Enter como Espacio lo llamaron;
+en un `<a href>`, Enter sí y Espacio no (es lo esperado de un enlace).
+
+Eso es justo lo que se pierde al usar un `div`. El «arreglo» típico añade `tabindex` y `role`:
+
+<Pregunta id="a11yav-div-boton" />
+
+La conclusión práctica es la primera regla de ARIA. Antes de añadir `role`, `tabindex` y un
+`onKeyDown` que simule Enter y Espacio, pregúntate si hay un `<button>`. Casi siempre lo hay.
+
+### Un solo Tab para muchos controles: roving tabindex
+
+Algunos componentes agrupan varios controles que, por tamaño, no conviene que ocupen cada uno una parada
+de Tab: pestañas, barras de herramientas, listas de opciones. El patrón de la guía APG es el **roving
+tabindex**: solo el elemento activo tiene `tabindex="0"` y los demás `-1`. Tab entra al grupo por el
+activo y las **flechas** mueven el dedo dentro, actualizando qué elemento tiene el `0`.
+
+En el patrón de pestañas, según la guía APG: la flecha derecha mueve a la pestaña siguiente (desde la
+última, a la primera), la izquierda a la anterior (desde la primera, a la última) y, opcionalmente,
+Inicio y Fin saltan a los extremos. Si la lista es vertical (`aria-orientation="vertical"`), Abajo y
+Arriba hacen lo que Derecha e Izquierda.
+
+<Pregunta id="a11yav-roving" />
+
+Hay una alternativa que la guía llama `aria-activedescendant`: el foco real se queda en el contenedor y
+un atributo señala cuál es el «activo». La guía menciona una ventaja del roving tabindex: el navegador
+se encarga de hacer visible el elemento que recibe el foco.
+
+### El diálogo nativo
+
+Para el modal del ticket hay una pieza del navegador que hace casi todo: `<dialog>` abierto con
+`showModal()`. Según MDN, deja inerte el resto de la página, se cierra con Escape y el foco entra en el
+diálogo. Medido en Chrome (headless, con el foco movido por teclado simulado):
+
+- con un `autofocus` en un botón, ese botón recibe el foco al abrir; sin él, el primer enfocable;
+- con Escape el diálogo se cierra y el foco vuelve al botón que lo abrió.
+
+<Pregunta id="a11yav-dialog-nativo" />
+
+<Profundiza titulo="Cuando no puedes usar <dialog>">
+
+Si usas otro elemento (porque una librería lo gestiona, por ejemplo), tienes que reproducir lo que el
+navegador hace: foco dentro al abrir, devolución del foco al cerrar, Escape, y volver inerte el resto
+(con el atributo `inert`, que según MDN saca de la secuencia del Tab y del árbol de accesibilidad todo
+su subárbol, o con `aria-hidden` sobre los hermanos, cuidando de no dejar enfocables dentro).
+MDN avisa de que `inert` no tiene, por defecto, ningún indicio visual: diseña el estado visual del fondo.
+Las librerías de primitivas accesibles (como Radix, en la que se apoya shadcn/ui) hacen
+este trabajo por ti, pero ahora sabes qué comprobar.
+
+</Profundiza>
+
+---
+
+## Capa 3: ARIA, la etiqueta del plano
+
+### El nombre accesible
+
+Cada control necesita **un nombre** que el lector de pantalla pueda anunciar. El orden de resolución
+(simplificado) es: el texto de los elementos a los que apunta `aria-labelledby`, después `aria-label`, después el
+contenido del propio elemento y, como último recurso, `title`. Un botón solo con un icono no tiene
+contenido textual: necesita `aria-label` o `aria-labelledby`.
+
+<Pregunta id="a11yav-nombre-accesible" />
+
+Dos matices comprobados con el árbol de accesibilidad de Chrome: un `aria-label=""` vacío se ignora y se
+usa el contenido, y un `<img alt="">` dentro de un botón no aporta nombre (axe marca ese botón como
+`button-name`).
+
+### Estados, relaciones y qué NO hace ARIA
+
+Los atributos ARIA se escriben en React tal cual en HTML (`aria-expanded`, `aria-controls`), no en camelCase.
+Describen **estado** (`aria-expanded`, `aria-selected`), **relaciones** (`aria-controls`,
+`aria-labelledby`) y **rol** (`role="tab"`). Lo que no hacen es mover el foco, atender teclas ni cambiar cómo se
+ve o se comporta el elemento. Eso es tuyo.
+
+El atributo más peligroso es `aria-hidden="true"`, que quita el elemento del árbol de accesibilidad pero **no del Tab**:
+
+<Pregunta id="a11yav-aria-hidden-focus" />
+
+<Callout type="clave">
+
+La primera regla de ARIA: si hay un elemento nativo con la semántica y el comportamiento que necesitas,
+úsalo. Y su corolario: ARIA que promete un comportamiento (`role="button"`, `role="tab"`) obliga a
+implementarlo con el teclado. Un `role` sin su comportamiento es peor que no ponerlo, porque anuncia algo
+que no se cumple.
+
+</Callout>
+
+---
+
+## Capa 4: probar con axe, y saber qué no ve
+
+axe-core se usa en una línea: le pasas un contenedor y devuelve cuatro listas, `violations`, `passes`,
+`incomplete` y `inapplicable`. La documentación de la API describe `incomplete` como elementos que la regla no pudo
+dar por buenos ni por malos y que requieren revisión manual.
+
+```js
+import axe from "axe-core";
+
+const resultado = await axe.run(contenedor, {
+  rules: { "color-contrast": { enabled: false } }, // en jsdom no puede evaluarse
+});
+expect(resultado.violations).toEqual([]);
+```
+
+Hay dos límites que conviene tener grabados.
+
+**Límite 1: el entorno.** En jsdom no hay maquetación, así que lo que depende del dibujo
+(contraste, visibilidad real) queda como `incomplete`. En un navegador real, axe encuentra más. Medimos el mismo HTML
+con axe-core 4.14.1:
+
+| Caso | jsdom | Chrome real |
+|---|---|---|
+| Texto `#ccc` sobre `#fff` | `incomplete` (`color-contrast`) | violación `color-contrast` |
+| `<button>` dentro de `aria-hidden="true"` | `incomplete` (`aria-hidden-focus`) | violación `aria-hidden-focus` |
+| `<img>` sin `alt`, `<button>` vacío, `<input>` sin etiqueta | violación | violación |
+
+<Pregunta id="a11yav-axe-jsdom-contraste" />
+
+**Límite 2: el comportamiento.** axe lee atributos y estructura. No ve manejadores de eventos, ni dónde
+cae el foco, ni si Escape cierra, ni si el orden de lectura tiene sentido. En nuestras pruebas, estos casos
+pasaron **sin violaciones** (en jsdom y en Chrome real): un `div onclick`, un `div role="button"` sin
+`tabindex`, un modal con rol y nombre pero sin gestión de foco, `outline: none`, un
+`<input placeholder>` sin etiqueta (axe lo acepta, aunque no sea la mejor práctica) y `id` duplicados.
+Y `aria-labelledby` que apunta a un id inexistente no es violación, sino `incomplete`.
+
+<Pregunta id="a11yav-axe-div-onclick" />
+
+<AntesDeSeguir>
+
+Tu prueba de jsdom ejecuta axe sobre `<button aria-labelledby="nope">x</button>` (no existe ningún
+elemento con id `nope`). ¿Salta una violación?
+
+<Respuesta>
+
+No: axe-core 4.14.1 deja `aria-valid-attr-value` como `incomplete` (necesita revisión), tanto en jsdom como
+en Chrome. Por eso `expect(violations).toEqual([])` no basta: mira también `incomplete`, donde axe deja lo que no pudo decidir.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Por eso el reparto sensato es este: **axe en CI para lo mecánico** (nombres, etiquetas, roles válidos,
+atributos ARIA correctos) y **una pasada de teclado** para el comportamiento: abrir, mover, Escape, ver adónde va el foco.
+La próxima vez que veas «0 violaciones», lee: «no encontré nada de lo que sé buscar».
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1187.
+
+1. **¿Por qué axe no ve nada?** Los «botones» son `div` con `onClick`: para axe son texto. Un
+   modal con foco roto no deja ningún rastro en atributos. axe no miente: no sabe mirar eso.
+2. **¿Dónde va el foco?** Dentro del modal al abrir (a un control, por ejemplo «Cancelar», que es la
+   acción segura), dentro mientras esté abierto (el resto, inerte) y de vuelta al botón «Eliminar
+   proyecto» al cerrar; si ese botón desaparece (porque el proyecto se eliminó), al título de la lista.
+3. **¿Qué teclas?** Botones nativos (Enter y Espacio gratis), Escape cierra y no hay trampa en el fondo (por
+   `<dialog>` o con `inert`).
+4. **¿ARIA?** Solo lo que el HTML no dice: el nombre del diálogo (`aria-labelledby` apuntando a su título).
+
+La corrección, con el elemento nativo:
+
+```tsx
+function ModalEliminar({ abierto, onCerrar, onConfirmar }) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialogo = ref.current;
+    if (!dialogo) return;
+    if (abierto && !dialogo.open) dialogo.showModal();
+    if (!abierto && dialogo.open) dialogo.close();
+  }, [abierto]);
+
+  return (
+    <dialog ref={ref} aria-labelledby="titulo-eliminar" onClose={onCerrar}>
+      <h2 id="titulo-eliminar">Eliminar proyecto</h2>
+      <p>Esta acción no se puede deshacer.</p>
+      <button autoFocus onClick={onCerrar}>Cancelar</button>
+      <button onClick={onConfirmar}>Eliminar</button>
+    </dialog>
+  );
+}
+```
+
+Y a la prueba de CI le sumas un test que abre el diálogo con el teclado y comprueba dónde está el foco.
+
+---
+
+## Práctica: modelar lo que el runner no puede ver
+
+El runner no tiene foco real ni axe, así que modelas las reglas con funciones propias; cada enunciado declara
+su simplificación. Empieza por devolver el foco al cerrar.
+
+<Ejercicio id="a11yav-gestor-de-foco" />
+
+Ahora el teclado dentro de un grupo de pestañas.
+
+<Ejercicio id="a11yav-teclado-roving" />
+
+Un botón de icono sin nombre es un error que el compilador puede impedir. Esta vez, con tipos.
+
+<Ejercicio id="a11yav-boton-icono-tipos" />
+
+Y para terminar, un auditor en miniatura que recorre un árbol y aplica cuatro reglas de axe (nombre accesible
+incluido), dejando claro lo que no puede ver.
+
+<Ejercicio id="a11yav-mini-auditor" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes decir dónde está el dedo y por qué desaparece cuando se desmonta una pieza; sabes que ARIA es
+una etiqueta que no añade comportamiento, y que por eso el teclado de un `div` es trabajo tuyo; y sabes leer un informe de axe
+con honestidad: bueno para lo mecánico, ciego al foco y limitado en jsdom. Con esa base, las primitivas accesibles
+(Radix y shadcn/ui) se entienden mejor: hacen este trabajo por ti y ahora puedes auditarlas con criterio.

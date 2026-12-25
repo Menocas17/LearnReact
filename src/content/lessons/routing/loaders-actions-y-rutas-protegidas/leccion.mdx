@@ -1,0 +1,414 @@
+## Un panel que se ve… y datos que también
+
+Un lunes llegan dos tickets sobre el mismo panel de informes de una app interna:
+
+> **#1187 — "El panel de informes parpadea y no se actualiza".** Al abrir `/admin/informes`
+> se ve un instante «0 informes» y luego saltan los datos. Si creo un informe nuevo, la lista
+> no cambia hasta que recargo la página.
+>
+> **#1192 — "Seguridad: el panel privado no es tan privado".** Sin sesión, `/admin/informes`
+> redirige a `/login`. Perfecto. Pero `curl https://app.test/api/informes` devuelve el JSON
+> completo. Y alguien me ha enseñado que, escribiendo un valor en `localStorage`, el panel se
+> abre sin pasar por el login.
+
+El código del panel es el que escribiría casi cualquiera:
+
+```tsx
+function Informes() {
+  const [informes, setInformes] = useState([]);
+  useEffect(() => {
+    fetch("/api/informes").then((r) => r.json()).then(setInformes);
+  }, []);
+
+  if (!getToken()) return <Navigate to="/login" />;
+  return <Lista informes={informes} onCrear={/* POST y… ¿ahora qué? */} />;
+}
+```
+
+Hay dos problemas de naturaleza distinta (la carga de datos y el control de acceso) y esta
+lección los resuelve con la misma herramienta: las rutas con datos de React Router. Estas son
+las cuatro preguntas que tendrás que saber contestar al final:
+
+1. ¿Por qué el componente se pinta vacío antes de tener datos y cómo evita eso un **loader**?
+2. ¿Qué pasa tras una **action** con los datos que ya hay en pantalla?
+3. ¿Qué protege de verdad la redirección a `/login`?
+4. ¿Dónde tiene que vivir la comprobación de acceso para que el ticket #1192 se cierre?
+
+---
+
+## Por qué hacen falta rutas con datos
+
+En una SPA clásica, la ruta solo decide **qué componente se pinta**. Los datos los pide el
+propio componente: primero se renderiza (vacío), después corre el efecto, después llega la
+respuesta, y por fin hay una segunda pasada con datos. React lo documenta así: los efectos se
+ejecutan después de renderizar. Por eso el panel parpadea, y por eso cada pantalla anidada tiene
+que inventar su propio «cargando».
+
+React Router ofrece tres modos de uso (declarativo, datos y framework), y cada uno añade cosas al
+anterior. El modo **declarativo** solo empareja URLs con componentes. El modo **datos** saca la
+configuración de las rutas fuera del render, con objetos de ruta, y con eso gana `loader`,
+`action`, estados de navegación y fetchers. Es el que usamos aquí; en modo framework es igual, con
+un plugin de Vite que añade tipos y renderizado en servidor.
+
+La idea es mover la pregunta «¿qué datos necesita esta pantalla?» de **dentro** del componente a
+la **definición de la ruta**. Como el router conoce la URL antes de renderizar nada, puede ir a
+buscar los datos primero.
+
+### La recepción de un edificio
+
+Para el resto de la lección piensa en la **recepción de un edificio de oficinas**. Cada ruta es
+una sala. Cuando pides ir a otra sala, el recepcionista (el router) no te abre la puerta a ciegas:
+primero sube a buscar los documentos de esa sala (**los loaders**) y, mientras tanto, tú sigues en
+la sala donde estabas. Si quieres entregar un documento, lo haces en su ventanilla (**las
+actions**), y después de cada entrega el recepcionista vuelve a preparar las carpetas de las salas
+abiertas (**la revalidación**).
+
+Y hay otra pieza del edificio: el recepcionista puede colgarte un cartel de «Zona privada» y
+acompañarte a la salida. Eso es cómodo para los visitantes, pero la **caja fuerte** donde están
+los papeles tiene su propia cerradura. Volveremos a ella en la segunda mitad.
+
+---
+
+## Loaders: los datos llegan antes que el componente
+
+Una ruta en modo datos es un objeto. Le das un `loader` y un `Component`:
+
+```tsx
+import { createBrowserRouter, useLoaderData } from "react-router";
+import { RouterProvider } from "react-router/dom";
+
+const router = createBrowserRouter([
+  {
+    path: "/admin/informes",
+    loader: async ({ request }) => {
+      const url = new URL(request.url);
+      const estado = url.searchParams.get("estado") ?? "todos";
+      const res = await fetch(`/api/informes?estado=${estado}`, { signal: request.signal });
+      return { informes: await res.json() };
+    },
+    Component: Informes,
+  },
+]);
+
+function Informes() {
+  const { informes } = useLoaderData();
+  return <Lista informes={informes} />;
+}
+// <RouterProvider router={router} />
+```
+
+Tres detalles de esa firma:
+
+- El loader recibe `{ params, request }`. `params` son los segmentos dinámicos de la URL
+  (`:id`) y `request` es un `Request` **estándar** de la plataforma web: de él sacas la URL, las
+  cabeceras o el cuerpo. Lo que ya sabes de `Request`, `URL` y `FormData` vale aquí tal cual.
+- Lo que devuelve el loader es lo que luego lee `useLoaderData()`. El componente ya no tiene
+  que contemplar el caso «todavía no hay datos».
+- Durante una navegación, el router **no pinta la pantalla nueva hasta que sus loaders
+  terminan**. La documentación lo resume así: los loaders se llaman antes de que se renderice el
+  componente de la ruta. Mientras, sigue visible la pantalla anterior y `useNavigation().state`
+  vale `loading`, que puedes usar para una barra de progreso. En la carga inicial no hay pantalla
+  anterior: se muestra `HydrateFallback` si lo defines, y si no, nada (el router avisa en la
+  consola).
+
+<Pregunta id="rr-loader-antes-de-render" />
+
+### Todos los loaders a la vez
+
+Una URL suele casar con varias rutas anidadas: un layout, una sección, una hoja. Cada una puede
+tener su loader. ¿En qué orden se ejecutan? **En paralelo**: el router los lanza todos juntos y
+espera a que terminen. Es bueno para el rendimiento (no hay cascadas de peticiones) y tiene una
+consecuencia de seguridad que veremos en la segunda mitad.
+
+Otra decisión del router: si el usuario hace clic en otro enlace antes de que termine la primera
+navegación, la primera se cancela y se procesa la nueva. Es el mismo comportamiento que tiene el
+navegador con los enlaces normales, y evita el bug clásico de «ganó la respuesta lenta».
+
+<AntesDeSeguir>
+
+Una versión mínima de esa regla: cada navegación apunta un número y, al terminar, solo cuenta si
+sigue siendo la última. ¿Qué imprime?
+
+```js
+let ultima = 0;
+async function navegar(nombre, ms) {
+  const id = ++ultima;
+  await new Promise((r) => setTimeout(r, ms));
+  if (id !== ultima) {
+    console.log(nombre + ": descartada");
+    return;
+  }
+  console.log(nombre + ": confirmada");
+}
+navegar("A", 20);
+navegar("B", 5);
+```
+
+<Respuesta>
+
+```
+B: confirmada
+A: descartada
+```
+
+`B` empieza después pero termina antes (5 ms frente a 20 ms) y es la última navegación, así que
+se confirma. Cuando `A` termina, `ultima` ya vale 2 y su id es 1: su resultado se tira. El router
+real hace algo más (cancela las peticiones en vuelo con la `AbortSignal` de `request.signal`),
+pero el efecto visible es este: **gana siempre la última navegación**, no la última respuesta.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Actions: mutar y volver a leer
+
+Un loader lee; una **action** escribe. Se declara en la misma ruta y recibe también un `Request`,
+que esta vez trae un cuerpo:
+
+```tsx
+import { Form, redirect, data } from "react-router";
+
+{
+  path: "/admin/informes",
+  loader: cargarInformes,
+  action: async ({ request }) => {
+    const formData = await request.formData();
+    const titulo = String(formData.get("titulo") ?? "").trim();
+    if (!titulo) {
+      return data({ errores: { titulo: "Falta el título" } }, { status: 400 });
+    }
+    await crearInforme({ titulo });
+    return { ok: true };
+  },
+  Component: Informes,
+}
+
+// <Form method="post"><input name="titulo" /><button>Crear</button></Form>
+```
+
+`<Form method="post">` envía el formulario a la action de la ruta como una navegación, sin
+recargar la página. Lo que el formulario manda llega a la action como un `FormData`, y cada
+campo se lee con `formData.get(nombre)`: un `string`, un archivo o `null` si falta. Trata siempre
+esos valores como entrada no confiable (más sobre eso en un momento).
+
+<Pregunta id="rr-request-formdata" />
+
+<AntesDeSeguir>
+
+Un grupo de casillas con el mismo `name` es muy habitual en formularios. ¿Qué imprime?
+
+```js
+const fd = new FormData();
+fd.append("etiqueta", "urgente");
+fd.append("etiqueta", "facturas");
+console.log(fd.get("etiqueta"), fd.getAll("etiqueta").length);
+```
+
+<Respuesta>
+
+```
+urgente 2
+```
+
+`get` devuelve solo **el primer** valor de ese nombre y `getAll` los devuelve todos. Si lees una
+lista de casillas con `get`, perderás todas menos la primera sin ningún error. `URLSearchParams`
+funciona igual (lo verás en la segunda lección del módulo).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### La revalidación, el ticket #1187
+
+Aquí está la respuesta a «la lista no se actualiza»: **tras una action que termina bien, el router
+vuelve a ejecutar los loaders de las rutas activas**. No escribes ningún `setInformes`, ni
+invalidas ninguna caché: el servidor es la fuente de la verdad, la action cambia el servidor y los
+loaders vuelven a leerlo. En la documentación, esta es la razón por la que en una app con React
+Router casi todo el estado de «datos remotos» desaparece del cliente.
+
+Hay matices que se comprueban ejecutando un router real en memoria:
+
+- Si la action **devuelve** un estado de error (`data(…, { status: 400 })`), no revalida y deja el
+  valor en `useActionData()`: es lo que quieres para pintar los errores del formulario.
+- Si la action **lanza** (un `Error` o un `data()` con 4xx/5xx), no revalida y se activa el
+  `ErrorBoundary` de la ruta.
+- Si devuelve `redirect(…)`, el router navega y carga los loaders del destino.
+- En una navegación normal, cada loader se vuelve a ejecutar si su ruta es nueva, si cambian sus
+  propios `params` o si cambia cualquier parámetro de búsqueda; un cambio solo del `#hash` no
+  dispara nada. Puedes afinarlo con `shouldRevalidate`.
+
+<Pregunta id="rr-action-400-sin-revalidar" />
+
+### Mientras se envía: estados en lugar de `useState`
+
+`useNavigation()` te dice en qué fase está el router: `idle`, `submitting` (la action se está
+ejecutando) o `loading` (se están cargando loaders). No necesitas un `useState` de «enviando»: el
+botón se deshabilita con `navigation.state !== "idle"`.
+
+<Pregunta id="rr-estados-navegacion-submit" />
+
+### Cuando no quieres navegar: fetchers
+
+`<Form>` y `useSubmit` generan una **navegación**. Para un botón dentro de una fila de la lista
+(«marcar como hecha», un «me gusta») quieres la misma action y la misma revalidación, pero sin
+cambiar de pantalla ni de entrada del historial. Para eso está `useFetcher()`, con
+`<fetcher.Form>` o `fetcher.submit`, y su estado propio (`fetcher.state`, `fetcher.data`).
+
+<Pregunta id="rr-fetcher-sin-navegacion" />
+
+<Callout type="nota">
+
+Todo esto describe **React Router 8** en modo datos. En 8 el `RouterProvider` se importa de
+`react-router/dom` y el resto de `react-router`, y el middleware de ruta ya no hay que activarlo
+con una bandera. Los loaders y actions de este modo corren en el **navegador**; en modo framework
+también existen sus versiones de servidor, pero la idea es la misma.
+
+</Callout>
+
+---
+
+## Rutas protegidas: el cartel y la cerradura
+
+Vuelve a la recepción. Para el ticket #1192 hay dos capas, y confundirlas es el error de seguridad
+más repetido en las SPA.
+
+**El cartel (cliente).** Una ruta protegida en el cliente es un cartel de «Zona privada»: si no
+hay sesión, el router te manda a `/login`. Se puede implementar de varias maneras:
+
+- Un `if (!usuario) return <Navigate to="/login" />` en un componente. Funciona, pero actúa
+  **después** de renderizar y tras haber disparado los loaders.
+- `throw redirect("/login")` en un `loader`. Evita pintar la ruta sin sesión.
+- Un `middleware` de ruta que haga `throw redirect("/login")`.
+
+<Pregunta id="rr-redirect-sin-throw" />
+
+**La cerradura (servidor).** Los datos viven en el servidor y son lo que de verdad hay que
+proteger. Cualquier cosa que se ejecute en el navegador está en manos de quien lo usa: puede
+cambiar `localStorage`, editar el JavaScript, saltarse el router y llamar a la API con `curl`. Por
+eso la comprobación que cuenta es la que hace **el servidor en cada petición**, con la sesión que
+llega en la propia petición (una cookie, por ejemplo), nunca con un campo que envíe el cliente
+diciendo «soy administrador».
+
+<Callout type="clave">
+
+La protección real de una ruta está en el servidor. La del cliente es solo experiencia de
+usuario: decide qué pantalla ver, no qué datos puede obtener. La guía de autenticación de
+TanStack Router lo expresa con una frase que sirve para cualquier router: *una guarda de ruta no
+es una frontera de autorización de datos*.
+
+</Callout>
+
+<Pregunta id="rr-guardia-cliente-es-ux" />
+
+### Dos formas de equivocarse con los loaders
+
+Ya sabes que los loaders se ejecutan en paralelo. Mira lo que significa para el control de acceso.
+
+<Pregunta id="rr-loaders-en-paralelo-sim" />
+
+La documentación de React Router lo recoge con estas palabras: los loaders van en paralelo y se
+pueden pedir de forma independiente, así que **un loader padre no protege a los loaders y actions
+hijos**: cada uno que toque datos privados debe comprobar el acceso por su cuenta, o bien
+depender de un `middleware`, que se ejecuta de forma secuencial (del padre al hijo) **antes** de
+los loaders y actions.
+
+<Pregunta id="rr-loader-padre-no-protege-hijo" />
+
+```tsx
+const rutas = [
+  {
+    path: "/admin",
+    middleware: [exigirSesion], // padre → hijo, antes de cualquier loader
+    children: [{ path: "informes", loader: cargarInformes, Component: Informes }],
+  },
+  { path: "/login", Component: Login },
+];
+
+async function exigirSesion({ request }) {
+  const usuario = await leerUsuario(request);
+  if (!usuario) throw redirect(`/login?volverA=${encodeURIComponent(new URL(request.url).pathname)}`);
+}
+```
+
+<Pregunta id="rr-middleware-evita-loaders" />
+
+Un detalle más sobre ese middleware: en modo datos corre en el navegador, así que sigue siendo
+«cartel». Solo cuando se ejecuta en el servidor (middleware de servidor en modo framework) o
+cuando la API que llama el loader comprueba la sesión es una cerradura. Y la documentación avisa de
+que en una URL que no casa con ninguna ruta (un 404) no corre ningún middleware, ni siquiera el de
+la raíz: nunca pintes datos privados en el componente raíz.
+
+### Volver adonde ibas… sin abrir la puerta a otros
+
+El patrón habitual es mandar a `/login?volverA=/admin/informes` y, tras el login, devolver al
+usuario ahí. Pero ese parámetro lo escribe cualquiera: un enlace malicioso puede traer
+`?volverA=https://evil.test` y, si lo usas sin mirar, tu login se convierte en una pasarela de
+phishing. Es la **redirección abierta**. La propia documentación de `redirect` lo advierte: acepta
+URLs absolutas y puede navegar a dominios externos, así que la aplicación debe validar lo que viene
+del usuario. La regla segura es aceptar solo rutas internas: un único `/` inicial, y nunca
+`//host` ni `/\host`.
+
+<Pregunta id="rr-redireccion-abierta" />
+
+### 401, 403 y la sesión de verdad
+
+En el servidor, dos códigos expresan los dos fallos posibles. **401** significa que no hay una
+sesión válida (no estás identificado). **403** significa que estás identificado pero no tienes
+permiso: según MDN, identificarse otra vez no cambia nada. Y el servidor puede responder **404** en
+lugar de 403 cuando no quiere ni confirmar que el recurso existe. En el cliente, un 401 suele
+acabar en `/login`; un 403 no debería ir a `/login` (acabarías en un bucle: ya has entrado), sino a
+una pantalla de «no tienes acceso».
+
+---
+
+## El caso, resuelto
+
+Vuelve a los dos tickets.
+
+**#1187 (parpadeo y lista sin actualizar).** El efecto en el componente obliga a pintar primero y
+pedir después. Con un `loader` en la ruta, los datos llegan antes del render: nada de «0
+informes», y el componente solo lee `useLoaderData()`. Para crear un informe, una `action` y un
+`<Form method="post">`: cuando la action termina bien, el router revalida los loaders y la lista
+se actualiza sin código extra. Si falla la validación, la action devuelve `data(…, { status: 400 })` y
+el formulario pinta los errores con `useActionData()`.
+
+**#1192 (panel «privado» que no lo era).** La redirección a `/login` es un cartel: decide qué
+pantalla ves. Lo que fallaba era la cerradura: `/api/informes` no comprobaba la sesión. La
+solución tiene dos partes, y la segunda es la que cierra el ticket: (1) el panel usa un
+`middleware` (o loaders que comprueban) para no pintar la ruta sin sesión; (2) la API comprueba, en
+cada petición, quién es el usuario por su cookie de sesión y responde 401 o 403. Y las acciones que
+modifican datos hacen la misma comprobación: una `action` nunca está protegida por el loader de su
+padre.
+
+---
+
+## Práctica
+
+Vas a construir las piezas por dentro: un router mini con loaders y revalidación, una
+comprobación de acceso con «volver adonde ibas» segura, y un handler de servidor que no se fía del
+cliente. Son **simplificaciones propias**: la librería real no se importa en el entorno de
+ejercicios, pero el comportamiento que modelas es el que verificamos contra React Router real.
+
+<Ejercicio id="routing-mini-router-loaders" />
+
+<Ejercicio id="routing-acciones-y-revalidacion" />
+
+<Ejercicio id="routing-acceso-y-volver-a" />
+
+<Ejercicio id="routing-servidor-es-la-autoridad" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes por qué una pantalla con `useEffect` parpadea y cómo un `loader` mueve la carga de datos a
+la ruta, por qué los loaders van en paralelo, por qué gana siempre la última navegación, y cómo
+una `action` más la revalidación sustituyen a medio estado del cliente. Y sobre todo sabes
+distinguir el cartel de la cerradura: una redirección en el cliente es experiencia de usuario, y
+los datos solo están a salvo cuando el servidor comprueba la sesión en cada petición.
+
+En la siguiente lección ese mismo router guarda otra cosa en un sitio sorprendente, la URL: los
+**search params** como estado compartible, y cómo TanStack Router los convierte en datos con tipos
+y validados.

@@ -1,0 +1,466 @@
+## Un ticket que compila y revienta
+
+Te llega este ticket, con dos síntomas que parecen no tener relación:
+
+> **#2210 — "La página de error se rompe y el botón de la lista de deseos no hace nada".**
+> 1) Al abrir `/404` la página queda en blanco. La consola dice
+> `Cannot read properties of null (reading 'count')`. 2) En la ficha de producto, "Añadir a deseos"
+> no hace nada: ni error en la consola ni aviso en el editor. Lo raro: el repositorio entero
+> compila sin un solo error de TypeScript.
+
+Abres el código. La primera parte es el reducer del carrito y el manejador del botón:
+
+```tsx
+type Action = { type: string; sku?: string };
+type State = { items: string[] };
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "add":
+      return { items: [...state.items, action.sku!] };
+    case "clear":
+      return { items: [] };
+    default:
+      return state;
+  }
+}
+
+// en la ficha de producto:
+dispatch({ type: "ADD_WISH", sku });
+```
+
+La segunda, el contexto que reparte el carrito por el árbol:
+
+```tsx
+const CartContext = createContext<CartContextValue>(null!);
+
+export function useCart() {
+  return useContext(CartContext);
+}
+```
+
+Y ahí está todo. `"ADD_WISH"` es un `string` como cualquier otro, así que el compilador no tiene
+nada que objetar; el reducer cae en `default` y devuelve el estado intacto, sin aviso. Y
+`null!` le dice al compilador "esto no es null", cuando en `/404`, que vive fuera del proveedor,
+es justo `null`. Dos mentiras que TypeScript no puede detectar porque se las has contado tú.
+
+Esta lección responde cuatro preguntas:
+
+1. ¿Cómo se tipan las acciones de un reducer para que un `type` mal escrito, o un campo olvidado, sea un error **antes** de ejecutar?
+2. ¿Qué esconde `null!` y cómo se escribe un contexto tipado que falla donde debe y con un mensaje útil?
+3. ¿Cómo se escribe un custom hook genérico que conserve el tipo de quien lo usa, y dónde deja `T` de ayudar?
+4. ¿Qué no comprueba TypeScript, hagas lo que hagas?
+
+---
+
+## Trasfondo: dos sistemas que no se conocen
+
+React no sabe nada de TypeScript. Sus APIs son JavaScript: `useReducer` acepta cualquier cosa
+como acción y la documentación de React lo dice así: una acción puede ser un valor de **cualquier
+tipo**, y por convención suele ser un objeto con una propiedad `type` que la identifica. La
+convención es suya; la forma concreta es cosa tuya.
+
+Los tipos de React tampoco viven en el paquete `react`: están en un paquete aparte, `@types/react`,
+que se mantiene en el repositorio comunitario DefinitelyTyped. Es una descripción *a posteriori*
+de lo que hacen los hooks. Por eso, cuando las firmas de los hooks cambian (por ejemplo, desde
+React 19 la prop `ref` es una prop más), quien se actualiza es esa descripción.
+
+TypeScript, por su parte, borra los tipos al compilar. Lo que llega al navegador es JavaScript sin
+una sola anotación. Esa es la idea clave de toda la lección, y cualquier metáfora que uses debe
+respetarla.
+
+## La ventanilla con catálogo de formularios
+
+Usaremos una imagen. El reducer es **una ventanilla** que solo sabe tramitar los formularios de un
+catálogo. Cada formulario lleva un **sello** (`type`) que dice cuál es y los campos que le tocan:
+el formulario "añadir" lleva `sku`; el de "vaciar", ninguno. TypeScript es **el revisor que
+comprueba los formularios en la puerta de la oficina**: rechaza uno con el sello equivocado, uno al
+que le falta un campo y uno con un campo de otro formulario.
+
+Una advertencia, para que la imagen no te engañe: el revisor solo trabaja **mientras escribes y
+compilas**. Cuando la oficina abre (el programa se ejecuta en el navegador), ya no hay revisor: la
+ventanilla recibe lo que le llegue. Por eso un dato que viene de fuera (la red, `localStorage`,
+una URL) no lo comprueba nadie, por mucho que lo declares con un tipo.
+
+### El catálogo: una unión discriminada
+
+En TypeScript, un catálogo de formularios con sello es una **unión discriminada**: un conjunto de
+tipos que comparten una propiedad con valores literales distintos. Esa propiedad, la
+"discriminante", permite al compilador saber qué variante tienes cuando la compruebas. El manual de
+TypeScript lo explica con círculos y cuadrados y un campo `kind`; aquí es `type`.
+
+```tsx
+import { useReducer } from "react";
+
+type Action =
+  | { type: "add"; sku: string }
+  | { type: "remove"; sku: string }
+  | { type: "clear" };
+
+type State = { items: string[] };
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "add":
+      return { items: [...state.items, action.sku] };
+    case "remove":
+      return { items: state.items.filter((s) => s !== action.sku) };
+    case "clear":
+      return { items: [] };
+  }
+}
+
+function Carrito() {
+  const [state, dispatch] = useReducer(reducer, { items: [] });
+  dispatch({ type: "add", sku: "a" });
+  dispatch({ type: "ADD", sku: "a" }); // error TS2820: "ADD" no es un tipo de acción
+  dispatch({ type: "add" }); // error TS2345: falta sku
+  dispatch({ type: "clear", sku: "x" }); // error TS2353: clear no tiene sku
+  return null;
+}
+```
+
+Fíjate en lo que **no** has escrito: ninguna anotación en `useReducer(reducer, { items: [] })`. React
+infiere el tipo del estado y de `dispatch` desde el reducer. La propia documentación de React lo
+resume así: los tipos del reducer se infieren desde el estado inicial, y a menudo es mejor poner el
+tipo en el estado inicial que pasar un argumento de tipo.
+
+Dentro de cada `case`, el compilador sabe qué variante tienes: en `"add"`, `action.sku` es un
+`string` sin `!` ni cast. Eso es el **estrechamiento** (*narrowing*) por la propiedad discriminante.
+
+<Pregunta id="ert-dispatch-valido" />
+
+<AntesDeSeguir>
+
+Con la unión de arriba, ¿qué ocurre si en la ficha de producto escribes `dispatch({ type: "ADD_WISH", sku })`?
+
+<Respuesta>
+
+No compila: `"ADD_WISH"` no es asignable a `"add" | "remove" | "clear"` (TS2322; con `"ADD"`,
+que se parece a uno válido, el compilador incluso sugiere «Did you mean "add"?»). El bug del ticket,
+el botón que no hacía nada, deja de ser un bug silencioso para convertirse en una línea roja en el
+editor.
+
+Y la versión del ticket, con `type: string`, **compilaba** porque `string` acepta cualquier cosa.
+La diferencia entre `string` y `"add" | "remove" | "clear"` es la diferencia entre un revisor
+que mira el sello y uno que solo comprueba que *hay* sello.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ert-default-silencioso" />
+
+### El revisor también cuenta los formularios: exhaustividad
+
+Un catálogo cambia. Mañana alguien añade el formulario `reset`. ¿Quién avisa a la ventanilla de que
+hay uno nuevo? Fíjate en que el reducer de arriba no tiene rama `default`. Si se añade una variante
+y nadie escribe su `case`, TypeScript protesta:
+
+```ts
+type State = { n: number };
+type Action = { type: "inc" } | { type: "dec" } | { type: "reset" };
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "inc":
+      return { n: state.n + 1 };
+    case "dec":
+      return { n: state.n - 1 };
+  } // error TS2366: la función no devuelve nada para "reset"
+}
+```
+
+El tipo de retorno `State` obliga a que todos los caminos devuelvan un `State`; al faltar `reset`
+hay un camino sin `return`, y el error aparece **en el reducer**, que es el sitio donde falta
+trabajo. La alternativa, que el manual llama *exhaustiveness checking*, es una rama `default` que
+asigna la acción a una variable de tipo `never`:
+
+```ts
+default: {
+  const inalcanzable: never = action; // si falta un case, aquí hay un error
+  return inalcanzable;
+}
+```
+
+`never` es el tipo sin valores posibles: después de cubrir todas las variantes, `action` en
+`default` es `never` y la asignación compila; si falta una, `action` sigue siendo esa variante y no
+es asignable a `never`.
+
+<Callout type="cuidado">
+
+Un `default: return state` parece prudente, pero apaga el aviso: acciones nuevas o con typos caen en
+esa rama y el reducer las ignora sin ruido. Es exactamente el síntoma #2 del ticket. En un reducer
+tipado con una unión, prefiere no tener `default` (y que el tipo de retorno haga de red) o un
+`default` que asigne a `never`.
+
+</Callout>
+
+<Pregunta id="ert-exhaustividad" />
+
+### Un reducer para la ventanilla y dos tipos de problema
+
+Dos cosas conviene separar, porque se confunden. El catálogo (`Action`) protege a **quien envía**
+formularios: `dispatch` solo acepta lo que está en el catálogo. La exhaustividad protege a **quien
+mantiene la ventanilla**: si el catálogo crece, el reducer avisa. Y ninguna de las dos funciona
+si en algún punto escribes `as any` o `action.sku!` para hacer callar al compilador: esas son
+las dos formas de despedir al revisor.
+
+<Ejercicio id="ts-acciones-del-carrito" />
+
+## El estado inicial es parte del tipo
+
+Hay una trampa clásica antes del contexto. Este componente parece correcto y no compila:
+
+```tsx
+type State = { status: "idle" | "loading" };
+
+const initialState = { status: "idle" }; // ← se ensancha a { status: string }
+
+const [state, dispatch] = useReducer(reducer, initialState); // error: string no es "idle" | "loading"
+```
+
+Un objeto literal es mutable, así que TypeScript infiere sus propiedades con el tipo "ancho":
+`"idle"` pasa a `string`. La solución es la que recomienda la documentación de React: anota el estado
+inicial, `const initialState: State = { status: "idle" }`. Una nota de honestidad: el ejemplo de la
+documentación también muestra una forma con argumento de tipo, `useReducer<State>(reducer, initialState)`,
+pero con `@types/react` 19.3.0 esa forma da el error TS2558 «Expected 2 type arguments, but got 1»
+(el hook declara ahora dos parámetros de tipo). Anotar el estado inicial compila con los tipos instalados
+y es lo que la documentación prefiere.
+
+<Pregunta id="ert-estado-inicial-ensanchado" />
+
+El mismo ensanchamiento muerde con `useState`. Un array vacío literal se infiere como `never[]` y
+`null` como `null`:
+
+```tsx
+const [skus, setSkus] = useState([]); // never[]
+setSkus(["a"]); // error TS2322: string no es asignable a never
+
+const [usuario, setUsuario] = useState(null); // el estado es null
+setUsuario({ nombre: "Ana" }); // error: solo admite null
+```
+
+Ambas se arreglan diciendo el tipo: `useState<string[]>([])` y `useState<Usuario | null>(null)`.
+
+<Pregunta id="ert-usestate-vacio" />
+
+## El contexto: una promesa que nadie cumple
+
+Segundo síntoma. `createContext` recibe un **valor por defecto**, y es el que devuelve
+`useContext` cuando no hay ningún proveedor encima. La documentación de React lo dice de forma
+explícita. Si no tienes un valor por defecto con sentido, la tentación es:
+
+```tsx
+const CartContext = createContext<CartContextValue>(null);
+```
+
+y el compilador lo rechaza (TS2345: `null` no es asignable a `CartContextValue`). Que lo rechace es
+**buena noticia**: el tipo te está diciendo la verdad. Pero lo que mucha gente hace para callarlo es:
+
+```tsx
+const CartContext = createContext<CartContextValue>(null!);
+```
+
+`null!` es una aserción de no nulo: le dices al compilador que ese valor no es `null`. Compila,
+pero el valor es `null`. Has puesto a un revisor que mira para otro lado. En `/404`, donde no hay
+proveedor, el `useContext` devuelve `null` y el primer `cart.count` revienta con un `TypeError`.
+
+<AntesDeSeguir>
+
+¿Compila `createContext<CartContextValue>(null!)`? ¿Y se queja React cuando un componente lo lee fuera del proveedor?
+
+<Respuesta>
+
+Compila (`null!` tiene tipo `never`, asignable a todo) y **React no se queja**: devuelve el valor
+por defecto, `null`. El error es tuyo, del código que lo usa: `cart.count` sobre `null` lanza un
+`TypeError` cuyo mensaje (en V8, `Cannot read properties of null (reading 'count')`) no menciona al
+proveedor, de modo que hay que adivinar. El mensaje exacto depende del motor.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ert-context-null-bang" />
+
+### El patrón: `| null` en el contexto, comprobación en el hook
+
+El patrón de la documentación de React es honesto con el tipo: el contexto **sí puede ser null**
+(es su valor por defecto) y el hook que lo consume es el sitio donde se quita:
+
+```tsx
+import { createContext, useContext, useReducer, type ReactNode } from "react";
+
+type CartContextValue = { state: State; dispatch: (action: Action) => void };
+
+const CartContext = createContext<CartContextValue | null>(null);
+
+export function CartProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  return <CartContext value={{ state, dispatch }}>{children}</CartContext>;
+}
+
+export function useCart(): CartContextValue {
+  const value = useContext(CartContext);
+  if (value === null) {
+    throw new Error("useCart debe usarse dentro de <CartProvider>");
+  }
+  return value;
+}
+```
+
+Tres detalles. Primero, el `if` hace dos trabajos: **estrecha** el tipo (después del `throw`, `value`
+es `CartContextValue`) y **falla en voz alta** donde está el problema, con un mensaje que nombra la
+causa. Segundo, el componente que consume `useCart()` ya no tiene que lidiar con `null`: el tipo
+de retorno lo promete y el `if` lo cumple. Tercero, `<CartContext value={...}>` sin `.Provider` es la
+forma de React 19; `<CartContext.Provider>` sigue funcionando, aunque el blog de React 19 anuncia
+que se deprecará en versiones futuras.
+
+<Pregunta id="ert-hook-con-guarda" />
+
+<Ejercicio id="tsx-contexto-del-carrito" />
+
+### Un último golpe de tipos: derivar el catálogo
+
+Cuando el catálogo crece, mantener `Action` a mano se vuelve repetitivo. Una opción es **derivarlo
+de un mapa**: un tipo mapeado construye una variante por clave. No es obligatorio, pero es un buen
+ejercicio de tipos mapeados y condicionales aplicados a React.
+
+<Ejercicio id="ts-acciones-desde-un-mapa" />
+
+## Hooks genéricos: una plantilla con un hueco
+
+Los custom hooks que reutilizan lógica (leer de `localStorage`, hacer `fetch`, alternar un booleano)
+funcionan con **cualquier tipo de dato**. Para no perder ese tipo por el camino, se parametrizan con
+un **tipo genérico** (`<T>`): el hueco en la plantilla que se rellena al usarla.
+
+```ts
+import { useState } from "react";
+
+export function useContador<T>(initial: T) {
+  const [value, setValue] = useState<T>(initial);
+  return [value, setValue] as const;
+}
+
+const [n, setN] = useContador(0); // T = number, sin escribirlo
+setN(n + 1);
+setN("a"); // error TS2345
+```
+
+El compilador **infiere** `T` mirando los argumentos: el manual de TypeScript explica que la
+inferencia mantiene el código corto, y que a veces hay que dar el argumento de tipo a mano cuando el
+compilador no lo consigue.
+
+### Primera trampa: `as const` y la forma del retorno
+
+Quita el `as const` y mira qué pasa:
+
+```ts
+export function useContador<T>(initial: T) {
+  const [value, setValue] = useState<T>(initial);
+  return [value, setValue]; // sin as const
+}
+
+const [n, setN] = useContador(0);
+// n: number | Dispatch<SetStateAction<number>>
+```
+
+Un literal de array se infiere como **array** de unión, no como tupla. Al desestructurarlo, cada
+variable recibe la unión, y `n + 1` deja de compilar. Se arregla con `as const` (tupla de solo
+lectura) o anotando el tipo de retorno.
+
+<Pregunta id="ert-tupla-as-const" />
+
+### Segunda trampa: los literales se ensanchan
+
+```ts
+function usePreferencia<T>(clave: string, inicial: T) { /* … */ }
+
+const [tema, setTema] = usePreferencia("tema", "claro"); // T = string
+```
+
+`T` no está restringido, así que `"claro"` se ensancha a `string` y el hook acepta cualquier
+cadena. Si quieres un tipo más estrecho hay que decirlo: `usePreferencia<Tema>("tema", "claro")`.
+
+<Pregunta id="ert-literal-ensanchado" />
+
+### Tercera trampa: `T` que no aparece en ningún argumento
+
+```tsx
+function useFetch<T>(url: string) {
+  const [data] = useState<T | null>(null);
+  return { data };
+}
+
+const { data } = useFetch("/api/usuario"); // data: unknown
+```
+
+Aquí no hay ningún valor del que sacar `T`: se infiere `unknown`, y acceder a `data?.nombre` es un
+error. El remedio es el argumento de tipo explícito: `useFetch<Usuario>("/api/usuario")`.
+
+<Pregunta id="ert-t-sin-inferencia" />
+
+### Y la verdad incómoda
+
+Esa anotación, `<Usuario>`, no comprueba nada. Es una **afirmación** tuya sobre lo que devuelve el
+servidor. Lo mismo ocurre con `JSON.parse` dentro de `useLocalStorage<T>`: devuelve lo que
+haya, y el `as T` solo se lo cuenta al compilador. Un hook genérico propaga tipos de dentro hacia
+fuera, pero nada **de fuera hacia dentro**.
+
+<Pregunta id="ert-json-parse-promesa" />
+
+<Callout type="clave">
+
+Un tipo genérico en un hook es una promesa al compilador, no un guardia en tiempo de ejecución. Úsalo
+para que el tipo viaje desde el dato que entra hasta el componente que lo consume; para datos que
+vienen de la red o del almacenamiento, valida con una librería (como Zod) o con tus propios *type guards*.
+
+</Callout>
+
+<Profundiza titulo="¿y si el tipo de T está en el valor inicial pero quiero conservar el literal?">
+
+TypeScript 5.0 añadió el modificador `const` en parámetros de tipo (`function f<const T>(x: T)`),
+que conserva los literales en la inferencia. En un hook de estado no suele ser lo que quieres: un
+`useState<"claro">` solo admitiría `"claro"` como siguiente valor. Lo habitual es nombrar el tipo
+(`Tema`) y pasarlo como argumento.
+
+</Profundiza>
+
+<Ejercicio id="ts-use-local-storage-generico" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #2210 con las cuatro preguntas.
+
+**1. ¿Cómo se tipan las acciones?** Con una unión discriminada: cada variante tiene su sello
+literal y sus propios campos. `dispatch({ type: "ADD_WISH", sku })` deja de compilar, y un campo
+olvidado o de más también. El síntoma #2 (el botón que no hacía nada) se habría visto en el editor
+antes de abrir el navegador.
+
+**2. ¿Qué esconde `null!` y cuál es la alternativa?** Esconde que el valor por defecto de un
+contexto, cuando no hay proveedor, es `null`. La alternativa es decir la verdad en el tipo
+(`createContext<CartContextValue | null>(null)`) y quitar el `null` en el hook con una comprobación
+que lanza un error con nombre y apellidos. Así `/404` falla con "useCart debe usarse dentro de
+`<CartProvider>`" en vez de un `TypeError` sin pistas. El síntoma #1.
+
+**3. ¿Cómo se escribe un hook genérico?** Con un parámetro de tipo que aparezca en los argumentos
+(para que se infiera) y un retorno `as const` (para que sea una tupla); y con el argumento de tipo
+explícito cuando `T` se ensancha o no aparece en los argumentos.
+
+**4. ¿Qué no comprueba TypeScript?** Lo que entra en tiempo de ejecución: lo que devuelve la red, lo
+que hay en `localStorage`, lo que pone el usuario en un campo. Los tipos se borran al compilar.
+
+## Lo que ahora puedes explicar
+
+Si mañana alguien en tu equipo escribe `useReducer` con `{ type: string; payload?: any }` y un
+`default: return state`, ya sabes qué decir: ese reducer compila cualquier cosa y no avisa de nada, y
+cada typo es un bug silencioso. Sabes tipar acciones con uniones discriminadas, hacer que el
+compilador cuente las variantes, crear un contexto que no mienta, y escribir un hook genérico sin
+perder la tupla ni los literales.
+
+Hasta aquí, los tipos han viajado de dentro hacia fuera, de los datos a los componentes. En la
+siguiente lección pasan a los propios componentes: un `Select` o una tabla que infieren el tipo de
+lo que reciben, y un `Button` que a veces es un enlace y otras un botón, con las props correctas en
+cada caso.
