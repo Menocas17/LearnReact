@@ -13,7 +13,15 @@ export const componentesYProps: LessonDef = {
   minutes: 50,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "JQBaytmgmGo",
+      title: "React 19 Tutorial - 8 - Props",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Cómo se pasan datos de padre a hijo mediante props; fíjate en que las props son de solo lectura.",
+    },
+  ],
   sources: [
     { title: "react.dev: Your First Component", url: "https://react.dev/learn/your-first-component" },
     { title: "react.dev: Passing Props to a Component", url: "https://react.dev/learn/passing-props-to-a-component" },

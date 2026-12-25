@@ -13,7 +13,15 @@ export const eventosYUsestate: LessonDef = {
   minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "V9i3cGD-mts",
+      title: "Learn React Hooks: useState - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "useState como memoria del componente entre renders; fíjate en que actualizar el estado dispara un nuevo render.",
+    },
+  ],
   sources: [
     { title: "react.dev: Responding to Events", url: "https://react.dev/learn/responding-to-events" },
     { title: "react.dev: State: A Component's Memory", url: "https://react.dev/learn/state-a-components-memory" },

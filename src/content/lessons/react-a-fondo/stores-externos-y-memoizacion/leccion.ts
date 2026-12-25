@@ -13,7 +13,22 @@ export const storesExternosYMemoizacion: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "NBjycPpPHQQ",
+      title: "Why Does No One Use The Right React Hook",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Cuándo useSyncExternalStore es la herramienta correcta para suscribirse a datos externos.",
+    },
+    {
+      youtubeId: "vpE9I_eqHdM",
+      title: "Learn React Hooks: useMemo - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "useMemo y memoización; fíjate en cuándo el cálculo es lo bastante caro para justificarla.",
+    },
+  ],
   sources: [
     { title: "react.dev: useSyncExternalStore", url: "https://react.dev/reference/react/useSyncExternalStore" },
     { title: "react.dev: You Might Not Need an Effect (Subscribing to an external store)", url: "https://react.dev/learn/you-might-not-need-an-effect" },

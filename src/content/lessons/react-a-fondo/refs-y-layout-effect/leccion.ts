@@ -13,7 +13,22 @@ export const refsYLayoutEffect: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "42BkpGe8oxg",
+      title: "Learn React Hooks: useRef - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "useRef para valores mutables y nodos del DOM; fíjate en que cambiar ref.current no provoca un render.",
+    },
+    {
+      youtubeId: "9GAt97z8Jc4",
+      title: "Learn React Hooks: useLayoutEffect - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "Diferencia entre useLayoutEffect y useEffect; fíjate en el momento exacto respecto al pintado.",
+    },
+  ],
   sources: [
     { title: "React: useRef (referencia)", url: "https://react.dev/reference/react/useRef" },
     { title: "React: Referencing Values with Refs", url: "https://react.dev/learn/referencing-values-with-refs" },

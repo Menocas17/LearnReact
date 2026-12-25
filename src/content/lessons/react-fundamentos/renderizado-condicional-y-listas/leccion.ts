@@ -13,7 +13,15 @@ export const renderizadoCondicionalYListas: LessonDef = {
   minutes: 50,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "lRB-RAZeaHg",
+      title: "React 19 Tutorial - 11 - Rendering Lists",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Renderizar listas con map; fíjate en el papel de la prop key.",
+    },
+  ],
   sources: [
     { title: "react.dev: Conditional Rendering", url: "https://react.dev/learn/conditional-rendering" },
     { title: "react.dev: Rendering Lists", url: "https://react.dev/learn/rendering-lists" },

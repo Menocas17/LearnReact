@@ -13,7 +13,22 @@ export const errorBoundariesYPortals: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "OQQAv8t3bfc",
+      title: "Error Handling in React (Complete Tutorial)",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "Cómo capturar errores de render con error boundaries; fíjate en qué errores no capturan.",
+    },
+    {
+      youtubeId: "LyLa7dU5tp8",
+      title: "Learn React Portal In 12 Minutes By Building A Modal",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "createPortal con un modal; fíjate en que el árbol de React no cambia aunque el DOM sí.",
+    },
+  ],
   sources: [
     { title: "react.dev: Component (Error boundaries)", url: "https://react.dev/reference/react/Component" },
     { title: "react.dev: createPortal", url: "https://react.dev/reference/react-dom/createPortal" },

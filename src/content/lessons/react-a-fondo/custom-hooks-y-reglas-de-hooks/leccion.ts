@@ -13,7 +13,22 @@ export const customHooksYReglasDeHooks: LessonDef = {
   minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "I2Bgi0Qcdvc",
+      title: "Custom Hooks in React (Design Patterns)",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "Extraer lógica con estado a un custom hook; fíjate en qué se comparte (la lógica) y qué no (el estado).",
+    },
+    {
+      youtubeId: "YdJPtx-ovWM",
+      title: "React 19 Tutorial - 19 - Rules of Hooks",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Las reglas de los hooks; fíjate en por qué importa el orden de las llamadas.",
+    },
+  ],
   sources: [
     { title: "react.dev: Reusing Logic with Custom Hooks", url: "https://react.dev/learn/reusing-logic-with-custom-hooks" },
     { title: "react.dev: Rules of Hooks", url: "https://react.dev/reference/rules/rules-of-hooks" },

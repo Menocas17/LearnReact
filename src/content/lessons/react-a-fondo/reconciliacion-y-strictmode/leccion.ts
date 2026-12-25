@@ -13,7 +13,15 @@ export const reconciliacionYStrictmode: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "XUwzASyHr4Q",
+      title: "This One Line Of Code Catches React Bugs For You",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Qué hace StrictMode y por qué renderiza y ejecuta efectos dos veces en desarrollo.",
+    },
+  ],
   sources: [
     { title: "React: Preserving and Resetting State", url: "https://react.dev/learn/preserving-and-resetting-state" },
     { title: "React: Rendering Lists (keys)", url: "https://react.dev/learn/rendering-lists" },

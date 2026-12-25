@@ -13,7 +13,22 @@ export const reducersYContext: LessonDef = {
   minutes: 55,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "rgp_iCVS8ys",
+      title: "Learn React Hooks: useReducer - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "useReducer: acciones y función reducer; fíjate en cómo se centraliza la lógica de las transiciones de estado.",
+    },
+    {
+      youtubeId: "HYKDUF8X3qI",
+      title: "Learn React Hooks: useContext - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "useContext para evitar el prop drilling; fíjate en qué componentes se vuelven a renderizar.",
+    },
+  ],
   sources: [
     { title: "react.dev: useReducer", url: "https://react.dev/reference/react/useReducer" },
     { title: "react.dev: Extracting State Logic into a Reducer", url: "https://react.dev/learn/extracting-state-logic-into-a-reducer" },

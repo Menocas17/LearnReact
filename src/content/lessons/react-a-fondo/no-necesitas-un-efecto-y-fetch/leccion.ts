@@ -13,7 +13,15 @@ export const noNecesitasUnEfectoYFetch: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "V1f8MOQiHRw",
+      title: "You might not need useEffect() ...",
+      channel: "Academind",
+      lang: "en",
+      focus: "Casos en que un efecto sobra; fíjate en qué se puede calcular durante el render o resolver en un manejador de eventos.",
+    },
+  ],
   sources: [
     { title: "React: You Might Not Need an Effect", url: "https://react.dev/learn/you-might-not-need-an-effect" },
     { title: "React: Synchronizing with Effects", url: "https://react.dev/learn/synchronizing-with-effects" },

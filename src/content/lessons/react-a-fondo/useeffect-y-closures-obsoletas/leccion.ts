@@ -13,7 +13,22 @@ export const useeffectYClosuresObsoletas: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "dH6i3GurZW8",
+      title: "Mastering React's useEffect",
+      channel: "Jack Herrington",
+      lang: "en",
+      focus: "Cómo sincronizar con useEffect; fíjate en el array de dependencias y en la limpieza.",
+    },
+    {
+      youtubeId: "hT2yWeHU37U",
+      title: "React 19.2 New useEffectEvent Hook: Game Changer or Gimmick?",
+      channel: "Jack Herrington",
+      lang: "en",
+      focus: "useEffectEvent como respuesta a valores obsoletos dentro de efectos; fíjate en qué lee siempre el valor más reciente.",
+    },
+  ],
   sources: [
     { title: "React: useEffect", url: "https://react.dev/reference/react/useEffect" },
     { title: "React: Synchronizing with Effects", url: "https://react.dev/learn/synchronizing-with-effects" },
