@@ -1,57 +1,5 @@
 import type { ExerciseDef } from "@/content/types";
 
-/**
- * Ayudas de los tests que usan formularios. El mini DOM del runner (linkedom) no implementa el
- * evento nativo "input", así que React no dispara onChange con view.type: estas funciones simulan
- * lo que hace el navegador (foco, escribir, tecla) para que React vea el cambio.
- */
-const AYUDAS = `import { act } from "learnreact/dom";
-
-function evento(el: any, tipo: string) {
-  const Evento = el.ownerDocument.defaultView.Event;
-  return el.dispatchEvent(new Evento(tipo, { bubbles: true, cancelable: true }));
-}
-
-async function escribir(el: any, valor: string) {
-  el.attachEvent ??= () => {};
-  el.detachEvent ??= () => {};
-  if (el.nodeName === "INPUT" && !el.getAttribute("type")) el.setAttribute("type", "text");
-  await act(async () => {
-    evento(el, "focusin");
-  });
-  await act(async () => {
-    const poner = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!;
-    poner.call(el, valor);
-    evento(el, "keyup");
-  });
-}
-
-async function elegir(select: any, valor: string) {
-  await act(async () => {
-    for (const o of select.querySelectorAll("option")) if (o.getAttribute("value") === valor) o.selected = true;
-    evento(select, "change");
-  });
-}
-
-async function alternar(casilla: any) {
-  await act(async () => {
-    casilla.checked = !casilla.checked;
-    evento(casilla, "click");
-  });
-}
-
-async function enviar(form: any) {
-  let prevenido = false;
-  await act(async () => {
-    const Evento = form.ownerDocument.defaultView.Event;
-    const ev = new Evento("submit", { bubbles: true, cancelable: true });
-    form.dispatchEvent(ev);
-    prevenido = ev.defaultPrevented;
-  });
-  return prevenido;
-}
-`;
-
 const buscador: ExerciseDef = {
   id: "react-form-buscador-controlado",
   title: "Un buscador que se queda mudo",
@@ -84,7 +32,6 @@ export function Buscador({ tareas }: { tareas: string[] }) {
   tests: {
     "/buscador.test.tsx": `import { render } from "learnreact/dom";
 import { Buscador } from "./buscador";
-${AYUDAS}
 const tareas = ["Revisar PR", "Actualizar docs", "Revertir despliegue"];
 
 test("render inicial: todas las tareas y el input vacío", async () => {
@@ -96,28 +43,28 @@ test("render inicial: todas las tareas y el input vacío", async () => {
 
 test("escribir filtra la lista sin distinguir mayúsculas", async () => {
   const view = await render(<Buscador tareas={tareas} />);
-  await escribir(view.query("input"), "REV");
+  await view.type(view.query("input"), "REV");
   expect(view.queryAll("li").map((li) => li.textContent)).toEqual(["Revisar PR", "Revertir despliegue"]);
   expect(view.text()).toContain("Resultados: 2");
 });
 
 test("el input conserva exactamente lo escrito", async () => {
   const view = await render(<Buscador tareas={tareas} />);
-  await escribir(view.query("input"), "Docs");
+  await view.type(view.query("input"), "Docs");
   expect((view.query("input") as any).value).toBe("Docs");
   expect(view.queryAll("li")).toHaveLength(1);
 });
 
 test("sin coincidencias, cero resultados", async () => {
   const view = await render(<Buscador tareas={tareas} />);
-  await escribir(view.query("input"), "zzz");
+  await view.type(view.query("input"), "zzz");
   expect(view.queryAll("li")).toHaveLength(0);
   expect(view.text()).toContain("Resultados: 0");
 });
 
 test("Limpiar vacía el estado Y el input", async () => {
   const view = await render(<Buscador tareas={tareas} />);
-  await escribir(view.query("input"), "rev");
+  await view.type(view.query("input"), "rev");
   await view.click("button");
   expect((view.query("input") as any).value).toBe("");
   expect(view.queryAll("li")).toHaveLength(3);
@@ -125,9 +72,9 @@ test("Limpiar vacía el estado Y el input", async () => {
 
 test("se puede seguir escribiendo tras limpiar", async () => {
   const view = await render(<Buscador tareas={tareas} />);
-  await escribir(view.query("input"), "rev");
+  await view.type(view.query("input"), "rev");
   await view.click("button");
-  await escribir(view.query("input"), "act");
+  await view.type(view.query("input"), "act");
   expect(view.queryAll("li").map((li) => li.textContent)).toEqual(["Actualizar docs"]);
 });
 `,
@@ -217,7 +164,6 @@ export function EditorTarea({ inicial = {}, onGuardar }: Props) {
     "/editor.test.tsx": `import { renderToStaticMarkup } from "react-dom/server";
 import { render } from "learnreact/dom";
 import { EditorTarea } from "./editor";
-${AYUDAS}
 const campo = (view: any, nombre: string) => view.query('[name="' + nombre + '"]');
 
 // React avisa por consola de los usos incorrectos (value sin onChange, hijos en textarea, selected en option...).
@@ -249,33 +195,33 @@ test("los valores iniciales vienen de la prop inicial", () => {
 test("Guardar está desactivado mientras el título esté vacío", async () => {
   const view = await render(<EditorTarea onGuardar={() => {}} />);
   expect(view.query("button").hasAttribute("disabled")).toBe(true);
-  await escribir(campo(view, "titulo"), "   ");
+  await view.type(campo(view, "titulo"), "   ");
   expect(view.query("button").hasAttribute("disabled")).toBe(true);
-  await escribir(campo(view, "titulo"), "Revisar PR");
+  await view.type(campo(view, "titulo"), "Revisar PR");
   expect(view.query("button").hasAttribute("disabled")).toBe(false);
 });
 
 test("todos los campos se pueden editar", async () => {
   const view = await render(<EditorTarea onGuardar={() => {}} />);
-  await escribir(campo(view, "horas"), "3.5");
+  await view.type(campo(view, "horas"), "3.5");
   expect(campo(view, "horas").value).toBe("3.5");
-  await elegir(campo(view, "prioridad"), "baja");
+  await view.change(campo(view, "prioridad"), "baja");
   expect(campo(view, "prioridad").value).toBe("baja");
-  await alternar(campo(view, "urgente"));
+  await view.click(campo(view, "urgente"));
   expect(campo(view, "urgente").checked).toBe(true);
-  await escribir(campo(view, "notas"), "ojo con el caché");
+  await view.type(campo(view, "notas"), "ojo con el caché");
   expect(campo(view, "notas").value).toBe("ojo con el caché");
 });
 
 test("al enviar: preventDefault y onGuardar con los tipos correctos", async () => {
   const llamadas: unknown[] = [];
   const view = await render(<EditorTarea onGuardar={(b) => llamadas.push(b)} />);
-  await escribir(campo(view, "titulo"), "  Revisar PR ");
-  await escribir(campo(view, "horas"), "3");
-  await elegir(campo(view, "prioridad"), "alta");
-  await alternar(campo(view, "urgente"));
-  await escribir(campo(view, "notas"), "ojo");
-  const prevenido = await enviar(view.query("form"));
+  await view.type(campo(view, "titulo"), "  Revisar PR ");
+  await view.type(campo(view, "horas"), "3");
+  await view.change(campo(view, "prioridad"), "alta");
+  await view.click(campo(view, "urgente"));
+  await view.type(campo(view, "notas"), "ojo");
+  const prevenido = await view.submit(view.query("form"));
   expect(prevenido).toBe(true);
   expect(llamadas).toEqual([{ titulo: "Revisar PR", horas: 3, prioridad: "alta", urgente: true, notas: "ojo" }]);
   expect(typeof (llamadas[0] as any).horas).toBe("number");
@@ -288,8 +234,8 @@ test("React no ha avisado de ningún uso incorrecto de los campos", () => {
 test("horas vacías llegan como 0", async () => {
   const llamadas: any[] = [];
   const view = await render(<EditorTarea onGuardar={(b) => llamadas.push(b)} />);
-  await escribir(campo(view, "titulo"), "Algo");
-  await enviar(view.query("form"));
+  await view.type(campo(view, "titulo"), "Algo");
+  await view.submit(view.query("form"));
   expect(llamadas[0].horas).toBe(0);
   expect(llamadas[0].prioridad).toBe("media");
 });
@@ -493,7 +439,6 @@ export function PanelTareas({ tareas, onGuardar }: { tareas: Tarea[]; onGuardar:
   tests: {
     "/panel.test.tsx": `import { render } from "learnreact/dom";
 import { PanelTareas } from "./panel";
-${AYUDAS}
 const tareas = [
   { id: 1, titulo: "Revisar PR" },
   { id: 2, titulo: "Actualizar docs" },
@@ -516,7 +461,7 @@ test("al elegir otra tarea, el input muestra SU título", async () => {
 
 test("lo escrito en una tarea se descarta al cambiar de tarea", async () => {
   const view = await render(<PanelTareas tareas={tareas} onGuardar={() => {}} />);
-  await escribir(input(view), "borrador a medias");
+  await view.type(input(view), "borrador a medias");
   await elegirTarea(view, 2);
   expect(input(view).value).toBe("Actualizar docs");
   await elegirTarea(view, 1);
@@ -527,14 +472,14 @@ test("Guardar entrega el id elegido y el texto del input", async () => {
   const llamadas: unknown[] = [];
   const view = await render(<PanelTareas tareas={tareas} onGuardar={(id, t) => llamadas.push([id, t])} />);
   await elegirTarea(view, 2);
-  await escribir(input(view), "Docs v2");
+  await view.type(input(view), "Docs v2");
   await guardar(view);
   expect(llamadas).toEqual([[2, "Docs v2"]]);
 });
 
 test("lo escrito se queda en el input", async () => {
   const view = await render(<PanelTareas tareas={tareas} onGuardar={() => {}} />);
-  await escribir(input(view), "algo");
+  await view.type(input(view), "algo");
   expect(input(view).value).toBe("algo");
 });
 `,
