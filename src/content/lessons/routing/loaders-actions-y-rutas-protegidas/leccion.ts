@@ -13,7 +13,22 @@ export const loadersActionsYRutasProtegidas: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "waI5CDisiuM",
+      title: "React Router V7 FullStack CRUD Tutorial | Learn Routing, Loaders, Actions...",
+      channel: "PedroTech",
+      lang: "en",
+      focus: "Tutorial de React Router v7 que incluye loaders y actions.",
+    },
+    {
+      youtubeId: "pw8FAg07kdo",
+      title: "React Router 7 Tutorial (framework mode)",
+      channel: "Remix",
+      lang: "en",
+      focus: "Tutorial de React Router 7 en modo framework, del equipo de Remix.",
+    },
+  ],
   sources: [
     { title: "React Router: modos (declarativo, datos y framework)", url: "https://reactrouter.com/start/modes" },
     { title: "React Router: Data Loading (modo datos)", url: "https://reactrouter.com/start/data/data-loading" },

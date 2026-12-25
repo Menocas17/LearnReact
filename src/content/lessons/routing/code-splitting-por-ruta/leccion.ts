@@ -13,7 +13,15 @@ export const codeSplittingPorRuta: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "JU6sl_yyZqs",
+      title: "Speed Up Your React Apps With Code Splitting",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Code splitting en React con React.lazy; relaciónalo con dividir el código por ruta.",
+    },
+  ],
   sources: [
     { title: "React: lazy", url: "https://react.dev/reference/react/lazy" },
     { title: "React: Suspense", url: "https://react.dev/reference/react/Suspense" },

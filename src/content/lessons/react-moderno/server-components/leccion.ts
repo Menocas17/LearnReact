@@ -13,7 +13,22 @@ export const serverComponents: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "pOo7x8OiAec",
+      title: "And Now You Understand React Server Components | Kent C. Dodds",
+      channel: "React Conf",
+      lang: "en",
+      focus: "Charla sobre cómo funcionan los Server Components; fíjate en qué se ejecuta en el servidor y qué llega al cliente.",
+    },
+    {
+      youtubeId: "rGPpQdbDbwo",
+      title: "React Server Components Change Everything",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Introducción a los Server Components; contrasta su modelo con el de los componentes que solo corren en el cliente.",
+    },
+  ],
   sources: [
     { title: "React: Server Components", url: "https://react.dev/reference/rsc/server-components" },
     { title: "React: 'use client'", url: "https://react.dev/reference/rsc/use-client" },

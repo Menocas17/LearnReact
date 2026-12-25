@@ -13,7 +13,22 @@ export const animacionesYDarkMode: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "9-fO_2xTpgY",
+      title: "React Animation Course with Motion - Become an Animations Pro in 1 Hour",
+      channel: "PedroTech",
+      lang: "en",
+      focus: "Curso de animaciones en React con la librería Motion.",
+    },
+    {
+      youtubeId: "drWn3MP9bmU",
+      title: "Tailwind CSS v4 Dark Mode Toggle Tutorial in ReactJS",
+      channel: "DoCodeWithHarsh",
+      lang: "en",
+      focus: "Cómo implementar un interruptor de modo oscuro con Tailwind CSS v4 en React.",
+    },
+  ],
   sources: [
     {
       title: "MDN: Using CSS transitions",

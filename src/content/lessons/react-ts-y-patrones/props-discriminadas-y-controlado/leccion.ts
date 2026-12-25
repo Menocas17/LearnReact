@@ -13,7 +13,15 @@ export const propsDiscriminadasYControlado: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "TRZ6K7hzBzo",
+      title: "Controlled vs Uncontrolled Components in React | Explained Clearly",
+      channel: "Code Ryan",
+      lang: "en",
+      focus: "Diferencia entre componentes controlados y no controlados.",
+    },
+  ],
   sources: [
     { title: "React: <input> (controlado y no controlado, avisos de value sin onChange)", url: "https://react.dev/reference/react-dom/components/input" },
     { title: "React: Sharing State Between Components (componentes controlados y no controlados)", url: "https://react.dev/learn/sharing-state-between-components" },

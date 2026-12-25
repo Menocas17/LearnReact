@@ -13,7 +13,22 @@ export const accesibilidadAvanzada: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "e2nkq3h1P68",
+      title: "Learn Accessibility - Full a11y Tutorial",
+      channel: "freeCodeCamp.org",
+      lang: "en",
+      focus: "Curso completo de accesibilidad web; úsalo como repaso general de los conceptos de a11y.",
+    },
+    {
+      youtubeId: "Y7nhXvJ7yH8",
+      title: "How to Handle Accessibility Like a Senior Dev",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Enfoque práctico de accesibilidad para desarrolladores.",
+    },
+  ],
   sources: [
     { title: "W3C WAI: Using ARIA (primera regla de ARIA)", url: "https://www.w3.org/TR/using-aria/" },
     { title: "W3C WAI-ARIA APG: Developing a Keyboard Interface", url: "https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/" },

@@ -13,7 +13,22 @@ export const tiparPropsYEventos: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "KpA6oEaCHtk",
+      title: "React TypeScript Tutorial - 3 - Typing Props",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Cómo tipar las props de un componente con TypeScript.",
+    },
+    {
+      youtubeId: "xNSIHFi8o2M",
+      title: "React TypeScript Tutorial - 6 - Event Props",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Cómo tipar props que reciben manejadores de eventos.",
+    },
+  ],
   sources: [
     { title: "React: Using TypeScript", url: "https://react.dev/learn/typescript" },
     { title: "React 19 Upgrade Guide (cambios de tipos, defaultProps, useRef)", url: "https://react.dev/blog/2024/04/25/react-19-upgrade-guide" },

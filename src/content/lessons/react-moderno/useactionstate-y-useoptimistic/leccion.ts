@@ -13,7 +13,22 @@ export const useactionstateYUseoptimistic: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "-aBKrvK5Vn8",
+      title: "Learn useActionState In 8 Minutes - React Hooks Simplified",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Uso de useActionState para manejar el estado de una acción; fíjate en cómo se enlaza con un formulario.",
+    },
+    {
+      youtubeId: "iNQbsdhOqGI",
+      title: "React 19 Hooks - useTransition, useActionState, useFormStatus, useOptimistic in 20 mins",
+      channel: "BoroByte",
+      lang: "en",
+      focus: "Recorrido por los hooks de React 19 de esta lección: useActionState, useFormStatus y useOptimistic.",
+    },
+  ],
   sources: [
     { title: "React: useActionState (referencia)", url: "https://react.dev/reference/react/useActionState" },
     { title: "React: useOptimistic (referencia)", url: "https://react.dev/reference/react/useOptimistic" },

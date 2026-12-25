@@ -13,7 +13,15 @@ export const tailwindYCssModules: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "R5EXap3vNDA",
+      title: "Curso Tailwind CSS 4 desde cero",
+      channel: "midudev",
+      lang: "es",
+      focus: "Curso en español de Tailwind CSS 4 desde cero.",
+    },
+  ],
   sources: [
     { title: "Tailwind CSS: Styling with utility classes", url: "https://tailwindcss.com/docs/styling-with-utility-classes" },
     { title: "Tailwind CSS: Detecting classes in source files", url: "https://tailwindcss.com/docs/detecting-classes-in-source-files" },

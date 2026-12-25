@@ -13,7 +13,15 @@ export const compoundYHeadless: LessonDef = {
   minutes: 85,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "N_WgBU3S9W8",
+      title: "Compound Components in React (Design Patterns)",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "El patrón de compound components en React; fíjate en cómo los subcomponentes comparten estado.",
+    },
+  ],
   sources: [
     { title: "React: useContext (proveedor más cercano, valor por defecto, re-renders)", url: "https://react.dev/reference/react/useContext" },
     { title: "React: createContext", url: "https://react.dev/reference/react/createContext" },

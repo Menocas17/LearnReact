@@ -13,7 +13,22 @@ export const radixShadcnYVariantes: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "v0_AT8zaLo8",
+      title: "Build Your UI Component Library in React & Next.js | ShadCN UI for Beginners",
+      channel: "Dave Gray",
+      lang: "en",
+      focus: "Introducción a shadcn/ui para construir una librería de componentes.",
+    },
+    {
+      youtubeId: "kHQNK2jU_TQ",
+      title: "Class Variance Authority (CVA) Quickstart",
+      channel: "Coding in Public",
+      lang: "en",
+      focus: "Inicio rápido de CVA para definir variantes de componentes.",
+    },
+  ],
   sources: [
     { title: "Radix Primitives: Introduction", url: "https://www.radix-ui.com/primitives/docs/overview/introduction" },
     { title: "Radix Primitives: Composition (asChild)", url: "https://www.radix-ui.com/primitives/docs/guides/composition" },

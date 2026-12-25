@@ -13,7 +13,22 @@ export const estadoYReducersTipados: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "lSh9RyYcnPA",
+      title: "React TypeScript Tutorial - 12 - useReducer Hook",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Uso de useReducer con TypeScript.",
+    },
+    {
+      youtubeId: "bcmes6hUO3U",
+      title: "React TypeScript Tutorial - 13 - useReducer Strict Action Types",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Tipado estricto de las acciones de un reducer.",
+    },
+  ],
   sources: [
     { title: "react.dev: Using TypeScript (useReducer, useContext)", url: "https://react.dev/learn/typescript" },
     { title: "react.dev: useReducer", url: "https://react.dev/reference/react/useReducer" },

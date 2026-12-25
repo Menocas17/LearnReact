@@ -13,7 +13,22 @@ export const routingSpaYReactRouter: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "h7MTWLv3xvw",
+      title: "React Router V7 Tutorial - Routing, Nested Routes, Data Loading, Layouts...",
+      channel: "PedroTech",
+      lang: "en",
+      focus: "Rutas, rutas anidadas y layouts con React Router v7.",
+    },
+    {
+      youtubeId: "NVuxUktUvxc",
+      title: "React Router 7 is amazing - despite it's confusing docs!",
+      channel: "Maximilian Schwarzmüller",
+      lang: "en",
+      focus: "Visión general de React Router 7.",
+    },
+  ],
   sources: [
     { title: "MDN: History API", url: "https://developer.mozilla.org/en-US/docs/Web/API/History_API" },
     { title: "MDN: History.pushState()", url: "https://developer.mozilla.org/en-US/docs/Web/API/History/pushState" },

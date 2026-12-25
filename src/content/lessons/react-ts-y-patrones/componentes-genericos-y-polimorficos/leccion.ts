@@ -13,7 +13,29 @@ export const componentesGenericosYPolimorficos: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "5s6dIkrv6Y4",
+      title: "Learn React Generic Components In 6 Minutes",
+      channel: "Web Dev Simplified",
+      lang: "en",
+      focus: "Introducción a los componentes genéricos en React con TypeScript.",
+    },
+    {
+      youtubeId: "zqz-lEHjJr4",
+      title: "Most React devs don’t understand generic components",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Explicación de los componentes genéricos por un referente de TypeScript; fíjate en qué se infiere del tipo.",
+    },
+    {
+      youtubeId: "uZ8GZm5KEXY",
+      title: "React TypeScript Tutorial - 24 - Polymorphic Components",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Componentes polimórficos tipados con TypeScript.",
+    },
+  ],
   sources: [
     { title: "TypeScript Handbook: Generics", url: "https://www.typescriptlang.org/docs/handbook/2/generics.html" },
     { title: "TypeScript 5.4: la utilidad NoInfer", url: "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html" },

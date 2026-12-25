@@ -13,7 +13,22 @@ export const reactCompilerYRefComoProp: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "40osg7LoShc",
+      title: "React Compiler Explained in 3 Minutes (Goodbye, re-renders)",
+      channel: "Better Stack",
+      lang: "en",
+      focus: "Resumen breve de qué hace el React Compiler; compáralo con la memoización manual que explica la lección.",
+    },
+    {
+      youtubeId: "n7JQ1FHzimI",
+      title: "React 19 Improvement: Ref as a Prop Explained!",
+      channel: "Code with Ashish",
+      lang: "en",
+      focus: "Cómo pasar ref como una prop normal en React 19; relaciónalo con la desaparición de forwardRef.",
+    },
+  ],
   sources: [
     { title: "React Compiler: introducción", url: "https://react.dev/learn/react-compiler/introduction" },
     { title: "React Compiler: instalación", url: "https://react.dev/learn/react-compiler/installation" },

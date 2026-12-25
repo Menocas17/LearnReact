@@ -13,7 +13,22 @@ export const searchParamsYTanstackRouter: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "s5VUDw7aOOQ",
+      title: "Search Params in TanStack Router | Full Guide",
+      channel: "Amin Mousavi",
+      lang: "en",
+      focus: "Guía completa de search params en TanStack Router.",
+    },
+    {
+      youtubeId: "KcKkwF55Pes",
+      title: "Tanstack Router in React (Complete Tutorial)",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "Tutorial completo de TanStack Router.",
+    },
+  ],
   sources: [
     { title: "React Router: useSearchParams", url: "https://reactrouter.com/api/hooks/useSearchParams" },
     { title: "React Router: State Management (URL Search Params)", url: "https://reactrouter.com/explanation/state-management" },

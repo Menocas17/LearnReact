@@ -13,7 +13,22 @@ export const transicionesYActions: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "1xjSQJWejZM",
+      title: "Learn React Hooks: useTransition - Simply Explained!",
+      channel: "Cosden Solutions",
+      lang: "en",
+      focus: "Explicación de useTransition; fíjate en qué actualizaciones se marcan como no urgentes.",
+    },
+    {
+      youtubeId: "KI4gjUrOfOs",
+      title: "Master React 19.2 Async Everywhere — Boost Performance",
+      channel: "Jack Herrington",
+      lang: "en",
+      focus: "Vista de las capacidades asíncronas de React 19.2; relaciónalo con transiciones y Actions.",
+    },
+  ],
   sources: [
     { title: "React: useTransition", url: "https://react.dev/reference/react/useTransition" },
     { title: "React: startTransition", url: "https://react.dev/reference/react/startTransition" },
