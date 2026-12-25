@@ -13,7 +13,15 @@ export const formulariosConActionsYUploads: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "UJta0L40SAQ",
+      title: "🚀 Domina el nuevo hook useActionState en React 19 (explicado paso a paso)",
+      channel: "CodingTube",
+      lang: "es",
+      focus: "Explicación en español del hook useActionState de React 19; fíjate en el estado devuelto y en cómo se enlaza con la acción del formulario.",
+    },
+  ],
   sources: [
     { title: "react.dev: useActionState", url: "https://react.dev/reference/react/useActionState" },
     { title: "react.dev: <form>", url: "https://react.dev/reference/react-dom/components/form" },

@@ -13,7 +13,15 @@ export const reduxToolkitYRtkQuery: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "sKJU5_3Vx0A",
+      title: "Learn RTK Query in 30 Minutes - React Redux Toolkit RTK Query Tutorial For Beginners",
+      channel: "PedroTech",
+      lang: "en",
+      focus: "Introducción a RTK Query con Redux Toolkit; fíjate en cómo se define la API y cómo se obtienen los datos con hooks generados.",
+    },
+  ],
   sources: [
     { title: "Redux: Why Redux Toolkit is how you should use Redux", url: "https://redux.js.org/introduction/why-rtk-is-redux-today" },
     { title: "Redux Essentials, Part 2: Redux App Structure", url: "https://redux.js.org/tutorials/essentials/part-2-app-structure" },

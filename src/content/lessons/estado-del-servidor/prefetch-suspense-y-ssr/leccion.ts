@@ -13,7 +13,15 @@ export const prefetchSuspenseYSsr: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "0YnABMEy6wY",
+      title: "Build Next.js 14 Apps with Tanstack Query v5 - React Query Tutorial",
+      channel: "Programming with Umair",
+      lang: "en",
+      focus: "Uso de TanStack Query v5 dentro de una app Next.js con App Router; fíjate en cómo se integra con el renderizado del servidor.",
+    },
+  ],
   sources: [
     { title: "TanStack Query: Prefetching & Router Integration", url: "https://tanstack.com/query/latest/docs/framework/react/guides/prefetching" },
     { title: "TanStack Query: Suspense", url: "https://tanstack.com/query/latest/docs/framework/react/guides/suspense" },

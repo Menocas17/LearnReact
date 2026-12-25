@@ -13,7 +13,15 @@ export const restGraphqlYTrpc: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "veAb1fSp1Lk",
+      title: "tRPC, gRPC, GraphQL or REST: when to use what?",
+      channel: "Software Developer Diaries",
+      lang: "en",
+      focus: "Comparación anunciada en el título entre tRPC, gRPC, GraphQL y REST; úsala para contrastar cuándo conviene cada estilo de API.",
+    },
+  ],
   sources: [
     { title: "MDN: fetch()", url: "https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch" },
     { title: "MDN: HTTP request methods", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods" },

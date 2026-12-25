@@ -13,7 +13,15 @@ export const estrategiaYTestsUnitarios: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "CxSL0knFxAs",
+      title: "React Vite Testing Tutorial For Beginners - Vitest Testing Crash Course",
+      channel: "PedroTech",
+      lang: "en",
+      focus: "Curso intensivo de testing con Vitest en un proyecto React con Vite; fíjate en la configuración y en cómo se escriben los primeros tests.",
+    },
+  ],
   sources: [
     { title: "Kent C. Dodds: The Testing Trophy and Testing Classifications", url: "https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications" },
     { title: "Vitest: Getting Started", url: "https://vitest.dev/guide/" },

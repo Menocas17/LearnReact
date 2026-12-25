@@ -13,7 +13,15 @@ export const cacheYMutaciones: LessonDef = {
   minutes: 65,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "_EuPZrr3faU",
+      title: "TanStack React Query v5 - Full Guide (Setup, Mutations, Infinite Loading, Optimistic Updates)",
+      channel: "Coding in Flow",
+      lang: "en",
+      focus: "Según su título cubre mutaciones y actualización de caché con TanStack Query v5; fíjate en cómo se invalidan o actualizan las queries tras mutar.",
+    },
+  ],
   sources: [
     { title: "TanStack Query: Important Defaults", url: "https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults" },
     { title: "TanStack Query: Caching Examples", url: "https://tanstack.com/query/latest/docs/framework/react/guides/caching" },

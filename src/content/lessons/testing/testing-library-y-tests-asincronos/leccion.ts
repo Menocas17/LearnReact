@@ -13,7 +13,15 @@ export const testingLibraryYTestsAsincronos: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "8Xwq35cPwYg",
+      title: "React Testing for Beginners: Start Here!",
+      channel: "Programming with Mosh",
+      lang: "en",
+      focus: "Introducción al testing en React con Vitest y React Testing Library; fíjate en cómo se consultan los elementos y se simulan interacciones.",
+    },
+  ],
   sources: [
     { title: "Testing Library: Guiding Principles", url: "https://testing-library.com/docs/guiding-principles" },
     { title: "Testing Library: About Queries (prioridad y tipos de consulta)", url: "https://testing-library.com/docs/queries/about" },

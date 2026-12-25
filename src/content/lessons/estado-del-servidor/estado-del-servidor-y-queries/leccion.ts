@@ -13,7 +13,15 @@ export const estadoDelServidorYQueries: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "_EuPZrr3faU",
+      title: "TanStack React Query v5 - Full Guide (Setup, Mutations, Infinite Loading, Optimistic Updates)",
+      channel: "Coding in Flow",
+      lang: "en",
+      focus: "Cómo se declara una query con useQuery en TanStack Query v5 y cómo se configura el cliente; el título anuncia el paso a paso de la configuración inicial.",
+    },
+  ],
   sources: [
     { title: "TanStack Query: Overview", url: "https://tanstack.com/query/latest/docs/framework/react/overview" },
     { title: "TanStack Query: Installation", url: "https://tanstack.com/query/latest/docs/framework/react/installation" },

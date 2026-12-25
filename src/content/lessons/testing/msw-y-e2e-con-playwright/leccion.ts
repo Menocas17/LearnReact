@@ -13,7 +13,22 @@ export const mswYE2eConPlaywright: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "K3JgvcHZs8g",
+      title: "Mock Service Worker (MSW) Tutorial | Mock APIs Like a Pro 🚀",
+      channel: "Ranjna Codes",
+      lang: "en",
+      focus: "Tutorial de Mock Service Worker; fíjate en cómo se definen los handlers que interceptan las peticiones.",
+    },
+    {
+      youtubeId: "lCb9JoZFpHI",
+      title: "Introduction to Playwright for End-to-End Testing with Debbie O'Brien | JS Drops",
+      channel: "This Dot Media",
+      lang: "en",
+      focus: "Introducción a Playwright para pruebas end-to-end con Debbie O'Brien; fíjate en cómo se escribe y ejecuta el primer test.",
+    },
+  ],
   sources: [
     { title: "MSW: Introducción", url: "https://mswjs.io/docs/" },
     { title: "MSW: Integración con Node.js", url: "https://mswjs.io/docs/integrations/node" },

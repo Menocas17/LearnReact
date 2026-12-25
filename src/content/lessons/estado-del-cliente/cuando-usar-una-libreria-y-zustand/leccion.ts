@@ -13,7 +13,15 @@ export const cuandoUsarUnaLibreriaYZustand: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "fZPgBnL2x-Q",
+      title: "Zustand React State Management Course (Simple Redux Alternative)",
+      channel: "freeCodeCamp.org",
+      lang: "en",
+      focus: "Curso de Zustand como alternativa simple a Redux; fíjate en cómo se define un store y cómo los componentes se suscriben solo a lo que necesitan.",
+    },
+  ],
   sources: [
     { title: "React: Sharing State Between Components", url: "https://react.dev/learn/sharing-state-between-components" },
     { title: "React: Passing Data Deeply with Context", url: "https://react.dev/learn/passing-data-deeply-with-context" },

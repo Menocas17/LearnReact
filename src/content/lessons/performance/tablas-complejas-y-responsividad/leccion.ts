@@ -13,7 +13,15 @@ export const tablasComplejasYResponsividad: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "2YBtRh4JDFE",
+      title: "React Tanstack Table - Crea tablas en React en Minutos",
+      channel: "Fazt Code",
+      lang: "es",
+      focus: "Tutorial en español para crear tablas con TanStack Table; fíjate en la definición de columnas y cómo se renderiza la tabla.",
+    },
+  ],
   sources: [
     { title: "TanStack Table: Overview (v9)", url: "https://tanstack.com/table/latest/docs/overview" },
     { title: "TanStack Table: Guía de modelos de filas", url: "https://tanstack.com/table/latest/docs/guide/row-models" },

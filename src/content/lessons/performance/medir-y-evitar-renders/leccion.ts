@@ -13,7 +13,15 @@ export const medirYEvitarRenders: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "54W0bsAi5fE",
+      title: "You Don't Need to Memoize EVERYTHING",
+      channel: "WittCode",
+      lang: "en",
+      focus: "Argumenta que no hace falta memoizar todo; úsalo para contrastar con la regla de medir antes de optimizar.",
+    },
+  ],
   sources: [
     { title: "React: <Profiler>", url: "https://react.dev/reference/react/Profiler" },
     { title: "React: memo", url: "https://react.dev/reference/react/memo" },

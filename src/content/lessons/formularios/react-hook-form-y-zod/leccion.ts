@@ -13,7 +13,15 @@ export const reactHookFormYZod: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "JyeWoqWsQFo",
+      title: "React Hook Form Course for Beginners (inc. Zod + Material UI)",
+      channel: "freeCodeCamp.org",
+      lang: "en",
+      focus: "Curso de React Hook Form que incluye validación con Zod; fíjate en cómo el esquema se conecta al formulario.",
+    },
+  ],
   sources: [
     { title: "React Hook Form: Get started", url: "https://react-hook-form.com/get-started" },
     { title: "React Hook Form: useForm", url: "https://react-hook-form.com/docs/useform" },

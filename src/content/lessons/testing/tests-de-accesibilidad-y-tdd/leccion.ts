@@ -13,7 +13,15 @@ export const testsDeAccesibilidadYTdd: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "GpNAfvhadIo",
+      title: "Steve Barnett - Getting the most out of jest-axe",
+      channel: "A11y Bytes",
+      lang: "en",
+      focus: "Charla sobre jest-axe; fíjate en cómo se integran las comprobaciones de axe en los tests y qué detectan.",
+    },
+  ],
   sources: [
     { title: "axe-core: API (axe.run y objeto de resultados)", url: "https://github.com/dequelabs/axe-core/blob/develop/doc/API.md" },
     { title: "Playwright: Accessibility testing", url: "https://playwright.dev/docs/accessibility-testing" },
