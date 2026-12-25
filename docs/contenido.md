@@ -151,7 +151,7 @@ test("render inicial", () => {
   expect(renderToStaticMarkup(<Counter initial={5} />)).toBe("<button>Contador: 5</button>");
 });
 test("interacción", async () => {
-  const view = await render(<Counter />); // { container, text(), html(), query(sel), click(sel), type(sel, v), rerender, unmount }
+  const view = await render(<Counter />); // ver «API de `view`» abajo
   await view.click("button");
   expect(view.text()).toBe("Contador: 1");
 });
@@ -161,6 +161,31 @@ test("hook", async () => {
   expect(result.current[0]).toBe(true);
 });
 ```
+
+**API de `view`** (`target` = selector CSS o elemento; todos los métodos devuelven una promesa y
+envuelven la acción en `act`):
+
+| Método | Qué hace |
+| --- | --- |
+| `text()`, `html()`, `query(sel)`, `queryAll(sel)` | lectura (`text()` incluye el contenido de textarea/option) |
+| `type(target, texto)` | input de texto/number/email… o textarea: **sustituye** el valor, lanza `input` y `change` (burbujeantes). Funciona con controlados y no controlados |
+| `clear(target)` | igual que `type(target, "")` |
+| `change(target, valor)` | `select`: valor de la opción; checkbox/radio: `true`/`false` (equivale a un clic si cambia); input/textarea: como `type` |
+| `click(target)` | clic real: alterna checkbox/radio (y lanza `input`/`change`), un botón `submit` envía su formulario, un `<label>` activa su control; `preventDefault` en el clic revierte; no hace nada si está `disabled` |
+| `submit(target)` | lanza `submit` en el formulario (o el que contiene el elemento); devuelve `true` si el handler llamó a `preventDefault()` |
+| `value(target)`, `checked(target)` | valor actual (input/textarea/select) y estado `checked` |
+| `rerender(ui)`, `unmount()` | |
+
+`type`/`change` lanzan un error claro si el elemento está deshabilitado o no es del tipo esperado.
+No se simulan foco/blur, `FormData` ni `select multiple`. Los valores iniciales se leen con
+`view.value("textarea")` (también con `defaultValue` o children). Si necesitas leer el DOM a mano,
+`input.value`, `input.checked`, `select.value`, `textarea.value`, `input.type` (por defecto
+`"text"`) y `form.requestSubmit()` se comportan como en el navegador.
+
+Detalle interno (para quien toque el runner): React decide al cargarse `react-dom/client` si hay DOM
+y evento `input`; por eso `src/lib/test-runner/dom-env.ts` instala linkedom (más `document.oninput`
+y los controles de formulario fieles a la especificación) antes de importar React. No ejecutes un
+`import "react-dom/client"` propio antes de `learnreact/dom`: el runner ya ordena la carga.
 
 Prefiere `renderToStaticMarkup` (sin estado, rápido y sin DOM) y `learnreact/dom` solo cuando el
 ejercicio necesite clics, escribir o efectos.

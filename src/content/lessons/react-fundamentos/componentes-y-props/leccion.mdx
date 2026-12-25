@@ -1,0 +1,317 @@
+## Un panel que se copia y se rompe
+
+DevBoard tiene tres pantallas (Tareas, Proyectos, Ajustes) y cada una pinta su "panel": un marco con
+título, un botón de acciones y el contenido dentro. Hasta ahora el marcado del panel estaba copiado
+y pegado tres veces. Diseño pide añadir un botón de cerrar a todos los paneles, y alguien decide
+que es el momento de extraerlo en un componente. Esto es lo que llega a revisión:
+
+```tsx
+function Panel(props) {
+  props.titulo = props.titulo.toUpperCase();
+  return (
+    <section className="panel">
+      <h2>{props.titulo}</h2>
+    </section>
+  );
+}
+
+function PaginaTareas({ titulo, tareas }) {
+  function Fila({ tarea }) {
+    return <li><input defaultValue={tarea.titulo} /></li>;
+  }
+
+  return (
+    <panel titulo={titulo}>
+      <ul>
+        {tareas.map((t) => <Fila key={t.id} tarea={t} />)}
+      </ul>
+    </panel>
+  );
+}
+```
+
+> **#1311 — "El panel de Tareas no sale como los demás".** (1) En Tareas el contenido aparece sin
+> marco ni título; al inspeccionar el DOM hay un elemento `<panel titulo="…">` que no es nuestro.
+> (2) Probamos con `<Panel>` y la página lanza un `TypeError` que dice "Cannot assign to read only
+> property 'titulo'". (3) Quitamos esa línea y ahora hay marco y título, pero la lista
+> de tareas desapareció: el panel no pinta lo que le metemos dentro. (4) Y hay un último bug: si
+> alguien está editando el título de una tarea y llegan datos nuevos del servidor, lo que estaba
+> escribiendo se borra.
+
+Cuatro síntomas, cuatro reglas de React que todavía no sabes que existen. Al final podrás responder:
+
+1. ¿Por qué `<panel>` no es lo mismo que `<Panel>`?
+2. ¿Por qué React no deja cambiar `props.titulo`, y qué es una prop exactamente?
+3. ¿Cómo recibe un componente lo que se escribe entre sus etiquetas, y cómo se diseña un componente con huecos?
+4. ¿Por qué definir `Fila` dentro de `PaginaTareas` borra lo que escribe el usuario?
+
+---
+
+## De copiar y pegar a llamar a una función
+
+Reutilizar un trozo de interfaz sin copiarlo es el problema que resuelve el concepto central de
+React: el **componente**. La documentación lo dice sin adornos: un componente de React es una
+función de JavaScript que devuelve marcado. Y la forma de repartir el trabajo entre ellos no es
+la herencia: la documentación histórica de React cuenta que, con miles de componentes en
+Facebook, no encontraron ningún caso en el que recomendarían crear jerarquías de herencia entre
+componentes; lo que se recomienda es **componer**: que unos componentes usen a otros y les pasen
+datos y contenido.
+
+Seguimos con la imagen de la lección anterior. Tú eres el arquitecto y React la cuadrilla de obra;
+tus planos son los elementos. Un componente es una **plantilla de plano con huecos**:
+
+- Los **huecos pequeños** son las **props**: el título, el color, el número. Se rellenan con valores.
+- El **hueco grande** es **`children`**: un espacio para meter otros trozos de plano.
+- Cada vez que usas la plantilla (`<Panel titulo="Tareas" />`) obtienes una copia con *esos*
+  valores. Dos usos de la misma plantilla no comparten nada: son planos distintos.
+
+Con eso en la cabeza, vamos capa a capa.
+
+---
+
+## Capa 1: un componente es una función con nombre en mayúscula
+
+Un componente es una función que devuelve JSX (o `null` si no quiere pintar nada). La documentación
+de React añade dos condiciones sobre una función cualquiera: **su nombre empieza por mayúscula** y
+devuelve JSX. La mayúscula no es una convención de estilo: es lo que usa el compilador para decidir
+qué es cada etiqueta, como viste al final de la lección anterior:
+
+- `<section>` (minúscula) → `jsx("section", …)`: una **etiqueta del DOM**, un texto.
+- `<Panel>` (mayúscula) → `jsx(Panel, …)`: **tu función**, la variable.
+
+Si escribes `<panel titulo="Tareas">`, no pasa nada "malo" a ojos de React: lo trata como una
+etiqueta HTML llamada `panel`, desconocida para el navegador, y la pinta tal cual con sus hijos. Era
+el síntoma 1 del ticket.
+
+<Pregunta id="cprops-minuscula" />
+
+Otras dos reglas prácticas que salen directamente de la documentación:
+
+- Si el `return` ocupa varias líneas, el JSX va **entre paréntesis**; sin ellos, JavaScript termina
+  el `return` en la primera línea (inserción automática de punto y coma) y el resto se ignora.
+- Un componente puede devolver `null` (nada), una cadena o un array; pero lo habitual es un solo
+  elemento o un Fragment.
+
+---
+
+## Capa 2: las props son los argumentos, y de solo lectura
+
+React llama a tu función con **un único argumento: el objeto de props**. Todo lo que escribes como
+atributos en el JSX viaja dentro de ese objeto, y casi siempre se desestructura en la propia firma:
+
+```tsx
+function Avatar({ persona, tam = 100 }) { /* … */ }
+```
+
+El valor por defecto de la desestructuración se usa **solo cuando la prop falta o es `undefined`**;
+con `null` o con `0` no se aplica. Es JavaScript normal, no una característica de React.
+
+<AntesDeSeguir>
+
+Con `function Avatar({ tam = 100 })`, ¿qué tamaño recibe el componente en `<Avatar />`,
+`<Avatar tam={undefined} />`, `<Avatar tam={null} />` y `<Avatar tam={0} />`?
+
+<Respuesta>
+
+100, 100, `null` y 0. El valor por defecto solo cubre la ausencia (`undefined`). `null` y `0` son
+valores, y se respetan. Si necesitas "cualquier vacío" tendrás que decidirlo en el cuerpo, por
+ejemplo con `??`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cprops-valores-por-defecto" />
+
+<Callout type="nota">
+
+En React 19 los componentes de función **ya no usan `defaultProps`**: la guía de actualización dice
+que se elimina en favor de los parámetros por defecto de ES6 (las clases lo conservan). Si ves
+`Aviso.defaultProps = { … }` en código antiguo, con JSX moderno (`<Aviso />`) esa asignación se ignora. (En React 19.3 la llamada
+manual a `createElement(Aviso)` todavía la aplica; no te apoyes en ello.)
+
+</Callout>
+
+<Pregunta id="cprops-default-props" />
+
+### Las props no se tocan
+
+El síntoma 2 del ticket. La documentación es tajante: las props son **inmutables**. Cuando un
+componente necesita "otras" props, se las pide a su padre, que le pasará un objeto nuevo; las
+viejas se descartan. Son una **instantánea** de los datos en ese render, no una variable que
+puedas reasignar. En desarrollo React lo hace cumplir: congela el elemento y su objeto `props`
+(de forma superficial). Por eso asignar `props.titulo = …` lanza el `TypeError` del ticket.
+
+"Superficial" es la palabra importante. Lo que React congela es el objeto de props, no lo que
+cuelga de él: si una prop es un array, `props.etiquetas.push(…)` **no lanza ningún error**, pero modifica
+el array del padre mientras renderizas. Tu componente ya no es una función de sus entradas: dos
+renderizados con las mismas props dan resultados distintos. La documentación de componentes puros
+lo usa de ejemplo de lo que no hay que hacer, y el modo estricto (`<StrictMode>`) llama a tus
+componentes dos veces en desarrollo precisamente para delatarlo.
+
+<Pregunta id="cprops-props-impuras" />
+
+<Pregunta id="cprops-mutar-props" />
+
+Lo correcto es calcular algo nuevo: `const mayus = props.titulo.toUpperCase()` o
+`[...props.etiquetas, "nuevo"]`. Mutar lo que *tú acabas de crear* durante el renderizado es
+legítimo; mutar lo que *recibes* o lo que existía antes del renderizado, no.
+
+### Reenviar props y las dos que no llegan
+
+A veces un componente solo envuelve a otro y le reenvía todo. Para eso existe la sintaxis de
+propagación: `<Avatar {...props} />`. La documentación la recomienda con moderación: si la usas
+en la mitad de tus componentes, probablemente falte dividirlos o pasar `children`. Recuerda además
+que, como en un objeto normal, **gana la última**: `<button {...props} className="btn">` impone
+`btn`, mientras que `<button className="btn" {...props}>` deja que `props.className` lo pise.
+
+Y dos nombres son especiales. `key` no llega a tu componente: si lees `props.key` obtienes
+`undefined` (y en desarrollo React avisa de que `key` no es una prop). `ref`, en cambio, desde
+React 19 **sí llega** como una prop normal a los componentes de función (ya no hace falta
+`forwardRef`).
+
+<Pregunta id="cprops-key-y-ref" />
+
+---
+
+## Capa 3: `children`, el hueco grande
+
+Lo que escribes **entre** las etiquetas de apertura y cierre de un componente llega en la prop
+`children`. La documentación lo explica con la misma imagen que vamos usando: un componente con
+`children` tiene un "hueco" que su padre rellena con JSX arbitrario.
+
+```tsx
+function Panel({ titulo, children }) {
+  return (
+    <section className="panel">
+      <h2>{titulo}</h2>
+      {children}
+    </section>
+  );
+}
+
+<Panel titulo="Tareas">
+  <ListaDeTareas />
+</Panel>
+```
+
+Era el síntoma 3: el `Panel` del ticket recibía el contenido, pero no lo pintaba. Y recuerda la
+regla de `children` de la lección anterior: puede no existir (`undefined`), ser un único valor o un
+array.
+
+<Pregunta id="cprops-children-valor" />
+
+### Qué hace `children` y qué no
+
+`children` es **la descripción** de lo que el padre escribió, no su resultado. Los componentes
+que pasas dentro no se han ejecutado todavía: son elementos, planos sin ejecutar. Quien decide si
+se renderizan (y cuándo) es el componente que los recibe. Si `Panel` devuelve `null` cuando está
+cerrado, lo que hay dentro **no se ejecuta nunca**. Compruébalo con una versión de juguete del
+mecanismo.
+
+<Pregunta id="cprops-children-no-se-ejecuta" />
+
+Una consecuencia relacionada: desde fuera de un componente solo ves lo que el padre escribió. Si
+pasas `<Lista><li>a</li><Mas /></Lista>` y `Mas` pinta tres `li`, la utilidad `Children.count` de React
+dice **2**, no 4. La propia documentación de `Children` avisa de que su uso es poco común y puede
+dar código frágil, y recomienda alternativas como componer explícitamente.
+
+<Pregunta id="cprops-children-count" />
+
+---
+
+## Capa 4: componer
+
+Con props y `children` ya tienes las dos herramientas de la composición. La documentación histórica
+de React da nombre a dos usos:
+
+- **Contención.** Un componente que no sabe de antemano qué contendrá (un panel, un modal, una
+  tarjeta) usa `children` para colocarlo.
+- **Especialización.** Un componente más concreto renderiza uno más general y lo configura con
+  props: un `ZonaPeligro` que es un `Panel` con un título y un estilo fijos.
+
+Cuando hace falta más de un hueco, no se necesitan trucos: **los elementos son objetos y se pueden pasar
+como cualquier otra prop**. Un modal con título, contenido y acciones recibe `titulo` y `acciones`
+como props con JSX y el resto como `children`:
+
+<Pregunta id="cprops-slots-html" />
+
+Esto responde a una pregunta de diseño que sale constantemente: ¿añado otra prop booleana (`conCerrar`,
+`conSombra`, `compacto`…) o dejo un hueco? Una prop de datos configura *lo que se muestra*; un hueco
+deja que el padre decida *qué se pone*. Cuando un componente acumula banderas para cubrir cada
+caso, suele pedir huecos y componentes más pequeños.
+
+### Dónde se declaran los componentes
+
+El síntoma 4 es la regla que más se rompe al partir un componente "porque queda largo". La
+documentación lo dice en negrita: **nunca anides las definiciones de componentes**. La razón: cada
+vez que se ejecuta `PaginaTareas`, la línea `function Fila() {…}` crea **una función nueva**. Para
+React, `Fila` del renderizado anterior y `Fila` de este son dos *tipos* de componente distintos; en
+la misma posición hay un tipo diferente, así que descarta el DOM de la anterior y monta uno nuevo.
+El `<input>` es otro nodo del navegador: pierde el texto escrito y el foco. Como `Fila` no necesitaba
+nada de `PaginaTareas` que no pudiera llegar por props, la solución es declararla en el nivel superior
+del archivo.
+
+<Pregunta id="cprops-componente-anidado" />
+
+<Profundiza titulo="La regla general: misma función, misma posición">
+
+React conserva lo que ya construyó (los nodos del DOM, y más adelante el estado de cada componente)
+mientras en una posición del árbol siga habiendo **el mismo tipo de componente**. La documentación
+lo formula así: React preserva el estado de un componente mientras se renderice en su posición en
+el árbol; si se elimina, o se renderiza otro componente distinto en esa posición, descarta ese
+estado. Un componente definido dentro de otro es "otro componente distinto" en cada renderizado.
+Más adelante verás esta misma regla gobernando las `key` de las listas.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+1. **`<panel>` frente a `<Panel>`:** la mayúscula decide si el compilador crea una etiqueta del DOM o
+   usa tu función. Con minúscula React pintó un elemento HTML desconocido llamado `panel`.
+2. **El `TypeError`:** las props son una instantánea de solo lectura; React congela el objeto en
+   desarrollo. Se calcula un valor nuevo (`const titulo = props.titulo.toUpperCase()`) y se usa ese.
+3. **La lista desaparecida:** lo escrito entre las etiquetas llega en `children`, y el componente
+   tiene que colocarlo: `{children}`.
+4. **Lo escrito que se borra:** `Fila` estaba declarada dentro de `PaginaTareas`, así que cada
+   renderizado creaba un componente distinto y reemplazaba los inputs. Declarada fuera, el input
+   es el mismo nodo y conserva lo escrito.
+
+Y por el camino, la petición de diseño (un botón de cerrar en todos los paneles) se convierte en un
+cambio en un solo sitio.
+
+## Práctica
+
+La propuesta de diseño se aprueba y el panel pasa al sistema de componentes de DevBoard. Empieza por la
+pieza más pequeña y más usada: el botón.
+
+<Ejercicio id="cprops-boton" />
+
+Después el panel con huecos y su versión especializada.
+
+<Ejercicio id="cprops-panel" />
+
+Un compañero entrega un resumen de etiquetas que "funciona" hasta que lo renderizas dos veces.
+Hazlo respetar la regla de oro de las props.
+
+<Ejercicio id="cprops-resumen-puro" />
+
+Por último, el bug 4 del ticket, tal cual.
+
+<Ejercicio id="cprops-componente-fuera" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Un componente es una función con nombre en mayúscula que recibe un objeto de props de solo
+lectura y devuelve un plano; la mayúscula es lo que lo distingue de una etiqueta del DOM. `children` y
+las props que contienen JSX son los huecos que permiten componer en lugar de heredar, y lo que
+metes dentro de un hueco no se ejecuta hasta que el componente receptor lo decide. Y los
+componentes se declaran en el nivel superior, porque React identifica cada tipo por su función.
+
+Hasta aquí todo es una foto fija: con los mismos datos, la misma pantalla. En las siguientes
+lecciones los datos van a cambiar: qué mostrar según una condición, cómo pintar listas, cómo
+responder a un clic y cómo recordar algo entre renderizados con `useState`.

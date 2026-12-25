@@ -1,0 +1,353 @@
+## Dos tickets que parecen el mismo
+
+Tienes dos tickets abiertos en el panel de pedidos de la tienda:
+
+> **#1341 — "El aviso de 'sin conexión' sale desfasado en algunas pantallas".** Hay tres
+> componentes que muestran el estado de la red: la barra superior, el botón Guardar y el
+> indicador del carrito. Al desconectar el wifi, a veces uno no se entera. Y los listeners se
+> acumulan al navegar entre pantallas.
+
+> **#1342 — "La tarjeta de perfil revienta al cargar el usuario".** En la consola:
+> `Error: Rendered more hooks than during the previous render.` Solo ocurre la primera vez que
+> llegan los datos.
+
+El primero: abres los tres componentes y encuentras el mismo bloque pegado tres veces, con una
+diferencia sutil. Dos limpian el listener; el del carrito se lo ha olvidado:
+
+```tsx
+function BotonGuardar() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+  return <button disabled={!online}>Guardar</button>;
+}
+```
+
+El segundo es el que da más miedo, porque el error habla de "hooks" y no de tu código:
+
+```tsx
+function ProfileCard({ user }: { user: User | null }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (!user) return <p>Cargando…</p>;
+
+  const [tab, setTab] = useState("info");
+  // ...
+}
+```
+
+Parece inocente: un `return` temprano y otro estado debajo. Cuatro preguntas que esta lección va a
+responder:
+
+1. ¿Qué es exactamente un custom hook y qué puedes extraer en uno?
+2. ¿Dos componentes que llaman al mismo hook comparten estado?
+3. ¿Por qué React se rompe si un hook se llama "a veces"?
+4. ¿Qué te garantizan, y qué no, las reglas oficiales y el linter?
+
+---
+
+## Trasfondo: el problema de compartir lógica con estado
+
+Antes de los Hooks (React 16.8, febrero de 2019), reutilizar lógica con estado entre componentes se
+hacía con patrones como los *render props* y los componentes de orden superior. La documentación de
+la época describe el problema: esos patrones obligan a **reestructurar los componentes**, y en
+DevTools aparece un "wrapper hell" de proveedores, consumidores y envoltorios. Los Hooks se
+presentaron como la primitiva que faltaba: extraer lógica con estado **sin cambiar la jerarquía de
+componentes**.
+
+La contrapartida está en la propia documentación: React tiene que saber qué estado corresponde a
+qué llamada, y lo hace por **orden de llamada**. Por eso existen las reglas, y por eso el equipo de
+React publicó, junto a la versión 16.8, un plugin de ESLint que las comprueba.
+
+---
+
+## Una fila de taquillas
+
+Para esta lección usarás una sola imagen: **una fila de taquillas numeradas** en un gimnasio.
+
+- Cada componente (cada instancia de él) tiene **su propia fila**.
+- Cada llamada a un hook (`useState`, `useEffect`…) **coge la siguiente taquilla de la fila**: la 1,
+  la 2, la 3… en el orden en que las llamas.
+- En el primer render, cada llamada **abre una taquilla y guarda algo** (el estado inicial, un efecto).
+  En los siguientes, la misma llamada, en la misma posición, **vuelve a abrir esa taquilla**.
+
+La documentación oficial lo describe casi igual: hay "una lista interna de celdas de memoria" asociada
+a cada componente, y al llamar a un hook React lee la celda actual y mueve el puntero a la siguiente.
+Una taquilla no tiene nombre: **se identifica por su número**. Si cambias el orden de las llamadas,
+cada hook abrirá la taquilla de otro.
+
+### Capa 1: un custom hook es una función que llama a hooks
+
+Un **custom hook** es una función de JavaScript cuyo nombre empieza por `use` (seguido de mayúscula)
+y que llama a otros hooks. Nada más. No hay una API especial: es extraer a una función lo que
+ya escribías dentro del componente.
+
+```tsx
+function useOnlineStatus() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+  return online;
+}
+
+function BotonGuardar() {
+  const online = useOnlineStatus();
+  return <button disabled={!online}>Guardar</button>;
+}
+```
+
+El ticket #1341 se resuelve así: la lógica (y su limpieza) vive en un solo sitio. Si hay que
+arreglarla, se arregla una vez.
+
+Dos aclaraciones que la documentación subraya:
+
+- **El prefijo `use` es una convención con función real**: permite saber, al leer un componente, que
+  una llamada puede esconder estado o efectos (un `getColor()` no puede llevar estado; un
+  `useOnlineStatus()` probablemente sí). Y es lo que usa el linter para saber qué funciones pueden
+  llamar a hooks. Por la misma razón, **no pongas `use` a una función que no llama a ningún hook**.
+- **Un hook comparte lógica, no estado.** Llamarlo desde dos componentes crea dos estados
+  independientes, igual que si hubieras escrito el `useState` en cada uno.
+
+<AntesDeSeguir>
+
+Un componente llama dos veces al mismo hook y, en un clic, hace `a.inc()`, `a.inc()` y `b.inc()`:
+
+```tsx
+function useContador() {
+  const [n, setN] = useState(0);
+  return { n, inc: () => setN((x) => x + 1) };
+}
+
+function Panel() {
+  const a = useContador();
+  const b = useContador();
+  return (
+    <button onClick={() => { a.inc(); a.inc(); b.inc(); }}>
+      {a.n},{b.n}
+    </button>
+  );
+}
+```
+
+¿Qué muestra el botón tras un clic?
+
+<Respuesta>
+
+**`2,1`**. Cada llamada a `useContador()` usa sus propias taquillas: `a` tiene las suyas y `b` las
+suyas. Las dos actualizaciones de `a` se encadenan con la forma funcional (`x => x + 1`) y las tres
+se agrupan en un solo render. (Comprobado con React 19.3.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ch-estado-independiente" />
+
+<Pregunta id="ch-prefijo-use" />
+
+### Capa 2: el cuerpo del hook se ejecuta en cada render
+
+El código de un custom hook corre **en cada render del componente que lo llama**: es parte de su
+cuerpo. Dos consecuencias importantes, ambas de la documentación:
+
+1. **Un hook debe ser puro**, como un componente (los efectos van dentro de `useEffect`).
+2. **Siempre recibe los valores de props y estado más recientes.** Si pasas un valor reactivo
+   (`roomId`) a un hook que lo usa dentro de un efecto, el efecto lo declara como dependencia y se
+   re-sincroniza cuando cambia.
+
+<Pregunta id="ch-valores-reactivos" />
+
+Aquí hay una trampa que ya conoces de la lección de reducers y context: **si un hook devuelve un
+objeto nuevo en cada llamada y alguien lo usa como dependencia, el efecto se ejecuta en cada render**,
+porque las dependencias se comparan con `Object.is`, no por contenido.
+
+<Pregunta id="ch-objeto-nuevo-en-deps" />
+
+Y los efectos de un hook no son especiales: se ejecutan junto a los del componente, en el orden en
+que se llamó a cada hook.
+
+<Pregunta id="ch-orden-efectos" />
+
+<Callout type="nota">
+
+La documentación tampoco pide extraer un custom hook por cada trozo de código repetido: dice que
+algo de duplicación es aceptable y que un `useFormInput` que envuelve una sola llamada a `useState`
+probablemente es innecesario. Sí sugiere plantearse
+extraerlo **siempre que escribas un efecto**, porque un efecto es una salida de React hacia un
+sistema externo y un nombre (`useOnlineStatus`) cuenta qué sincroniza.
+
+</Callout>
+
+---
+
+## Las reglas, y la razón del orden
+
+Las Rules of Hooks de la documentación actual se resumen en dos:
+
+1. **Llama a los hooks solo en el nivel superior** de un componente o de un custom hook, antes de
+   cualquier `return` temprano. No los llames dentro de condiciones, bucles, funciones anidadas
+   (como manejadores de eventos o el callback de `useMemo`), clases ni bloques `try/catch/finally`.
+2. **Llama a los hooks solo desde componentes de función o desde otros hooks**, no desde funciones
+   normales de JavaScript.
+
+Y la razón la da la imagen de las taquillas. Si el orden de las llamadas es el mismo en cada render,
+la llamada número 2 siempre abre la taquilla número 2. Si una llamada a veces se salta, **todas las
+siguientes abren la taquilla de otro**.
+
+Lo que pasa cuando se incumple depende de *cómo* se incumple. Hay tres casos, y conviene conocer los
+tres porque el peor es el que no da error.
+
+**Caso 1: cambia el número de hooks.** React lo detecta y lanza un error, como el del ticket #1342.
+
+<AntesDeSeguir>
+
+Un componente llama a `useState(i)` en un bucle `for (let i = 0; i < n; i++)`. Se monta con `n = 2`
+y después se renderiza con `n = 3`. ¿Qué ocurre?
+
+<Respuesta>
+
+Lanza **`Rendered more hooks than during the previous render.`** En el primer render se ejecutaron
+dos hooks, y en el segundo tres: sobra una llamada. (Comprobado con React 19.3.) Si en cambio el
+segundo render ejecutara menos hooks, el error es `Rendered fewer hooks than expected`, que añade la
+pista de "una posible causa es un `return` temprano accidental".
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ch-hook-tras-return" />
+
+Es justo lo que pasaba en `ProfileCard`: en el primer render con `user` nulo se ejecutaba **un**
+hook, y con el usuario cargado, **dos**. La solución es subir todos los hooks por encima del
+`return`.
+
+**Caso 2: cambia el orden, pero no el número ni el tipo.** Aquí no hay error. Es el caso que
+conviene entender bien, y por eso va con un modelo ejecutable: una lista de celdas y un puntero que
+avanza en cada llamada (una simplificación del mecanismo que describe la documentación, no el código
+de React):
+
+<Pregunta id="ch-orden-celdas" />
+
+<Pregunta id="ch-orden-intercambiado" />
+
+**Caso 3: el hook se llama fuera de un render** (en un manejador, un callback, una función
+cualquiera). Ahí no hay fila de taquillas que abrir: en desarrollo React avisa en consola con
+`Invalid hook call. Hooks can only be called inside of the body of a function component` y la
+llamada termina fallando con un `TypeError` (lo medí con React 19.3).
+
+<Pregunta id="ch-hook-en-manejador" />
+
+<Callout type="clave">
+
+Un hook no es "una función mágica": es una **llamada que ocupa un lugar en una fila**. Las reglas
+no son estilo, son lo que mantiene el emparejamiento entre llamadas y taquillas. Y como el peor fallo
+(valores cruzados) no avisa, la defensa real es el linter.
+
+</Callout>
+
+### El linter: `eslint-plugin-react-hooks`
+
+La documentación recomienda `eslint-plugin-react-hooks` para detectar estas violaciones. Las dos
+reglas clásicas están en su preset recomendado:
+
+- **`rules-of-hooks`** comprueba las dos reglas de arriba.
+- **`exhaustive-deps`** comprueba que las dependencias de `useEffect`, `useMemo` y `useCallback`
+  incluyen todo lo reactivo que se usa dentro.
+
+Lo que dice con la versión instalada del plugin (7.1.1), con las dos reglas activadas:
+
+| Código | Resultado |
+| --- | --- |
+| `if (c) { useState(1); }` | `rules-of-hooks`: "is called conditionally" |
+| `const v = c && useContext(T);` o `c ? useContext(T) : null` | `rules-of-hooks`: "is called conditionally" |
+| `useState` después de un `return` temprano | "called conditionally", con la pista "Did you accidentally call a React Hook after an early return?" |
+| `useState` dentro de un `for` | "may be executed more than once. Possibly because it is called in a loop" |
+| `useState` dentro de un manejador o de `useMemo(() => …)` | "cannot be called inside a callback" |
+| `useState` dentro de `function getOnlineStatus()` | "neither a React function component nor a custom React Hook function" |
+| `useEffect(() => { fetch(id) }, [])` | `exhaustive-deps`: "has a missing dependency: 'id'" |
+
+<Pregunta id="ch-lint-rules-of-hooks" />
+
+<Pregunta id="ch-exhaustive-deps" />
+
+<Profundiza titulo="Lo que el linter no cubre, y lo que el runtime no siempre detecta">
+
+Dos cosas que medí al escribir esta lección. Primera: la documentación prohíbe los hooks dentro de
+`try/catch/finally`, pero con la configuración básica de `rules-of-hooks` en la versión 7.1.1 un
+`useState` dentro de un `try` no produjo ningún aviso: no confíes en que el linter lo vea todo.
+Segunda: en React 19.3, un `useContext` condicional **no** provocó el error de "más hooks" al
+cambiar el número de llamadas; en desarrollo solo apareció un aviso en consola sobre el cambio de
+orden de los hooks (el linter lo marca igualmente y la documentación lo prohíbe igual).
+No lo uses como excusa: es un detalle de implementación y la regla sigue siendo "mismo orden, siempre".
+
+Y una nota sobre `use`: no confundas el prefijo `use` de los hooks con la API `use` de React, que
+se estudia en otra lección.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+1. **¿Qué es un custom hook y qué puedes extraer?** Una función `use…` que llama a otros hooks.
+   Extraes lo que tiene estado o efectos y se repite: `useOnlineStatus` reúne el `useState`, el
+   `useEffect`, la suscripción y su limpieza. El ticket #1341 se arregla en un solo sitio, y el
+   componente del carrito deja de olvidar la limpieza.
+2. **¿Se comparte el estado?** No: cada llamada tiene sus propias taquillas. Compartir un valor
+   exige subirlo a un padre o usar context.
+3. **¿Por qué falla un hook "a veces"?** Porque React no ve nombres: ve **posiciones**. Menos o más
+   llamadas dan un error (`Rendered more hooks…`) y mismas llamadas en otro orden dan valores
+   cruzados sin avisar. En #1342, el `return` temprano dejaba pasar un hook en el primer render y
+   dos en el segundo. Solución: todos los hooks antes del `return`.
+4. **¿Qué garantizan las reglas y el linter?** Que el orden sea el mismo en cada render y que los
+   efectos declaren sus dependencias. No garantizan que un hook sea puro ni que el linter lo vea
+   todo: sigue siendo trabajo tuyo.
+
+## Práctica
+
+Vuelve al panel y arregla los dos tickets, más un ejercicio para entender el mecanismo.
+
+Primero, extrae el hook de formulario que tres pantallas repiten.
+
+<Ejercicio id="ch-use-form-field" />
+
+Ahora, el hook que se suscribe y limpia bien, aunque el manejador cambie en cada render.
+
+<Ejercicio id="ch-use-event-listener" />
+
+Para entender por qué importa el orden, implementa tú el mecanismo en pequeño: un mini-React que
+empareja llamadas con celdas y se queja cuando el número de hooks cambia.
+
+<Ejercicio id="ch-mini-hooks" />
+
+Y por último, el ticket #1342.
+
+<Ejercicio id="ch-arregla-orden-hooks" />
+
+## Lo que ahora puedes explicar
+
+Puedes explicar qué es un custom hook (una función `use…` que llama a otros hooks y comparte
+lógica, no estado), cuándo merece la pena extraerlo y por qué su código corre en cada render.
+Sabes también por qué React exige el mismo orden de llamadas (cada hook se empareja con su celda
+por posición), qué se rompe cuando no se cumple (a veces un error explícito, a veces datos
+cruzados en silencio) y qué parte de esa defensa corresponde al linter.
+
+Con esto cierras el bloque de estado: reducers para ordenar las transiciones, context para
+repartirlas, custom hooks para empaquetarlas y reglas para no desordenar las taquillas. El siguiente
+paso natural es mirar la otra cara: qué hacen los efectos cuando sincronizan con el mundo exterior.

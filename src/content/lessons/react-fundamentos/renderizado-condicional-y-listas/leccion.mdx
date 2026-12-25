@@ -1,0 +1,336 @@
+## Un ticket con dos síntomas
+
+Un martes por la mañana entra este ticket en el tablero de la tienda:
+
+> **#2210 — "Carrito: un 0 suelto y notas de regalo que se cambian de producto".** Cuando el
+> carrito está vacío, aparece un `0` debajo del título "Tu carrito". Y en carritos con varios
+> productos, si marco "Es un regalo" en el primero y lo quito del carrito, el segundo producto
+> pasa a salir marcado como regalo sin que nadie lo haya tocado.
+
+Abres el componente y ves esto, que cualquiera habría escrito:
+
+```jsx
+function Carrito({ items, onQuitar }) {
+  return (
+    <section>
+      <h2>Tu carrito</h2>
+      {items.length && <p>{items.length} productos</p>}
+      <ul>
+        {items.map((item, index) => (
+          <LineaCarrito key={index} item={item} onQuitar={onQuitar} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+```
+
+`LineaCarrito` guarda en su estado si la casilla "Es un regalo" está marcada. Todo parece
+razonable: una condición con `&&`, una lista con `map` y una `key` para que React no proteste.
+Y sin embargo hay dos bugs, y no tienen nada que ver con la tienda: son dos de los fallos más
+repetidos de React. Cuatro preguntas que la lección va a responder:
+
+1. ¿Por qué el carrito vacío pinta un `0` y no pinta nada?
+2. ¿Cómo escribes una condición en JSX sin esa trampa?
+3. ¿Qué es realmente una `key` y para qué sirve?
+4. ¿Por qué `key={index}` hace que la marca de regalo cambie de producto?
+
+---
+
+## Qué hace React con lo que le devuelves
+
+Un componente es una función que devuelve JSX, y JSX es solo una forma de escribir llamadas a
+`createElement`. Lo que React recibe como **hijo** de un elemento puede ser un elemento, un
+array de hijos, una cadena, un número… o algo que no se pinta. En concreto, `null`, `undefined`,
+`true` y `false` son **huecos**: no producen nada en pantalla. La doc oficial lo explica para
+`false` (lo trata como un hueco del árbol de JSX, igual que `null` o `undefined`), y para los
+cuatro valores se comprobó renderizándolos dentro de un `<div>`.
+
+Todo lo demás se pinta como texto: una cadena, y también **un número**. Incluido el `0`, y
+también `NaN`.
+
+| Hijo dentro de un `<div>` | Lo que se ve |
+| --- | --- |
+| `null`, `undefined`, `true`, `false` | nada |
+| `""` (cadena vacía) | nada (no hay texto que ver) |
+| `0` y `-0` | `0` |
+| `NaN` | `NaN` (y en desarrollo, un aviso en consola) |
+| `"0"` | `0` |
+
+Esta tabla (medida con React 19 y `renderToStaticMarkup`) es la que explica el primer síntoma
+del ticket. Falta un ingrediente de JavaScript.
+
+## `&&` devuelve un valor, no un booleano
+
+En JavaScript, `a && b` evalúa `a`; si es falsy, **devuelve `a`** sin mirar `b`; si es truthy,
+devuelve `b`. No lo convierte en `true` o `false`. Los valores falsy son `false`, `0`, `NaN`,
+`""`, `null` y `undefined` (y `0n`).
+
+<Pregunta id="rcl-and-devuelve-valor" />
+
+Con `items.length && <p>…</p>` y un carrito vacío, `items.length` es `0`: la expresión entera
+vale `0` y ese `0` es lo que React recibe como hijo. Y los números se pintan.
+
+<Pregunta id="rcl-trampa-del-cero" />
+
+La propia doc de react.dev avisa de este error con `messageCount && <p>Nuevos mensajes</p>`:
+es fácil suponer que no pinta nada cuando `messageCount` es `0`, pero pinta el propio `0`. La solución que da la doc es dejar a la izquierda un **booleano de verdad**:
+`messageCount > 0 && <p>…</p>`. Fíjate en que se trata de elegir la izquierda, no de "arreglar"
+el `&&`: la regla es que el operando izquierdo tiene que ser `true` o `false`.
+
+<Pregunta id="rcl-que-expresion-pinta-cero" />
+
+<AntesDeSeguir>
+
+¿Y con un array? Muchos escriben `items && <Lista />` creyendo que cubre el caso vacío.
+¿Qué imprime esto?
+
+```js
+console.log([] && "lleno", "0" && "lleno", 0 && "lleno");
+```
+
+<Respuesta>
+
+```
+lleno lleno 0
+```
+
+Un array vacío es **truthy** (es un objeto), y la cadena `"0"` también: solo son falsy los
+valores de la lista de arriba. Así que `items && <Lista />` pinta la lista con un array vacío, no
+protege nada. Lo que protege es comparar la longitud: `items.length > 0`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+## Los cuatro idiomas de la condición
+
+Con lo anterior ya puedes elegir con criterio entre las formas habituales de la doc:
+
+- **`if` antes del `return`**, o devolver `null` para no pintar nada. Útil cuando varias ramas
+  cambian mucho. La doc avisa de que devolver `null` desde un componente es poco común y
+  puede sorprender: normalmente decides en el padre si incluirlo.
+- **Ternario** `cond ? <A /> : <B />`: dos ramas, una de las cuales puede ser `null`.
+- **`&&`** `cond && <A />`: "esto o nada". Con la izquierda **siempre booleana**.
+- **Variable intermedia**: asignas JSX a un `let` y lo incrustas con llaves, o calculas un
+  booleano con nombre (`const hayDescuento = n > 0 && descuento > 0`).
+
+El ternario no tiene la trampa del cero porque no devuelve la condición, sino una de las dos
+ramas. Es la razón por la que muchos equipos lo prefieren cuando la izquierda es un número.
+
+Esta pregunta pone a prueba que sabes qué valores son huecos y cuáles se pintan:
+
+<Pregunta id="rcl-valores-que-se-pintan" />
+
+Con eso, el síntoma 1 queda resuelto. Vamos al segundo, que es más sutil y necesita una imagen.
+
+---
+
+## Las etiquetas de maleta
+
+Piensa en el aeropuerto. Cada vez que React renderiza, recibe la lista **nueva** de elementos y
+tiene que decidir, para cada uno, si es una maleta que ya tenía en la cinta (y entonces
+conserva su contenido: el estado) o una maleta nueva (y entonces la prepara de cero).
+
+Si las maletas no llevan etiqueta, el aeropuerto solo puede decir "esta es la primera, esta es
+la segunda…": **identifica por posición**. La **`key` es la etiqueta de la maleta**: le dice a
+React "esta maleta es la misma de antes, esté donde esté ahora en la cinta".
+
+Dos detalles de la imagen son fieles a React y conviene llevárselos:
+
+- La etiqueta la lee el aeropuerto, no el contenido: **`key` no llega al componente**; no es una
+  prop y no la puedes leer.
+- Una etiqueta solo tiene sentido **entre las maletas de la misma cinta**: las keys deben ser
+  únicas entre hermanos, no en todo el aeropuerto.
+
+La imagen tiene un límite: sin etiquetas, React no se detiene; asume que la posición es la
+identidad. De hecho, cuando no das `key` usa el índice (y en desarrollo avisa), y eso solo funciona si la
+lista nunca se reordena ni se le insertan o borran elementos.
+
+### Qué es una buena etiqueta
+
+La doc de react.dev da dos reglas: **única entre hermanos** y **no debe cambiar**. De ahí sale
+cómo obtenerla:
+
+- Datos de una base de datos: su `id`.
+- Datos creados en el cliente: un contador o `crypto.randomUUID()` **al crear el dato**, no al
+  renderizar.
+- Datos estáticos: un `id` en el propio dato.
+
+<AntesDeSeguir>
+
+Si generas la key durante el render, ¿qué claves ve React en cada pase?
+
+```js
+let n = 0;
+const render = (tareas) => tareas.map((t) => ({ key: ++n, t }));
+
+console.log(render(["a", "b"]).map((x) => x.key).join());
+console.log(render(["a", "b"]).map((x) => x.key).join());
+```
+
+<Respuesta>
+
+```
+1,2
+3,4
+```
+
+Las tareas son las mismas, pero las keys del segundo render son otras: para React, ninguna
+maleta del segundo pase es la del primero. `Math.random()` o `crypto.randomUUID()` dentro del
+`map` tienen el mismo efecto.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rcl-key-random" />
+
+### El bug del carrito: `key={index}`
+
+Ahora tienes todo para el síntoma 2. Con `key={index}`, la etiqueta de la primera maleta es 0, la
+de la segunda 1… **siempre**, sea cual sea el producto. Cuando quitas el primer producto, el
+segundo pasa a estar en la posición 0: React ve una maleta con etiqueta 0 (que ya tenía, con su
+casilla de regalo marcada) y le pone el nombre del segundo producto. La etiqueta 1 desaparece.
+
+<Pregunta id="rcl-key-indice-estado" />
+
+Arreglo: `key={item.id}`. La marca viaja con el producto y, al quitarlo, se va con él.
+
+<Callout type="clave">
+
+Una key identifica **al dato**, no a su posición. Si puedes escribir `key={index}`, pregúntate si
+la lista puede reordenarse o cambiar por delante. Si sí, hace falta un id.
+
+</Callout>
+
+Una nota para no confundirte más adelante: lo que has visto aquí es un caso de cómo React
+**empareja** elementos de un render con los del anterior. El mecanismo completo (posición, tipo
+y key, y cuándo se conserva o se reinicia el estado) es la lección de reconciliación del
+siguiente módulo; para esta lección basta la regla práctica de arriba.
+
+### Dónde se escribe la key y otras cuatro trampas
+
+- **En el elemento que devuelve el `map`**, no dentro del componente: `<Fila key={id} … />`.
+  Una key en el `<li>` interno de `Fila` no sirve; React avisa de que faltan keys.
+- **Fragmentos**: si cada dato genera varios nodos (por ejemplo `<dt>` y `<dd>`), la forma corta
+  `<>…</>` no admite `key`. Importa `Fragment` y escribe `<Fragment key={id}>…</Fragment>`.
+- **`key` no es una prop**: no puedes leer `props.key`. Si el componente necesita el id, pásalo
+  con otro nombre.
+- **`map` con llaves necesita `return`**: `ids.map((id) => { <li/> })` devuelve una lista de
+  `undefined` y la lista se pinta vacía, sin error.
+
+<Pregunta id="rcl-map-sin-return" />
+
+<Pregunta id="rcl-key-no-es-prop" />
+
+<Pregunta id="rcl-key-lugar" />
+
+<Pregunta id="rcl-fragment-key" />
+
+<Pregunta id="rcl-key-ambito" />
+
+<AntesDeSeguir>
+
+Una lista con la trampa del cero escondida dentro del `map`. ¿Qué HTML genera?
+
+```jsx
+<ul>
+  {[0, 1, 2].map((n) => n && <li key={n}>{n}</li>)}
+</ul>
+```
+
+<Respuesta>
+
+```html
+<ul>0<li>1</li><li>2</li></ul>
+```
+
+Para `n = 0` el `map` devuelve `0` (no un `<li>`), y React lo pinta como texto, sin `<li>`.
+Es la misma trampa, escondida en una lista: `&&` con un número a la izquierda.
+Para listas así, lo normal es `filter` primero y `map` después, o un ternario.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Profundiza titulo="Por qué React no inventa las keys por ti">
+
+Para decidir si una maleta es "la misma", React necesita una identidad que sobreviva al
+reordenado. La posición no la da (cambia al insertar por delante), y el contenido tampoco (puede
+cambiar mientras el usuario escribe). Solo tu dato sabe qué lo hace único. Por eso la doc insiste
+en que el id sea estable y proceda del dato.
+
+El corolario práctico: si la lista solo se pinta (nunca se reordena ni se edita) y no tiene
+estado en las filas, el índice no rompe nada. La doc lo permite en casos como las líneas de un
+poema. Pero en cuanto una fila guarda estado, o los datos pueden cambiar de orden, ya no es un
+caso así.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvemos al ticket #2210 y respondemos a las cuatro preguntas:
+
+1. **El `0` suelto**: `items.length && …` con un carrito vacío vale `0`, el primer operando
+   falsy, y React pinta los números. Los huecos son solo `null`, `undefined`, `true` y `false`.
+2. **La condición sin trampa**: `items.length > 0 && …` (izquierda booleana) o un ternario con
+   `null`. Nunca un número suelto a la izquierda de `&&`.
+3. **La key**: la etiqueta con la que React reconoce a cada elemento entre renders. Única entre
+   hermanos, estable, procedente del dato y puesta en el elemento que devuelve el `map`.
+4. **Las notas de regalo que cambian de producto**: con `key={index}` la identidad era la
+   posición, así que el estado de la fila 0 seguía en la fila 0 aunque el producto fuera otro.
+
+El carrito corregido:
+
+```jsx
+function Carrito({ items, onQuitar }) {
+  return (
+    <section>
+      <h2>Tu carrito</h2>
+      {items.length > 0 && <p>{items.length} productos</p>}
+      <ul>
+        {items.map((item) => (
+          <LineaCarrito key={item.id} item={item} onQuitar={onQuitar} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+```
+
+## Práctica: cuatro tickets más
+
+El carrito ya está arreglado, pero el equipo quiere asegurarse de que no vuelva a pasar. Cuatro
+pequeñas tareas:
+
+Primero, un ejercicio que ata el modelo mental: implementa tú la regla de qué pinta React con un
+valor, y los tests la comparan con React de verdad.
+
+<Ejercicio id="rcl-texto-que-pinta-react" />
+
+Ahora el componente del resumen del carrito, con la condición que sí funciona:
+
+<Ejercicio id="rcl-resumen-carrito" />
+
+Y el bug de las marcas, esta vez en una lista de tareas con estado en cada fila:
+
+<Ejercicio id="rcl-tareas-con-keys" />
+
+Por último, una herramienta de equipo que detecta keys repetidas en los datos antes de pintar
+nada. Aquí lo que se pone a prueba son los tipos: qué puede ser una clave.
+
+<Ejercicio id="rcl-claves-duplicadas" />
+
+## Lo que ahora puedes explicar
+
+Sabes qué valores deja React sin pintar y por qué `&&` no los fabrica: devuelve su operando
+izquierdo tal cual, y si ese operando es un número, se ve. Sabes que una key es la etiqueta que
+identifica al dato entre renders, que tiene que ser estable y salir del dato, y que el índice
+solo vale cuando la lista nunca cambia.
+
+En la siguiente lección vas a hacer que la pantalla responda al usuario: eventos y estado. Y ahí
+reaparecerá una idea de hoy, la de que React decide qué es "lo mismo" entre un render y el
+siguiente, esta vez vista desde el propio estado.

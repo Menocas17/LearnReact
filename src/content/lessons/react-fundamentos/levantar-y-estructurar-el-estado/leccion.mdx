@@ -1,0 +1,368 @@
+## Un ticket con tres síntomas
+
+Llega este ticket de DevBoard, el gestor de tareas del equipo:
+
+> **#1209 — "El tablero se contradice a sí mismo".** (1) Edito el título de una tarea en la lista y el
+> panel de detalle sigue mostrando el título viejo. (2) El contador del encabezado dice "3 pendientes"
+> cuando en la lista hay 4. (3) El interruptor "Solo mías" de la barra lateral no hace nada: la lista
+> sigue enseñando todas las tareas.
+
+Abres el código y ves esto, resumido:
+
+```tsx
+function Tablero({ inicial }: { inicial: Tarea[] }) {
+  const [tareas, setTareas] = useState(inicial);
+  const [seleccionada, setSeleccionada] = useState<Tarea | null>(null);
+  const [pendientes, setPendientes] = useState(inicial.filter((t) => !t.hecha).length);
+  // ...
+  return (
+    <>
+      <BarraLateral />
+      <Encabezado pendientes={pendientes} />
+      <Lista tareas={tareas} onElegir={setSeleccionada} />
+      <Detalle tarea={seleccionada} />
+    </>
+  );
+}
+
+function BarraLateral() {
+  const [soloMias, setSoloMias] = useState(false); // ¿y quién más se entera?
+  // ...
+}
+```
+
+Cada síntoma es una manera distinta de romper la misma regla. Esta lección responde cuatro preguntas:
+
+1. Si dos componentes necesitan el mismo dato, ¿en qué componente tiene que vivir?
+2. ¿Qué significa tener una **fuente única de verdad** y qué pasa cuando hay dos?
+3. De todo lo que muestra una pantalla, ¿qué es estado y qué se puede **calcular**?
+4. ¿Cómo evitas estados que se contradicen o que copian una prop sin enterarse de sus cambios?
+
+---
+
+## Por qué React te obliga a mover el estado
+
+En React los datos viajan en **una sola dirección**: el componente de arriba pasa datos hacia abajo
+por props. Un hijo no puede escribir en las props que recibe ni leer el estado de su hermano. Para
+que un hijo pueda pedir un cambio, el padre le pasa una función. La guía "Thinking in React" lo llama
+*one-way data flow* (flujo de datos unidireccional) y reconoce el precio sin disimulo: el flujo
+queda explícito, pero requiere "un poco más de código" que un enlace de datos bidireccional.
+
+Lo que recibes a cambio es previsibilidad. Cada dato tiene un camino visible: sabes quién lo posee,
+quién lo lee y quién puede pedir que cambie. El ticket #1209 es lo que ocurre cuando el mismo dato
+tiene dos dueños o ninguno claro.
+
+## Una hoja de cálculo
+
+Para toda la lección usarás una sola imagen: **una hoja de cálculo**.
+
+- Las celdas con **datos escritos a mano** son el **estado**: `tareas`, el filtro, el id elegido.
+- Las celdas con **fórmula** son los **valores derivados**: el número de pendientes, la lista
+  filtrada, la tarea seleccionada. Nadie las escribe: se recalculan a partir de otras celdas.
+- **Pegar valores** (copiar el resultado de una fórmula como si fuera un dato) es el pecado de
+  siempre: la copia se queda en 5 cuando la celda original cambia a 13.
+- **Levantar el estado** es poner el dato en una celda que ven todas las fórmulas que lo necesitan.
+
+Un matiz para que la imagen no engañe: en una hoja de cálculo las fórmulas se recalculan solas por
+un sistema de dependencias. En React no hay nada parecido: tus fórmulas son simplemente **código
+dentro del componente**, que se ejecuta de nuevo cada vez que el componente se renderiza. La
+consecuencia práctica es la misma (una fórmula nunca se queda vieja), pero el mecanismo es otro.
+
+<AntesDeSeguir>
+
+Este código copia y calcula la suma de dos celdas. Después cambia una de ellas. ¿Qué imprime?
+
+```js
+let celdaA1 = 2;
+let celdaB1 = 3;
+const copiaC1 = celdaA1 + celdaB1; // pegar el valor
+const formulaC1 = () => celdaA1 + celdaB1; // fórmula
+celdaA1 = 10;
+console.log(copiaC1, formulaC1());
+```
+
+<Respuesta>
+
+Imprime **`5 13`**. La copia se calculó una vez, cuando valía 2 + 3, y no sabe que A1 cambió. La
+fórmula se evalúa cada vez que se llama, así que ve el valor actual. Un estado duplicado en React es
+una copia pegada; un valor derivado es una fórmula.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Levantar el estado
+
+Pregunta 1 del ticket: el interruptor "Solo mías" vive en `BarraLateral`, pero `Lista` es quien
+tiene que filtrar. Dos componentes hermanos necesitan el mismo dato y ninguno puede leer el del otro.
+
+La guía oficial resuelve esto en tres pasos:
+
+1. **Quita** el estado de los componentes hijos.
+2. **Pasa** datos fijos desde el padre común, para comprobar que la pantalla se pinta bien.
+3. **Añade** el estado al padre común y pásalo hacia abajo junto con los manejadores de eventos.
+
+El ejemplo canónico de la documentación es un acordeón. Si cada `Panel` guarda su propio
+`isActive`, abrir uno no cierra el otro: se abren los dos y cada uno vive en su mundo. Si el estado
+se levanta a `Acordeon` como un `activeIndex`, el padre decide cuál está abierto:
+
+```tsx
+function Acordeon() {
+  const [activeIndex, setActiveIndex] = useState(0);
+  return (
+    <>
+      <Panel titulo="Acerca de" isActive={activeIndex === 0} onShow={() => setActiveIndex(0)} />
+      <Panel titulo="Etimología" isActive={activeIndex === 1} onShow={() => setActiveIndex(1)} />
+    </>
+  );
+}
+
+function Panel({ titulo, isActive, onShow, children }: PanelProps) {
+  return (
+    <section>
+      <h3>{titulo}</h3>
+      {isActive ? <p>{children}</p> : <button onClick={onShow}>Mostrar</button>}
+    </section>
+  );
+}
+```
+
+`Panel` ya no tiene `useState`: recibe `isActive` para saber qué pintar y `onShow` para pedir un
+cambio. Los datos bajan; los eventos suben como llamadas a funciones que el padre entregó.
+
+<AntesDeSeguir>
+
+Con dos `Panel` que guardan cada uno su propio `isActive` (inicialmente falso) y un botón
+"Mostrar" que lo pone en `true`, pulsas "Mostrar" en el primero y luego en el segundo. ¿Qué ves? ¿Y con el
+`Acordeon` de arriba (empieza con `activeIndex` en 0), si pulsas "Mostrar" en el segundo?
+
+<Respuesta>
+
+Con estado propio en cada panel quedan **los dos abiertos**: son dos celdas independientes. Con el
+estado levantado a `Acordeon` solo hay una celda, `activeIndex`: al pulsar en el segundo pasa a ser 1, el
+primer panel recibe `isActive={false}` y vuelve a mostrar su botón, y solo el segundo queda abierto.
+(Comprobado ejecutando React 19.3 con un DOM simulado.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-estado-hermanos-sin-compartir" />
+
+### Controlado y no controlado
+
+La documentación usa dos palabras para esta diferencia. Un componente con estado local que su padre
+no puede influir es **no controlado**: el `Panel` original, que decide solo si está activo. Un
+componente cuya información importante viene de **props** en lugar de su estado es **controlado**:
+el padre puede dictar su comportamiento. Dos paneles que cooperan en un acordeón exigen que sean
+controlados.
+
+No son categorías para etiquetar, sino un eje de diseño: cuanto más controlado, más flexible para
+quien lo usa y más trabajo para el padre. Volverás a verlo con `<input>` en los formularios y, más
+adelante, en componentes reutilizables que aceptan `value`/`defaultValue`.
+
+<Pregunta id="react-estado-controlado-significado" />
+
+### ¿Dónde levantarlo? Al ancestro común más cercano
+
+No se levanta "lo más arriba posible". Hay que encontrar el **padre común más cercano** de todos
+los componentes que usan ese estado y ponerlo ahí, o en un ancestro suyo si hay razones. En
+"Thinking in React" el estado de la búsqueda vive en `FilterableProductTable` precisamente porque es
+el primer componente que contiene a la barra de búsqueda y a la tabla.
+
+Recuerda lo que pasa cuando cambia: el componente dueño se vuelve a renderizar y, por defecto,
+también sus hijos (lo comprobamos ejecutando React: al cambiar el estado de un padre, el hijo vuelve a
+ejecutarse; al cambiar el estado de un hijo, el padre no). Colocar el estado más arriba de lo necesario
+renderiza más árbol del necesario.
+
+<Pregunta id="react-estado-donde-vive" />
+
+### Datos hacia abajo, eventos hacia arriba
+
+La mitad del trabajo de levantar el estado es el camino de vuelta. El estado es del padre y solo el
+padre puede llamar a su setter. Por eso el hijo recibe un **callback por props** (`onShow`,
+`onFiltroChange`…) y lo llama desde su manejador de eventos. Las props son de solo lectura: asignar
+una no avisa a React de nada y no provoca ningún render.
+
+<Pregunta id="react-estado-hijo-pide-cambio" />
+
+<Callout type="clave">
+
+Para cada dato hay **un componente dueño**. Los demás reciben el valor por props y piden cambios por
+callbacks. Eso es una "fuente única de verdad": no significa que todo el estado esté en un único sitio,
+sino que **cada dato** tiene un único lugar donde vive.
+
+</Callout>
+
+---
+
+## Estructurar el estado: lo mínimo, y nada contradictorio
+
+Pregunta 3 del ticket: de todo lo que ves en pantalla, ¿qué es estado? La guía "Choosing the state
+structure" da cinco principios; tres cubren de lleno el ticket #1209.
+
+### 1. No pongas en estado lo que puedes calcular
+
+La regla es literal: si puedes calcular algo a partir de las props o del estado existente **durante
+el render**, no lo pongas en estado. "Thinking in React" la presenta como el principio DRY: busca la
+representación mínima del estado y calcula todo lo demás cuando haga falta.
+
+En el ticket, `pendientes` es una fórmula pegada como valor. Cada manejador que cambia `tareas` tiene
+que acordarse de actualizar también `pendientes`, y el que se olvide produce el síntoma (2):
+
+```tsx
+const [tareas, setTareas] = useState(inicial);
+const pendientes = tareas.filter((t) => !t.hecha).length; // fórmula, no estado
+```
+
+<AntesDeSeguir>
+
+Un componente guarda `completo` ("Ana García") en estado, además de `nombre` y `apellido`. Un botón llama a
+`setNombre("Luis")`. ¿Qué muestran `completo` y la expresión `nombre + " " + apellido`?
+
+<Respuesta>
+
+`completo` sigue mostrando **"Ana García"** y la expresión calculada muestra **"Luis García"**. El valor
+guardado es una copia que solo cambia si alguien la actualiza; el calculado se rehace en cada render, y
+React renderiza de nuevo el componente cuando `setNombre` cambia el estado. (Comprobado con React 19.3.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-estado-que-sobra" />
+
+Calcular en cada render suena caro, pero en la gran mayoría de los casos es una cuenta trivial. Si de
+verdad hay un cálculo costoso, la solución existe y se llama memoización: es un tema posterior del curso.
+Lo que no hay que hacer es guardar la copia "por si acaso".
+
+### 2. No dejes que el estado se contradiga
+
+Si varias variables pueden "discrepar", dejas hueco al error. La guía lo ilustra con un formulario que
+tiene `isSending` e `isSent`: dos booleanos admiten cuatro combinaciones, una de las cuales (los dos a
+`true`) no significa nada. Si olvidas llamar a uno de los dos setters, llegas a ella.
+
+La solución es una sola variable con los valores **válidos**:
+
+```tsx
+const [status, setStatus] = useState<"typing" | "sending" | "sent">("typing");
+const isSending = status === "sending"; // derivado: no es estado
+const isSent = status === "sent";
+```
+
+Ahora el estado imposible ni siquiera se puede escribir. En TypeScript puedes ir más lejos, como verás
+en uno de los ejercicios: una unión discriminada impide mezclar propiedades de estados distintos.
+
+<Pregunta id="react-estado-booleanos-contradictorios" />
+
+### 3. No dupliques datos
+
+Es el síntoma (1) del ticket. `seleccionada` guarda un objeto que **es el mismo** que uno de los
+elementos de `tareas`. Al editar el título, la actualización inmutable crea un objeto nuevo en la
+lista; la copia queda apuntando al viejo. El efecto: el input cambia, el detalle no.
+
+La corrección de la guía: guarda solo el **id** y busca el objeto en la lista actual al renderizar.
+
+```tsx
+const [seleccionadaId, setSeleccionadaId] = useState<number | null>(null);
+const seleccionada = tareas.find((t) => t.id === seleccionadaId) ?? null;
+```
+
+<Pregunta id="react-estado-copia-seleccion" />
+
+El id tiene otra ventaja: si la tarea se borra, la selección se resuelve sola a "ninguna", mientras que
+una copia seguiría mostrando una tarea que ya no existe.
+
+<Pregunta id="react-estado-borrar-seleccionada" />
+
+La misma duplicación aparece cuando una tarea puede estar en dos listas (`pendientes` y `hechas`) a la
+vez, o en ninguna si un manejador olvida un paso. Una lista y un campo, y todo lo demás por filtrado.
+
+<Pregunta id="react-estado-listas-duplicadas" />
+
+### El caso especial: copiar una prop en el estado
+
+Copiar una prop en estado es una forma sutil de duplicación. Mira `Mensaje`: inicializa
+`color` con la prop `messageColor`. Si el padre cambia la prop, el estado **no se entera**: el valor
+inicial solo se usa en el primer render. La guía recomienda leer la prop directamente. Solo tiene
+sentido copiarla si **quieres** ignorar los cambios posteriores, y entonces la convención es llamarla
+`initialColor` para que quede claro.
+
+<Pregunta id="react-estado-espejo-de-props" />
+
+Hay un caso legítimo parecido: un formulario de edición que parte de los datos de un usuario y
+mantiene un borrador. Si cambia el usuario, el borrador debería empezar de cero. En lugar de sincronizar a
+mano, pasa `key={usuario.id}` al componente: React lo trata como un componente distinto con cada
+`key`, crea uno nuevo y descarta el estado del anterior. La guía de "You Might Not Need an Effect"
+lo presenta como la alternativa preferida a sincronizar con un efecto.
+
+<Pregunta id="react-estado-espejo-y-key" />
+
+<Profundiza titulo="Los otros dos principios: agrupar y aplanar">
+
+La guía añade dos principios más. **Agrupar estado relacionado**: si dos variables cambian siempre a la
+vez (por ejemplo las coordenadas `x` e `y` de un puntero), conviene unirlas en un solo objeto en lugar de
+llamar siempre a dos setters. **Evitar estado profundamente anidado**: una estructura jerárquica es
+incómoda de actualizar (hay que copiar cada nivel), así que cuando puedas, aplánala, por ejemplo guardando
+una lista plana con referencias por id en lugar de un árbol de objetos dentro de objetos. Ambos son
+consejos de diseño, no reglas absolutas: dependen de cómo se actualice el estado en cada caso.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1209.
+
+1. **¿Dónde vive el dato que dos componentes necesitan?** En su ancestro común más cercano. "Solo mías"
+   se levanta de `BarraLateral` a `Tablero`, que lo pasa a la barra (valor y callback) y a `Lista`
+   (para filtrar). Síntoma (3) resuelto.
+2. **Fuente única de verdad.** La selección dejó de ser una copia del objeto: ahora es un id, y el objeto
+   se busca en `tareas` en cada render. Editar el título actualiza `tareas`, y el detalle lo lee desde ahí.
+   Síntoma (1) resuelto.
+3. **Qué se puede calcular.** `pendientes` es `tareas.filter(...).length` y `seleccionada` es
+   `tareas.find(...)`: fórmulas, no celdas de datos. Síntoma (2) resuelto.
+4. **Contradicciones y copias de props.** Estados con valores válidos (`status` en lugar de dos
+   booleanos), `initial…` cuando se quiere ignorar a la prop y `key` para empezar de cero.
+
+El `Tablero` queda con **dos** estados, `tareas` y `seleccionadaId`, y todo lo demás sale de ellos.
+
+---
+
+## Práctica: DevBoard sin contradicciones
+
+Empieza por el síntoma (3): el filtro que no afecta a la lista, un caso de manual de levantar el estado.
+
+<Ejercicio id="react-estado-filtro-levantado" />
+
+Ahora el síntoma (1) y (2): el tablero con la selección copiada y el contador pegado. Hay que dejar el
+estado mínimo y derivar el resto.
+
+<Ejercicio id="react-estado-tablero-minimo" />
+
+Del lado de los tipos: haz que un estado contradictorio ni compile.
+
+<Ejercicio id="react-estado-envio-imposibles" />
+
+Y para cerrar, la vista derivada como una función pura de un estado mínimo.
+
+<Ejercicio id="react-estado-derivar-vista" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves el estado de una interfaz como una hoja de cálculo: unas pocas celdas con datos y muchas fórmulas
+que salen de ellas. Sabes por qué, cuando dos componentes necesitan el mismo dato, se levanta a su
+ancestro común más cercano y se les pasa por props con callbacks para pedir cambios. Sabes distinguir un
+componente controlado de uno no controlado, reconocer una copia pegada (un derivado guardado, un objeto
+duplicado, una prop copiada) y arreglarla guardando lo mínimo y calculando el resto. Y sabes que dos
+booleanos pueden representar un estado imposible, mientras que una variable con valores válidos no.
+
+Queda abierta una pregunta: hemos hablado de *cuándo* se vuelve a calcular todo ("en cada render"),
+pero no de **qué dispara un render, qué hace React en cada fase ni cuántas veces se calcula**. Y
+si llamas a un setter tres veces seguidas, ¿por qué a veces solo cuenta una? Es el siguiente paso:
+**render y commit**, y cómo React agrupa las actualizaciones.

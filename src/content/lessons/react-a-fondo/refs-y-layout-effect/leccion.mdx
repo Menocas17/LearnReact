@@ -1,0 +1,367 @@
+## Tres cosas raras en la tabla de precios
+
+Un martes llega este ticket, con un vídeo de pantalla:
+
+> **#2207 — "Cosas raras en la tabla de precios".** (1) En el portátil viejo de ventas, el tooltip de
+> «¿Qué incluye?» aparece un instante pegado a la esquina y enseguida salta a su sitio. (2) En la demo,
+> el cronómetro no se detiene cuando pulsas «Detener»: el número sigue subiendo. (3) El botón «Buscar»
+> debería dejar el cursor en el campo de texto y no lo hace.
+
+Abres los componentes. El cronómetro:
+
+```jsx
+function Cronometro() {
+  const [n, setN] = useState(0);
+  let id = null;
+
+  function iniciar() {
+    id = setInterval(() => setN((x) => x + 1), 1000);
+  }
+  function detener() {
+    clearInterval(id);
+  }
+
+  return (
+    <div>
+      <p>{n}s</p>
+      <button onClick={iniciar}>Iniciar</button>
+      <button onClick={detener}>Detener</button>
+    </div>
+  );
+}
+```
+
+Y el tooltip, que se coloca sobre su elemento restando su propia altura:
+
+```jsx
+function Tooltip({ texto }) {
+  const ref = useRef(null);
+  const [alto, setAlto] = useState(0);
+
+  useEffect(() => {
+    setAlto(ref.current.getBoundingClientRect().height);
+  }, [texto]);
+
+  return (
+    <div ref={ref} style={{ position: "absolute", top: -alto }}>
+      {texto}
+    </div>
+  );
+}
+```
+
+Esta lección responde a cuatro preguntas:
+
+1. ¿Qué es una ref, por qué no es estado, y por qué el id del cronómetro se «pierde»?
+2. ¿Cuándo existe el nodo del DOM al que apunta una ref?
+3. ¿En qué orden ocurre todo (render, DOM, refs, efectos, pantalla)?
+4. ¿Por qué parpadea el tooltip, y qué cambia con `useLayoutEffect`?
+
+---
+
+## Del render a la pantalla
+
+Para razonar sobre refs y efectos necesitas una cadena de montaje clara. Aquí va la imagen que
+usaremos: un **teatro**.
+
+- **Render**: el **plano** del decorado. React ejecuta tus componentes para saber cómo debería verse la
+  escena. Es una función de las props y el estado, y no toca nada real.
+- **Commit**: el **montaje**. React actualiza el DOM de verdad y, en ese momento, asigna las refs.
+- **Pintar**: **abrir el telón**. Lo hace el navegador, no React: calcula la maquetación y dibuja.
+- **Efectos**: tareas del equipo técnico. Unas (`useLayoutEffect`) se hacen **con el decorado montado
+  y antes de abrir el telón**; otras (`useEffect`) se hacen después de que la pantalla se haya
+  actualizado.
+
+La metáfora tiene un límite que conviene decir ya: el telón no lo controla React. Lo que React
+documenta es el orden de sus propias fases y qué ocurre antes de que el navegador repinte; no cuándo
+exactamente pinta cada navegador.
+
+## Primera capa: la ref como cajón
+
+Una **ref** es un objeto `{ current: valor }` que React guarda y te devuelve **idéntico** en cada
+render. Lo importante es lo que NO hace: cambiar `ref.current` no provoca ningún render, porque React ni
+se entera. La documentación lo compara así con el estado:
+
+| `useRef` | `useState` |
+|---|---|
+| Devuelve `{ current: valorInicial }` | Devuelve el valor actual y una función para cambiarlo |
+| Cambiarla **no** provoca render | Cambiarlo **sí** provoca render |
+| Es mutable: se modifica desde fuera del render | Se trata como inmutable: se usa la función de cambio |
+| No se lee ni se escribe durante el render | Se puede leer en el render: cada render tiene su foto |
+
+De hecho, la doc señala que `useRef` podría implementarse sobre `useState` (`useState({ current: inicial })`
+y quedarse solo con el objeto): una ref es como una variable de estado **sin función de cambio**.
+
+Con eso se explica el cronómetro. `let id = null` es una variable local: cada render ejecuta la función
+del componente de nuevo y crea otra `id` vacía. El `id` del intervalo se guardó en la del render donde
+se pulsó «Iniciar», y «Detener» se ejecuta en un render posterior (por ejemplo, tras el primer tick, que ya ha cambiado el contador), donde `id` es `null`:
+`clearInterval(null)` no cancela nada.
+
+<Pregunta id="ref-identidad-simulada" />
+
+<Pregunta id="ref-temporizador-variable" />
+
+### Cada instancia tiene su propia ref
+
+La ref pertenece a la **instancia** del componente, no al archivo: dos cronómetros en la misma página
+tienen cada uno su objeto, y por eso el id de uno no se mezcla con el del otro. Una variable declarada
+fuera del componente (a nivel de módulo) sí se compartiría entre todos, y por eso no es un sustituto.
+
+<AntesDeSeguir>
+
+Dos `<Contador />` en la página, cada uno con `const n = useRef(0)` y un botón que hace
+`n.current += 1`. Se pulsa tres veces el botón del primero y una vez el del segundo. ¿Qué valores
+tienen sus refs?
+
+<Respuesta>
+
+3 y 1. Cada instancia tiene su propio objeto `{ current }`; no se comparten ni se reinician entre
+renders. Se comprobó ejecutando React real.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Refs frente a estado: la foto y el cajón
+
+El estado funciona como una **foto**: cada render ve la suya y no cambia nunca. La ref es un **cajón**
+compartido por todos los renders: lo que metes en él lo ve cualquiera que lo abra más tarde. Eso es
+precisamente lo que quieres para un id de temporizador, y precisamente lo que no quieres para algo
+que se pinta, porque la pantalla debe salir de las fotos.
+
+<Pregunta id="ref-foto-vs-ref" />
+
+<Pregunta id="ref-mutar-no-pinta" />
+
+### La regla: no leer ni escribir durante el render
+
+La documentación de `useRef` lo dice sin rodeos: no escribas **ni leas** `ref.current` durante el
+render, salvo en la inicialización. Como React no sabe cuándo cambia una ref, leerla mientras se
+renderiza hace que el comportamiento del componente sea imprevisible. Lee y escribe refs en
+**manejadores de eventos** y en **efectos**. Si necesitas algo durante el render, es estado.
+
+La única excepción es la inicialización perezosa, para no crear un objeto caro en cada render:
+
+```jsx
+const reproductorRef = useRef(null);
+if (reproductorRef.current === null) {
+  reproductorRef.current = new Reproductor();
+}
+```
+
+Escribir ahí es seguro porque el resultado es siempre el mismo y la condición solo se cumple la primera
+vez. Lo que NO funciona como inicialización perezosa es `useRef(new Reproductor())`: esa expresión se
+evalúa en cada render y React descarta todas las instancias menos la primera.
+
+<Pregunta id="ref-init-perezosa" />
+
+<Callout type="clave">
+
+Una ref es para lo que el componente **necesita recordar pero no necesita mostrar**: ids de
+temporizadores, nodos del DOM, objetos de bibliotecas externas. Si cambiarlo debe cambiar la pantalla,
+es estado.
+
+</Callout>
+
+<Ejercicio id="ref-ej-temporizador" />
+
+---
+
+## Segunda capa: refs al DOM
+
+La otra gran utilidad de las refs es llegar a un **nodo del DOM**. Se la pasas al elemento con la
+propiedad `ref`:
+
+```jsx
+const inputRef = useRef(null);
+// ...
+<input ref={inputRef} />
+// en un manejador:
+inputRef.current.focus();
+```
+
+¿Cuándo vale `inputRef.current` el nodo? La documentación de React lo cuenta así: durante el primer
+render los nodos todavía no existen, así que `ref.current` es `null` (y durante las actualizaciones, el
+DOM aún no está actualizado). React asigna las refs **durante el commit**: antes de actualizar el DOM
+pone a `null` las refs afectadas y, justo después de actualizarlo, las apunta a los nodos nuevos. Cuando
+el nodo sale de la pantalla, vuelve a `null`. Por eso lo normal es usar las refs en manejadores de
+eventos (el nodo ya existe cuando el usuario interactúa) o en efectos.
+
+<Pregunta id="ref-null-en-render" />
+
+### Qué se puede hacer con un nodo (y qué no)
+
+Las refs al DOM son una salida de emergencia para lo que React no expone: **enfocar**, **hacer scroll**,
+medir, llamar a APIs del navegador. La documentación advierte de la frontera: con acciones no
+destructivas (enfocar, desplazar) no hay problemas; pero si **modificas a mano** nodos que React
+gestiona (añadir o quitar hijos, cambiar su contenido), puedes chocar con lo que React vaya a hacer y
+acabar con resultados inconsistentes o errores. Solo es seguro tocar las partes que React no tiene motivo
+para actualizar, por ejemplo un `<div>` que siempre está vacío en tu JSX.
+
+### Una ref por elemento de una lista
+
+No puedes llamar a `useRef` dentro de un `map`: los Hooks solo se llaman en el nivel superior del
+componente. Dos salidas: una sola ref que contenga un `Map` de id a nodo, y una **función como `ref`**
+(*ref callback*): React la llama con el nodo cuando hay que asignarlo.
+
+```jsx
+const itemsRef = useRef(new Map());
+
+<li
+  key={m.id}
+  ref={(nodo) => {
+    const mapa = itemsRef.current;
+    mapa.set(m.id, nodo);
+    return () => {
+      mapa.delete(m.id);
+    };
+  }}
+>
+```
+
+Ese `return` es una novedad de React 19: una ref callback puede devolver una **limpieza**. Según el
+anuncio de React 19, cuando el componente se desmonta React llama a esa limpieza y, si la hay, se salta la
+llamada antigua con `null`. Antes de 19 (y si tu función no devuelve nada) React llama a tu ref callback
+con `null` al desmontar, y tienes que acordarte de comprobarlo. Con StrictMode activo, en desarrollo React ejecuta un ciclo extra de montaje y limpieza
+de las ref callbacks (en nuestras pruebas: nodo, limpieza, nodo).
+
+<Pregunta id="ref-callback-limpieza" />
+
+<Callout type="nota">
+
+Otra novedad de React 19: `ref` es una **prop normal** en los componentes de función, así que un
+componente puede recibirla y pasarla a un elemento (`function MiInput({ ref }) { return <input ref={ref} /> }`)
+sin `forwardRef`. El anuncio de React 19 dice que `forwardRef` se deprecará en versiones futuras. En
+componentes de clase la `ref` no se pasa como prop, porque apunta a la instancia.
+
+</Callout>
+
+<Ejercicio id="ref-ej-refs-al-dom" />
+
+---
+
+## Tercera capa: el orden dentro de un commit
+
+Ya tenemos las piezas: render, commit (DOM más refs), efectos. Falta saber **en qué orden** corren los
+efectos, porque ahí vive el tooltip. Los hechos que maneja la documentación:
+
+- Un `useEffect` corre después de que el commit haya actualizado la pantalla. Si el efecto no lo
+  causó una interacción (un clic), React normalmente deja que el navegador **pinte primero**; si lo
+  causó una interacción, React puede ejecutarlo antes del pintado, para que el sistema de eventos
+  observe el resultado.
+- Un `useLayoutEffect` corre después de que React actualice el DOM (y asigne las refs) y **antes de que
+  el navegador repinte**.
+
+Y esto es lo que hace React real al ejecutarlo en el sandbox (se comprobó con un componente que registra cada
+paso):
+
+- Al **montar**, todos los efectos de layout del commit van antes que cualquier efecto normal; dentro de
+  cada grupo, de abajo arriba en el árbol: hijos antes que padres, y hermanos en orden.
+- Al **actualizar** un componente con dependencias que cambian, primero se ejecuta la limpieza del efecto de
+  layout anterior, luego el nuevo efecto de layout; después, la limpieza del efecto normal anterior y por
+  último el nuevo efecto normal.
+- Al **desmontar**, las limpiezas de layout van antes que las de los efectos normales.
+
+<Pregunta id="ref-orden-actualizacion" />
+
+<Pregunta id="ref-orden-arbol" />
+
+<Ejercicio id="ref-ej-orden-de-efectos" />
+
+---
+
+## Cuarta capa: medir antes de pintar
+
+Ya podemos desmontar el parpadeo. Para colocar el tooltip hay que saber su altura, y la altura solo
+existe **cuando el elemento ya está en el DOM**. Es imposible calcularla en el render: hace falta
+renderizar, montar, medir, y volver a renderizar con la medida. La documentación de `useLayoutEffect`
+describe exactamente esa secuencia con un tooltip:
+
+1. El tooltip renderiza con `alto = 0`, porque aún no sabe su altura real.
+2. React lo monta en el DOM y ejecuta el efecto.
+3. El efecto mide el elemento y llama a `setAlto`.
+4. Se renderiza de nuevo con la altura real y React actualiza el DOM.
+
+<AntesDeSeguir>
+
+En el sandbox de la plataforma (donde la altura la simulamos, porque no hay maquetación) un tooltip que
+mide 40 px llama a `setAlto(40)` desde su efecto de layout. ¿Cuántas veces se ejecuta el cuerpo del
+componente y con qué valores de `alto`?
+
+<Respuesta>
+
+Dos veces: la primera con `alto = 0` y la segunda con `alto = 40`. La medición no cambia lo que se renderiza
+la primera vez; añade un segundo render. Se comprobó ejecutando React real con una medida simulada. La
+diferencia entre `useEffect` y `useLayoutEffect` no está en cuántos renders hay, sino en **qué puede pasar
+entre ellos**.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esa diferencia es el parpadeo. Con `useEffect`, el navegador puede pintar el commit intermedio (tooltip con
+`alto = 0`, pegado a la esquina) antes de que se procese la actualización de estado del efecto, y ver el
+salto: la propia documentación de `useEffect` recomienda `useLayoutEffect` cuando el efecto hace algo
+visual, como colocar un tooltip, y el retraso se nota. Con `useLayoutEffect`, React garantiza que el código
+y las actualizaciones de estado que programa se procesan **antes de que el navegador repinte**, así que
+el usuario solo ve el resultado final.
+
+<Pregunta id="ref-garantia-layout" />
+
+### Lo que no se puede comprobar aquí
+
+En un navegador real puedes ver el parpadeo con las herramientas de rendimiento. En el sandbox de esta
+plataforma, no: el DOM que usamos (linkedom) no tiene **maquetación**, `getBoundingClientRect` ni
+pintado. En los ejercicios, la medición está **simulada** (declarada en cada enunciado) y los tests
+comprueban lo que sí es observable: el valor medido, que se vuelva a medir cuando cambia el texto, y que la
+medición ocurra en la fase de layout, antes de los efectos normales. Que esa fase sea anterior al
+repintado es lo que dice la documentación de React; no lo hemos medido.
+
+### El precio
+
+`useLayoutEffect` y las actualizaciones de estado que programa **bloquean el repintado**. La
+documentación pide usarlo solo cuando es imprescindible (medir y posicionar antes de pintar) y preferir
+`useEffect` en el resto de casos. Y tiene una consecuencia más: los efectos, incluidos los de layout, no
+se ejecutan durante el render en servidor, donde no hay maquetación que medir. El HTML de servidor sale
+con el primer render (en nuestro tooltip, con `alto = 0`).
+
+<Pregunta id="ref-layout-servidor" />
+
+<Profundiza titulo="Qué dice la doc de los efectos y los eventos">
+
+Dos matices de la documentación de `useEffect`. Primero: incluso cuando un efecto lo causa una
+interacción, React puede dejar que el navegador repinte antes de procesar los `setState` que hace el efecto;
+si necesitas **impedirlo**, es otro caso de `useLayoutEffect`. Segundo, el efecto de layout que llama a
+`setState` fuerza a React a ejecutar «todos los efectos restantes inmediatamente, incluido `useEffect`», antes
+de procesar esa actualización. En el sandbox se ve: con un tooltip cuyo efecto de layout llama a `setAlto`, el
+efecto normal de un hermano del mismo commit corre antes del segundo render.
+
+</Profundiza>
+
+<Ejercicio id="ref-ej-tooltip-layout" />
+
+---
+
+## El ticket, resuelto
+
+Volvamos a la tabla de precios y respondamos a las cuatro preguntas.
+
+1. **Una ref** es un objeto `{ current }` que React conserva entre renders sin avisarse de sus cambios. El
+   `id` del cronómetro se perdía porque era una variable local, que cada render crea de nuevo. Se arregla
+   con `const id = useRef(null)`, usándola solo en manejadores y efectos, y cancelando en la limpieza al desmontar.
+2. **El nodo del DOM** existe a partir del commit: `ref.current` es `null` en el primer render, se asigna al
+   montar y vuelve a `null` cuando el nodo sale. Por eso el botón «Buscar» enfoca el campo con
+   `inputRef.current.focus()` dentro de su manejador.
+3. **El orden** es: render, commit (DOM y refs), efectos de layout, repintado del navegador, efectos
+   normales (con los matices de la doc para las interacciones).
+4. **El tooltip parpadeaba** porque medía con `useEffect`: el navegador podía pintar el primer commit con
+   `alto = 0` antes de recibir la medida. Con `useLayoutEffect`, la medición y el `setState` se procesan antes
+   del repintado y el usuario solo ve la posición final. A cambio, se bloquea el pintado un instante, así
+   que se reserva para medir y posicionar.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decidir si algo es estado o ref con una pregunta (¿lo muestro?), explicar cuándo existe un nodo
+del DOM y por qué no se lee `ref.current` en el render, y justificar cuándo un efecto debe correr antes del
+pintado y cuándo es un desperdicio. Con estas piezas y las de la lección anterior ya distingues bien qué
+pertenece al render, qué al evento y qué a un efecto, la base para escribir tus propios hooks con seguridad.

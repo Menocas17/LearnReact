@@ -1,0 +1,341 @@
+## Un ticket con tres síntomas
+
+Esta semana llega el ticket #1342 de DevBoard:
+
+> **#1342 — "Duplicar ×3 no duplica ×3, y el log miente".** (1) El botón "Duplicar ×3" crea una sola
+> copia de la tarea, no tres. (2) Metí un `console.log` justo después de actualizar el contador y
+> muestra el valor *anterior*, como si la actualización no hubiera ocurrido. (3) En desarrollo, el
+> `console.log` del componente sale **dos veces** en cada render. ¿Está roto React?
+
+El código es este:
+
+```tsx
+function DuplicarTarea({ tarea }: { tarea: Tarea }) {
+  const [copias, setCopias] = useState(0);
+  console.log("render", copias);
+
+  function duplicarTres() {
+    setCopias(copias + 1);
+    setCopias(copias + 1);
+    setCopias(copias + 1);
+    console.log("copias:", copias);
+  }
+
+  return <button onClick={duplicarTres}>Duplicar ×3 ({copias})</button>;
+}
+```
+
+React no está roto. Los tres síntomas salen de entender qué es un render. La lección responde cuatro
+preguntas:
+
+1. ¿Qué hace que un componente se renderice, y qué hace React en cada fase (render y commit)?
+2. ¿Cuándo toca React el DOM de verdad?
+3. ¿Por qué `setCopias(copias + 1)` tres veces suma 1, y qué cambia con `setCopias(c => c + 1)`?
+4. ¿Qué es el *batching* y qué agrupa exactamente?
+
+---
+
+## Por qué React separa "calcular" de "escribir"
+
+Una interfaz React es una función del estado: describes cómo debe verse la pantalla para el estado
+actual y React se ocupa de que el DOM coincida. Esa descripción se hace en **dos pasos separados**.
+Primero React *calcula* qué debería haber en pantalla llamando a tus componentes. Después *aplica* la
+diferencia al DOM. Mantenerlos separados permite que el cálculo sea una función pura que React puede
+repetir, y que el trabajo real sobre el DOM se limite a lo que cambió.
+
+El agrupamiento de actualizaciones tiene su propia historia. Antes de React 18, solo se agrupaban las
+actualizaciones que ocurrían dentro de manejadores de eventos de React: las de promesas, `setTimeout`
+o manejadores nativos provocaban un render por cada setter. React 18 (con la API `createRoot`) lo
+extendió a todos los casos y lo llamó *automatic batching*. La documentación actual describe React 19, que
+es el que usa esta lección.
+
+## Un plano y una obra
+
+Para toda la lección usarás una sola imagen: **un plano y una obra**.
+
+- **Disparador**: alguien pide un cambio (o es el primer encargo).
+- **Render**: un arquitecto dibuja un **plano nuevo** de cómo debe quedar la pantalla. En términos de
+  React: llama a tus componentes y recoge lo que devuelven. Dibujar el plano **no toca la obra**.
+- **Commit**: un obrero compara el plano nuevo con la obra existente y hace **solo las modificaciones
+  necesarias**. Es el único paso que toca el DOM.
+- **Cada plano se dibuja con los datos de ese momento.** Los manejadores de ese plano usan esos datos.
+
+Ya añadiremos más piezas. Un matiz por adelantado: el plano es un borrador, y React puede llamar a tus componentes más de una
+vez. En desarrollo, con `StrictMode`, los llama dos veces para ayudarte a encontrar impurezas; y la guía
+oficial exige que renderizar sea un cálculo puro: mismas entradas, misma salida, y sin modificar nada de lo
+que existía antes de empezar.
+
+---
+
+## Primero, el disparador
+
+La documentación da solo **dos razones** para que un componente se renderice:
+
+1. Es su **render inicial**: la app llama a `createRoot(...).render(<App />)`.
+2. Su **estado** (o el de uno de sus ancestros) se ha actualizado. Llamar a un setter de `useState`
+   pone un render en cola.
+
+Fíjate en "o el de uno de sus ancestros". Cuando el estado de un componente cambia, React vuelve a
+llamar a ese componente y, por defecto, a todo lo que devuelve: sus hijos también se ejecutan de nuevo,
+aunque sus props sean iguales. El camino contrario no existe: si cambia el estado de un hijo, el padre
+no se vuelve a ejecutar. (Hay herramientas para saltarse renders, como `memo`; las verás en un módulo
+posterior.)
+
+<Pregunta id="react-render-que-dispara" />
+
+## Render: React llama a tus componentes
+
+"Renderizar" en React **no** es pintar píxeles ni tocar el DOM: es que React **llama a tu función
+componente** para saber qué debe mostrarse. En el render inicial llama al componente raíz; si devuelve
+otros componentes, los llama a ellos, y así recursivamente hasta saber qué hay que mostrar. En las
+actualizaciones llama al componente cuyo estado cambió (y a sus hijos).
+
+Por eso tu función puede ejecutarse **más veces de las que crees**, y por eso tiene que ser pura. En el ejercicio del
+final verás qué pasa cuando no lo es.
+
+## Commit: aquí se toca el DOM, y solo si hace falta
+
+Cuando React termina de calcular, llega el **commit**. En el render inicial crea los nodos del DOM y los
+añade a la página. En los renders siguientes aplica "las operaciones mínimas necesarias" para que el DOM
+coincida con el último resultado. La regla de la documentación es literal: **React solo cambia los nodos del
+DOM si hay diferencias entre un render y otro**. Un componente puede renderizarse sin que cambie un solo nodo.
+
+El texto de un `<input>` en el que escribes sigue ahí tras un render, por ejemplo, porque React no toca
+un nodo ni su `value` si no hay nada que cambiar en él.
+
+<AntesDeSeguir>
+
+`Insignia` muestra «sin clics» al principio y «con clics» cuando `clics >= 1`. Haces dos clics. En el
+segundo clic, ¿se ejecuta la función `Insignia`? ¿Escribe React algo en el DOM?
+
+<Respuesta>
+
+La función **sí se ejecuta** (cambió el estado, de 1 a 2), pero el resultado es idéntico al del render
+anterior, así que el commit **no modifica el DOM**. Lo comprobamos ejecutando React 19.3 con un DOM
+simulado en el que registramos las escrituras: el primer clic escribe el texto del `<p>`, el segundo no
+escribe nada y el `<p>` sigue siendo el mismo nodo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-render-misma-salida-sin-dom" />
+
+### Qué ve cada fase
+
+Cada fase tiene su vista del mundo, y se nota si miras el DOM desde dentro. Durante el render el DOM
+**todavía no ha cambiado**. Después del commit, sí. Los efectos (`useEffect`) se ejecutan **después del
+commit**, no durante el render.
+
+<Pregunta id="react-render-dom-en-cada-fase" />
+
+<Profundiza titulo="Pintar no es renderizar">
+
+La documentación distingue "renderizar" (lo que hace React) de "pintar" (lo que hace el navegador
+después, cuando dibuja la pantalla). Tras el commit, el navegador pinta. Un efecto de `useEffect`, si no
+lo causó una interacción como un clic, normalmente se ejecuta *después* de que el navegador pinte; si lo
+causó una interacción, React puede ejecutarlo antes. Si necesitas que algo se ejecute antes de pintar,
+existe `useLayoutEffect` (lo veremos más adelante).
+
+</Profundiza>
+
+<Callout type="clave">
+
+**Disparar → renderizar → hacer commit.** Disparar es pedir un render. Renderizar es *llamar a tus
+componentes* (sin tocar nada). Hacer commit es *aplicar al DOM las diferencias*. Un render no implica
+un cambio en el DOM.
+
+</Callout>
+
+---
+
+## Cada render es una instantánea
+
+Ahora la segunda parte del ticket: el `console.log` que muestra el valor viejo. La idea que lo
+explica es que **un setter no cambia la variable que ya tienes**: pide un nuevo render. La
+documentación lo dice así: "Setting state only changes it for the next render" ("poner el estado solo lo
+cambia para el *siguiente* render").
+
+Cada vez que React llama a tu componente, le entrega una **instantánea** del estado para ese render. Las props,
+los manejadores y las variables locales de esa llamada se calculan con esa instantánea. Un manejador
+creado en el render número 3 "ve" para siempre el estado del render número 3, aunque se ejecute más tarde.
+En la imagen de la obra: cada plano se dibuja con los datos de su momento, y los manejadores de ese plano
+usan los datos de ese plano.
+
+<AntesDeSeguir>
+
+Un clic ejecuta `setN(n + 5)` y programa `setTimeout(() => console.log(n), 10)`. `n` valía 0 en ese
+render. ¿Qué imprime el timeout y qué muestra la pantalla cuando se dispara?
+
+<Respuesta>
+
+El timeout imprime **0**, el valor del render en que se creó el manejador, aunque en pantalla ya se vea
+5. Es el ejemplo de la documentación con `alert`. Lo comprobamos ejecutando React 19.3.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-render-instantanea-handler-viejo" />
+
+---
+
+## Batching: esperar al final del manejador
+
+Las llamadas a un setter no cambian el estado de inmediato. React **espera a que todo el código del manejador
+haya terminado** y entonces procesa las actualizaciones, normalmente con un solo render. La documentación
+lo llama *batching* y dice que hace que la app vaya mucho más rápida. En la imagen: el arquitecto no
+redibuja el plano por cada petición: espera a que termine la reunión y dibuja un plano con todas.
+
+Eso explica el síntoma (2): el `console.log("copias:", copias)` del manejador corre antes de cualquier render y
+ve la instantánea vieja.
+
+<Pregunta id="react-batching-handler-antes-del-render" />
+
+### ¿Qué agrupa exactamente?
+
+Con `createRoot` (React 18 y 19) se agrupan las actualizaciones de **cualquier origen**: manejadores de
+React, timeouts, promesas, manejadores nativos. Lo comprobamos ejecutando React: en los cuatro casos
+(manejador, timeout, promesa y manejador nativo) hubo **un solo render**.
+
+Lo que **no** se agrupa son eventos distintos. La documentación lo aclara: React no agrupa entre varios
+eventos intencionales como clics; cada clic se procesa por separado. Así, si el primer clic desactiva un
+formulario, el segundo no lo enviará otra vez.
+
+<Pregunta id="react-batching-timeout-un-render" />
+
+### Cuando necesitas que el DOM cambie ya
+
+Muy raramente puedes necesitar lo contrario: que React actualice el DOM de inmediato, por ejemplo para
+leerlo justo después. Para eso existe `flushSync` (de `react-dom`): fuerza a React a procesar de forma
+síncrona las actualizaciones de su callback. La documentación lo describe como último recurso y avisa de
+que puede perjudicar el rendimiento.
+
+<Pregunta id="react-batching-leer-tras-set" />
+
+<Profundiza titulo="Si el valor nuevo es igual al actual">
+
+Si le das a un setter un valor idéntico (según `Object.is`) al estado actual, React se salta el
+re-render del componente y de sus hijos: es una optimización. La documentación matiza que "en algunos casos
+React puede necesitar llamar a tu componente antes de saltarse a los hijos", y que no debería afectar a tu
+código. Midiéndolo: con el estado inicial y el mismo valor no hubo ningún render, pero repetir el mismo valor
+después de un cambio real ejecutó la función del componente una vez más. Por eso tu código no debe depender de
+que un render "ocurra o no" cuando el valor no cambia.
+
+</Profundiza>
+
+---
+
+## Actualizadores: pedir "haz esto con lo que haya"
+
+Ahora la primera parte del ticket. `setCopias(copias + 1)` tres veces no suma 3 porque `copias` vale lo
+mismo (0) en las tres llamadas, así que React recibe tres veces "pon el estado en 1". La solución es
+pasar una **función actualizadora**:
+
+```tsx
+setCopias((c) => c + 1);
+setCopias((c) => c + 1);
+setCopias((c) => c + 1);
+```
+
+Un actualizador es una forma de decirle a React: "haz algo con el valor que haya, en lugar de
+sustituirlo". React lo pone en una **cola** y, en el siguiente render, la recorre en orden: cada
+actualizador recibe el resultado del anterior. Aquí: 0 → 1 → 2 → 3.
+
+Qué pasa si mezclas ambas cosas, según la documentación: un actualizador se añade a la cola; **cualquier otro
+valor** añade a la cola "sustituye por ese valor", ignorando lo que hubiera antes. Así, `setN(n + 5)` y luego
+`setN(x => x + 1)` dan 6 (5, y luego +1), y si después llamas a `setN(42)`, el resultado final es 42.
+
+<AntesDeSeguir>
+
+Un clic ejecuta `setN(n + 5); setN(x => x + 1); setN(42);` con `n` en 0. ¿Con qué valor de `n` se
+renderiza el siguiente render?
+
+<Respuesta>
+
+Con **42**. La cola es «sustituye por 5», «+1» (5 → 6), «sustituye por 42»: lo último que se encola es un
+valor, y los valores sustituyen todo lo anterior. Tabla de la documentación; también comprobado con React 19.3.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-batching-cola-de-actualizaciones" />
+
+### Reglas para los actualizadores
+
+Por convención, el parámetro se nombra con las iniciales de la variable (`setEnabled(e => !e)`) o con
+un prefijo (`prevEnabled`). Y como se ejecutan **durante el render**, deben ser **puros**: solo calculan y
+devuelven el siguiente valor. No cambian variables externas ni llaman a otros setters. En `StrictMode`
+React los ejecuta dos veces para detectar impurezas y descarta un resultado.
+
+Una impureza clásica es **mutar** el estado dentro del actualizador y devolver el mismo objeto: React
+compara el resultado con el estado actual con `Object.is`, no ve cambio y la pantalla no se actualiza.
+
+<Pregunta id="react-batching-actualizador-mutante" />
+
+<Pregunta id="react-batching-strictmode-actualizador" />
+
+### Los efectos entran después
+
+Para cerrar el recorrido: un `useEffect` se ejecuta tras el commit. Si dentro del efecto llamas a un
+setter, estás pidiendo **otro** render: se calcula otro plano, se hace otro commit, y se vuelve a
+evaluar el efecto. Sirve para ver el orden, no como patrón (más adelante verás cuándo un efecto es la
+herramienta equivocada).
+
+<Pregunta id="react-render-efecto-despues-del-commit" />
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1342.
+
+1. **Qué dispara y qué hace cada fase.** El clic llama a `setCopias`, que pide un render. React llama a
+   `DuplicarTarea` (render) y, si el resultado difiere, aplica al DOM las diferencias (commit).
+2. **Cuándo toca el DOM.** Solo en el commit y solo si hay diferencias: un render puede dejar el DOM
+   intacto.
+3. **Por qué suma 1.** Las tres llamadas leen el `copias` de la misma instantánea (0) y encolan "pon 1".
+   Con `setCopias(c => c + 1)` la cola se encadena y da 3. Y el `console.log("copias:", copias)` imprime el
+   valor viejo porque el manejador es de ese render.
+4. **Batching.** React espera a que acabe el manejador y renderiza una vez, con cualquier origen
+   (manejador, timeout, promesa).
+
+Y el síntoma (3), el doble `console.log` en desarrollo, no es un bug: es `StrictMode` llamando dos veces a tu
+componente para comprobar que es puro. En producción no ocurre.
+
+---
+
+## Práctica: del ticket al modelo
+
+Empieza por los tipos: el setter que acepta un valor o un actualizador, y la cola que lo procesa.
+
+<Ejercicio id="react-render-tipo-setter" />
+
+Ahora el arreglo del ticket en un componente real: actualizadores, un solo commit por clic y un
+temporizador que no se queda con el estado viejo.
+
+<Ejercicio id="react-render-contador-actualizadores" />
+
+El render tiene que ser puro. Arregla una lista que se numera mutando una variable durante el render.
+
+<Ejercicio id="react-render-lista-impura" />
+
+Y para cerrar, construye un mini-React con un solo estado: cola, un único render por evento y commit solo
+cuando la salida cambia.
+
+<Ejercicio id="react-render-mini-raiz" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves una actualización de React como un plano y una obra: un disparador (el primer encargo o un cambio
+de estado) pide un plano nuevo, el render lo dibuja llamando a tus componentes sin tocar nada, y el commit aplica a
+la obra solo las diferencias. Sabes que cada plano tiene su instantánea del estado, por qué un `console.log` tras un
+setter muestra el valor de antes, por qué tres `setN(n + 1)` suman 1 y tres `setN(x => x + 1)` suman 3, y que React
+espera al final del manejador para procesar la cola de actualizaciones con un solo render, venga de donde venga.
+
+Te queda una pregunta que el plano no responde por sí solo: cuando React compara el plano nuevo con el anterior,
+¿cómo decide qué elemento es "el mismo"? ¿Por qué cambiar el orden de una lista sin `key` mezcla los estados, o por qué
+cambiar la `key` resetea un componente? Es el siguiente concepto: **reconciliación**.

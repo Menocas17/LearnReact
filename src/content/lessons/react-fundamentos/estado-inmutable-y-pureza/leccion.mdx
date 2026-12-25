@@ -1,0 +1,322 @@
+## Dos bugs en el mismo tablero
+
+DevBoard, el gestor de tareas del equipo, llega a QA con dos tickets abiertos el mismo día:
+
+> **#1187 — "Marcar una tarea como hecha no se ve."** Pulso «Marcar» y la tarjeta sigue en
+> «Pendiente». Si luego escribo algo en el buscador, de repente aparece como hecha.
+>
+> **#1192 — "Las tarjetas numeradas se descontrolan."** Las tarjetas del tablero llevan un número
+> («Tarjeta 1», «Tarjeta 2»…). En producción cambian de número cada vez que algo se repinta; en
+> desarrollo van de dos en dos.
+
+Abres el código y encuentras esto:
+
+```tsx
+function marcarHecha(id: number) {
+  const tarea = tareas.find((t) => t.id === id);
+  if (!tarea) return;
+  tarea.hecha = true;
+  setTareas(tareas);
+}
+
+let numero = 0;
+function Tarjeta({ titulo }: { titulo: string }) {
+  numero++;
+  return <li>Tarjeta {numero}: {titulo}</li>;
+}
+```
+
+Las dos funciones "hacen lo que dicen" si las lees como código de toda la vida. Y aun así fallan.
+La lección responde a cuatro preguntas:
+
+1. ¿Por qué React no se entera de que cambiaste `tarea.hecha` si llamas a `setTareas`?
+2. ¿Cómo se actualiza un objeto o un array del estado sin mutarlo, aunque esté anidado?
+3. ¿Qué significa que un componente sea **puro** y qué le pasa a `Tarjeta`?
+4. ¿Por qué React llama dos veces a tus componentes en desarrollo, y qué te enseña eso?
+
+---
+
+## Por qué React pide estas dos cosas
+
+React parte de una idea: **la pantalla es el resultado de una función** que recibe datos (props,
+estado, contexto) y devuelve JSX. Esa idea aparece en la documentación oficial como una regla: React
+asume que todos tus componentes son funciones puras. De ahí salen las dos mitades de esta lección.
+
+- Si la función es **pura**, React puede llamarla cuando quiera, las veces que quiera, en el orden que
+  quiera, y el resultado es el mismo. Esa libertad es la que le permite saltarse trabajo.
+- Para saber **cuándo hace falta** llamarla otra vez, React necesita una forma barata de preguntar "¿han
+  cambiado los datos?". Comparar objetos enteros campo a campo sería caro, así que compara
+  **referencias** con `Object.is`: si el valor que le das es el mismo que ya tenía, asume que nada cambió.
+
+Esa pregunta barata solo tiene sentido si nadie cambia el contenido de un objeto "por debajo". De ahí que
+la documentación pida tratar el estado como **de solo lectura**. La propia guía de react.dev resume las
+razones: depurar es más fácil (los valores anteriores no se corrompen), las optimizaciones pueden comparar
+referencias, se pueden construir deshacer/rehacer y la implementación de React es más simple.
+
+## Un sobre sellado
+
+Para toda la lección usaremos una sola imagen. Cada valor de estado es **un sobre sellado**. Lo que
+guarda dentro puede ser un número, un texto, o un objeto con otros sobres dentro.
+
+- Cuando llamas a `set`, **entregas un sobre** a React.
+- React no lo abre para comparar: mira **el sobre**. Si es el mismo que ya tenía (`Object.is`), no hay
+  novedad. Si es otro sobre, vuelve a pintar.
+- Un componente es una **receta**: le das sobres (props, estado, contexto) y devuelve JSX. Una receta
+  que solo lee sus sobres y no toca nada más sale igual todas las veces.
+
+Con esa imagen, "mutar" es **abrir el sobre y reescribir lo de dentro** sin cambiarlo: el sobre sigue
+siendo el mismo y nadie se entera. "Inmutable" es **sellar otro sobre** con el contenido nuevo.
+
+### Capa 1: el sobre es lo que cuenta
+
+Los números, textos y booleanos son sobres que no se pueden abrir (son inmutables por naturaleza), así que
+no tienen el problema. Los objetos y arrays sí se pueden abrir, y ahí está el ticket #1187.
+
+<AntesDeSeguir>
+
+Un componente tiene `const [tareas, setTareas] = useState(iniciales)`. Un botón hace
+`tareas[0].hecha = true; setTareas(tareas);`. Otro botón del mismo componente hace `setTareas([...tareas])`.
+Pulsas primero el primero y luego el segundo. ¿Qué ves tras cada clic?
+
+<Respuesta>
+
+Tras el primer clic, **nada**: el sobre es el mismo, `Object.is` dice que no hay cambio y React no
+vuelve a pintar (comprobado con React 19.3: ni siquiera hubo un render extra). La tarea ya está mutada por
+dentro. Tras el segundo clic, el array es nuevo, React repinta y de repente aparece `hecha: true`. Eso es
+exactamente el síntoma de "luego aparece": **el cambio se aplicó, lo que no se avisó fue el cambio**.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-inmutable-misma-referencia" />
+
+La comparación es la de `Object.is`, la misma que puedes hacer a mano:
+
+<Pregunta id="react-inmutable-referencias" />
+
+<Callout type="clave">
+
+React compara **referencias**, no contenido. `set` con el mismo objeto o array que ya tenía el estado
+equivale a no hacer nada (react.dev: "React will skip re-rendering the component and its children"). Para
+cambiar algo, entrega un sobre **nuevo**.
+
+</Callout>
+
+### Capa 2: copiar lo que cambia, compartir lo que no
+
+Crear un sobre nuevo no significa copiarlo todo. El spread (`...`) copia **un nivel**: el objeto o array
+nuevo contiene los mismos sobres de dentro que el anterior. react.dev lo dice así: la sintaxis spread es
+"superficial", solo copia un nivel de profundidad.
+
+Eso es una ventaja y una trampa a la vez. Ventaja: lo que no cambia **conserva su referencia**, así que
+React (y `memo`) pueden comprobar con `Object.is` que no hay que tocarlo. Trampa: si después de copiar el
+array mutas un objeto de dentro, lo estás mutando también en el estado anterior.
+
+<Pregunta id="react-inmutable-copia-superficial" />
+
+La regla general de react.dev: cuando actualizas un valor anidado, crea copias **desde el punto que
+cambia hasta la raíz**. Cambiar la ciudad de un perfil exige un objeto de dirección nuevo dentro de un
+perfil nuevo:
+
+```tsx
+setPerfil({
+  ...perfil,
+  direccion: { ...perfil.direccion, ciudad: "Quito" },
+});
+```
+
+<Pregunta id="react-inmutable-anidado" />
+
+Otra consecuencia que sorprende a quien viene de otros sistemas: `set` **reemplaza**. No fusiona lo que le
+pasas con lo anterior; por eso se copia el resto con spread.
+
+<Pregunta id="react-inmutable-set-reemplaza" />
+
+### Capa 3: los métodos de array
+
+Con arrays, la mitad del trabajo es saber qué métodos mutan. La tabla de react.dev lo resume:
+
+| Quieres | Evita (muta) | Prefiere (devuelve uno nuevo) |
+|---|---|---|
+| Añadir | `push`, `unshift` | `[...lista, nuevo]`, `concat` |
+| Quitar | `pop`, `shift`, `splice` | `filter`, `slice` |
+| Reemplazar | `splice`, `lista[i] = x` | `map` |
+| Ordenar | `reverse`, `sort` | copia el array primero |
+
+Para ordenar o invertir, la guía oficial recomienda copiar antes (`[...lista].sort()`). Los navegadores
+modernos y Node 22 también tienen `toSorted` (la versión "con copia" de `sort`, disponible en todos los
+navegadores principales desde 2023) y sus hermanos `toReversed`, `toSpliced` y `with`. Pero fíjate
+en que **ninguno copia los objetos de dentro**: la copia sigue siendo superficial.
+
+<Pregunta id="react-inmutable-sort-muta" />
+
+Ahora el caso del ticket #1187 completo, con una fila memoizada. La fila no se actualiza aunque el padre
+sí: `memo` compara cada prop con `Object.is`, y la tarea mutada es el mismo objeto.
+
+<Pregunta id="react-inmutable-memo-mutado" />
+
+<Profundiza titulo="Immer, y cuándo la mutación es válida">
+
+Escribir `{ ...t, subtareas: t.subtareas.map(...) }` a tres niveles de profundidad cansa. react.dev
+menciona la biblioteca **Immer** (con `useImmer` del paquete `use-immer`): escribes código con sintaxis
+de mutación sobre un `draft`, y Immer construye los objetos nuevos por ti, sin tocar el estado
+anterior. No es un atajo para mutar: por debajo sigue produciendo copias.
+
+Y hay una excepción a "no mutes": un objeto **que acabas de crear** y que nadie más conoce puede
+modificarse sin problema. react.dev lo llama *local mutation*. `const copia = [...lista]; copia.sort();`
+es perfectamente válido; `lista.sort()` sobre el estado, no.
+
+</Profundiza>
+
+<Callout type="cuidado">
+
+TypeScript puede ayudarte: `readonly` en propiedades y `readonly T[]` (o `ReadonlyArray<T>`) hacen que
+mutar sea un error de compilación (`push` no existe en un array de solo lectura; reasignar una propiedad
+`readonly` da TS2540). Pero según el manual, `readonly` no es profundo ni existe en ejecución: solo
+impide reasignar esa propiedad, y hay que ponerlo en cada nivel.
+
+</Callout>
+
+---
+
+## La receta pura
+
+Volvamos a la `Tarjeta` del ticket #1192. En la imagen del sobre: una receta es **pura** si cumple dos
+condiciones, las mismas que react.dev toma de la definición de función pura:
+
+1. **No toca lo que no le pertenece.** Ni variables que existían antes de la llamada, ni sus props, ni el
+   estado.
+2. **Mismas entradas, mismo resultado.** Con las mismas props, estado y contexto devuelve el mismo JSX.
+
+`Tarjeta` incumple las dos: modifica `numero`, que existía antes, y devuelve algo distinto cada vez que la
+llaman. Pasa lo mismo con `Math.random()` o `new Date()` en el cuerpo del componente: la guía de reglas de
+React los pone como ejemplos de lo que no es idempotente.
+
+<Pregunta id="react-pureza-cual-es-pura" />
+
+### Los efectos secundarios, a otro sitio
+
+Un **efecto secundario** es cualquier cambio que ocurre "por fuera" del cálculo del JSX: enviar una petición,
+cambiar `document.title`, modificar una variable global. No están prohibidos en una aplicación (¡son lo que
+hace útil a la aplicación!): lo que no pueden es ocurrir **mientras renderizas**, porque React puede
+renderizar varias veces. Según react.dev, los efectos secundarios van en primer lugar en los **handlers de
+eventos**, que no tienen que ser puros; `useEffect` es el último recurso, y le dedicaremos otra lección.
+
+<Pregunta id="react-pureza-donde-efectos" />
+
+### El detector: StrictMode
+
+¿Cómo encuentras una impureza que "funciona"? React ofrece una herramienta: en desarrollo, dentro de
+`<StrictMode>`, **llama dos veces** al cuerpo de cada componente (y a las funciones que pasas a `useState`,
+a los updaters de `set` y a `useMemo`/`useReducer`). Si todo es puro, la segunda llamada es invisible. Si no,
+el fallo salta a la vista. Los event handlers **no** se llaman dos veces. Y todo esto es solo desarrollo:
+no afecta a producción. (StrictMode hace también otras comprobaciones, por ejemplo con los efectos; esas
+tienen su propia lección en el módulo siguiente.)
+
+<AntesDeSeguir>
+
+Tres tarjetas con el contador de módulo de `Tarjeta`, y un botón que repinta la lista. Sin StrictMode, ¿qué
+números ves al principio y tras el clic? ¿Y con StrictMode?
+
+<Respuesta>
+
+Sin StrictMode: 1, 2, 3 y, tras repintar, 4, 5, 6: **el número cambia en cada render aunque no haya doble
+llamada**; ese era el síntoma de producción. Con StrictMode: 2, 4, 6 y luego 8, 10, 12 (comprobado con React
+19.3): cada tarjeta se llama dos veces y consume dos números. StrictMode no creó el bug, lo hizo evidente.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="react-pureza-doble-render" />
+
+La corrección de la tarjeta es la que sugiere la propia documentación: el número no es algo que "se
+acumula", es un dato **derivado de la posición**; se pasa por props.
+
+```tsx
+function Tarjeta({ numero, titulo }: { numero: number; titulo: string }) {
+  return <li>Tarjeta {numero}: {titulo}</li>;
+}
+
+function Tablero({ tareas }: { tareas: string[] }) {
+  const ordenadas = [...tareas].sort(); // copia local: se puede mutar
+  return (
+    <ul>
+      {ordenadas.map((t, i) => (
+        <Tarjeta key={t} numero={i + 1} titulo={t} />
+      ))}
+    </ul>
+  );
+}
+```
+
+Observa que el mismo cuidado que en el estado aparece con las props: un componente tampoco debe mutar lo
+que recibe.
+
+<Pregunta id="react-pureza-mutar-props" />
+
+<Callout type="clave">
+
+Pureza e inmutabilidad son **la misma disciplina vista desde dos lados**: tu componente lee sus sobres
+(props, estado, contexto) y devuelve JSX; para cambiar algo, sella un sobre nuevo (con `set`) en lugar de
+reescribir el que tienes. El doble render de StrictMode es el ensayo que delata a quien lo olvida.
+
+</Callout>
+
+---
+
+## Los tickets, resueltos
+
+**#1187.** `tarea.hecha = true; setTareas(tareas)` mutaba el objeto y entregaba el mismo sobre: React veía
+`Object.is(anterior, nuevo) === true`, se saltaba el repintado, y el cambio solo "aparecía" cuando otra
+cosa hacía que el componente se renderizara. La solución es un sobre nuevo con la tarea cambiada:
+
+```tsx
+setTareas((actuales) => actuales.map((t) => (t.id === id ? { ...t, hecha: true } : t)));
+```
+
+Las demás tareas conservan su referencia, y una fila con `memo` solo se repinta si de verdad cambió.
+
+**#1192.** `Tarjeta` leía y escribía una variable de fuera. Con una receta pura (el número entra por
+props) la pantalla depende solo de los datos, da igual cuántas veces la llame React, y el
+doble render de StrictMode deja de dar señales. Y si el tablero ordenaba con `tareas.sort()`, mutaba una prop: ahora se ordena una copia.
+
+Una última pregunta del ticket: ¿por qué React llama dos veces en desarrollo? Porque **te está haciendo la
+prueba por ti**: si tu componente es una receta, dos llamadas dan lo mismo.
+
+---
+
+## Práctica: vuelve al tablero
+
+Cuatro ejercicios, que van de la lógica al componente. Primero, las funciones que usarían los handlers de
+DevBoard, probadas con datos congelados: si las mutas, el test lo detecta.
+
+<Ejercicio id="react-estado-actualizaciones-inmutables" />
+
+Ahora, que el propio compilador te impida mutar el estado.
+
+<Ejercicio id="react-estado-tipos-readonly" />
+
+El ticket #1187 en un componente real, con su fila memoizada.
+
+<Ejercicio id="react-estado-lista-tareas-bug" />
+
+Y el ticket #1192: una receta pura que sobreviva al render doble.
+
+<Ejercicio id="react-pureza-render-puro" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes explicar por qué mutar el estado y llamar a `set` no repinta nada (el sobre es el mismo, y
+React solo compara sobres con `Object.is`), cómo se actualiza un objeto o un array sin mutarlo copiando
+desde el punto que cambia hasta la raíz y compartiendo todo lo demás, y por qué eso importa también para
+`memo`. Sabes qué es un componente puro, qué cosas lo rompen (variables de fuera, `Math.random`, mutar
+props), dónde viven los efectos secundarios y qué hace StrictMode en desarrollo: llamar dos veces para que
+la impureza no pueda esconderse.
+
+Lo que viene ahora es el sitio donde casi todo el estado de una aplicación pasa por manos del usuario:
+los **formularios**. Allí aparecerá la misma pregunta de esta lección con otra forma: ¿quién es el dueño del
+valor de un input, el navegador o tu estado?

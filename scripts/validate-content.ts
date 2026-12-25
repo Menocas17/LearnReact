@@ -214,8 +214,9 @@ if (process.argv.includes("--videos")) {
 
 // Resultado --------------------------------------------------------------------
 if (problems.length > 0) {
-  console.error(`\n✗ ${problems.length} problema(s):\n`);
-  for (const p of problems) console.error(`  - ${p}`);
+  // process.stderr.write: algunos ejercicios de React sustituyen console.error en el mismo proceso.
+  process.stderr.write(`\n✗ ${problems.length} problema(s):\n\n`);
+  for (const p of problems) process.stderr.write(`  - ${p}\n`);
   process.exit(1);
 }
 console.log("\n✓ Contenido válido");

@@ -1,0 +1,405 @@
+## Un ticket con dos síntomas
+
+Te asignan este ticket en la tienda online:
+
+> **#1187 — "El carrito se queda a medias al vaciarlo, y escribir en el buscador va a trompicones".**
+> 1) Al pulsar "Vaciar carrito" desaparecen los productos, pero el cupón sigue aplicado: el total
+> sale en negativo. 2) Con el catálogo de 300 productos, cada letra que se teclea en el buscador
+> tarda en reflejarse. En el Profiler, la insignia del carrito (la del icono del header) parpadea
+> en cada pulsación aunque no se haya tocado el carrito.
+
+Abres el código del carrito. Es lo que escribe cualquiera que empieza con `useState`:
+
+```tsx
+function Tienda() {
+  const [items, setItems] = useState<Item[]>([]);
+  const [coupon, setCoupon] = useState<string | null>(null);
+  const [discount, setDiscount] = useState(0);
+
+  function handleAdd(sku: string) {
+    setItems([...items, { sku, qty: 1 }]);
+  }
+
+  function handleApplyCoupon(code: string) {
+    setCoupon(code);
+    setDiscount(10);
+  }
+
+  function handleClear() {
+    setItems([]);
+    setCoupon(null);
+    // ← aquí falta setDiscount(0)
+  }
+  // ...
+}
+```
+
+Tres estados que en realidad son **uno solo** (un carrito), repartidos en manejadores que cada uno
+actualiza "lo que se acuerda". Y el componente `Tienda` ofrece todo ello a sus hijos pasándolo por
+props, nivel a nivel, o desde un contexto cuyo `value` se crea en línea.
+
+Esta lección responde cuatro preguntas:
+
+1. ¿Cómo se centralizan las transiciones de estado para que un manejador no pueda olvidarse de nada?
+2. ¿Por qué el reducer debe ser puro, y qué pasa si no lo es?
+3. ¿Qué hace exactamente context cuando cambia su valor, y a quién renderiza?
+4. ¿Cómo se combinan reducer y context sin que el buscador arrastre a la insignia del carrito?
+
+---
+
+## Trasfondo: de `reduce` al carrito
+
+La palabra "reducer" no es un invento de React. La documentación oficial explica que se llama así por
+la operación `reduce()` de los arrays: una función que recibe **el resultado acumulado hasta ahora**
+y **el elemento actual**, y devuelve el siguiente resultado. Un reducer de React hace lo mismo con
+el estado y las acciones: acumula, a lo largo del tiempo, una lista de acciones en un estado.
+
+`useReducer` llegó a React con los Hooks, en la versión 16.8 (febrero de 2019), y la API de context
+actual, con `createContext`, se introdujo en la 16.3 (marzo de 2018). Desde React 19 puedes
+escribir `<MiContexto value={…}>` directamente como provider, sin `.Provider`. La forma antigua
+sigue funcionando (lo comprobé con React 19.3), aunque el blog de React 19 anuncia que se
+deprecará en futuras versiones.
+
+---
+
+## Una secretaria y un tablón
+
+Para toda la lección usarás una sola imagen: **la secretaria de una comunidad de vecinos**.
+
+- El **estado** es lo que dice hoy el libro de cuentas de la comunidad.
+- Una **acción** es un apunte que alguien entrega en ventanilla: "el vecino 3 pagó la cuota", "se
+  vació la caja". Describe **qué ha pasado**, no cómo se cambian las cuentas.
+- El **reducer** es la secretaria: recibe el libro tal como está y el apunte, aplica las reglas de la
+  comunidad y devuelve **un libro nuevo**. No tacha ni escribe encima del libro viejo (ese sigue
+  existiendo tal cual).
+- Lo que **ve la comunidad** es el tablón de la escalera, donde se cuelga una copia del libro. El
+  **context** es ese tablón: todo el que se asoma (`useContext`) se entera de cada cambio.
+
+La imagen tiene un límite que conviene tener presente desde ya: en React, "enterarse" significa
+**volver a renderizar** al componente. Por eso, la parte difícil de context no es leer el valor,
+sino saber a quién cuesta cada cambio.
+
+### Capa 1: el estado es una instantánea y la acción un recado
+
+Con `useState`, quien cambia el estado calcula el valor nuevo en el manejador. Con `useReducer`,
+quien cambia el estado solo **entrega un recado** (`dispatch`) y la secretaria decide el resultado:
+
+```tsx
+type Action =
+  | { type: "added"; sku: string }
+  | { type: "cleared" };
+
+function reducer(state: CartState, action: Action): CartState {
+  switch (action.type) {
+    case "added":
+      return { ...state, items: [...state.items, { sku: action.sku, qty: 1 }] };
+    case "cleared":
+      return { items: [], coupon: null, discount: 0 };
+    default:
+      throw new Error("Acción desconocida: " + (action as { type: string }).type);
+  }
+}
+
+const [state, dispatch] = useReducer(reducer, { items: [], coupon: null, discount: 0 });
+```
+
+Fíjate en `"cleared"`: el reducer devuelve el carrito **entero**. Ya no hay tres `set…` que alguien
+pueda olvidarse; hay un único sitio donde se decide qué es "vaciar". Esa es la razón de ser del
+patrón, tal como la formula la documentación: separar el **qué ha pasado** (en los manejadores) del
+**cómo cambia el estado** (en el reducer). Cada acción describe **una interacción del usuario**,
+aunque cambie varias partes del estado: un "Vaciar" es una acción `cleared`, no cinco `set_…`.
+
+<Pregunta id="rc-dispatch-snapshot" />
+
+### El reducer es una función pura (y por qué importa)
+
+La documentación es explícita: los reducers **se ejecutan durante el render** (las acciones quedan
+en cola hasta el siguiente render) y por eso deben ser **puros**: mismas entradas, misma salida, sin
+peticiones, sin temporizadores, sin modificar objetos ni arrays existentes. Hay tres consecuencias
+prácticas.
+
+**Primera: no se muta.** React decide si hay algo nuevo que mostrar comparando el estado anterior
+y el siguiente con `Object.is`. Un reducer que modifica el objeto y lo devuelve entrega el mismo
+objeto, y React descarta la actualización.
+
+<AntesDeSeguir>
+
+Este reducer muta el estado. Pulsas el botón dos veces. ¿Qué verás en pantalla, y qué verás si,
+después, pulsas un botón que solo cambia otro `useState` del mismo componente?
+
+```tsx
+function reducer(state: { n: number }) {
+  state.n++;
+  return state;
+}
+
+function Contador() {
+  const [state, dispatch] = useReducer(reducer, { n: 0 });
+  const [, setOtro] = useState(0);
+  return (
+    <>
+      <button id="inc" onClick={() => dispatch({})}>n={state.n}</button>
+      <button id="otro" onClick={() => setOtro((x) => x + 1)}>otro</button>
+    </>
+  );
+}
+```
+
+<Respuesta>
+
+Tras los dos clics en `inc`, la pantalla sigue en `n=0`: el reducer devolvió el mismo objeto, y para
+React no hubo cambio. Pero `state.n` ya vale 2 dentro del objeto. Al pulsar `otro`, el componente se
+renderiza por otro motivo, lee el objeto mutado y de golpe aparece `n=2`. Es el síntoma típico de
+una mutación: lo que hay en memoria y lo que ves se desincronizan, y el bug aparece en un momento
+que no parece relacionado. (Lo comprobé ejecutando React 19.3 con un DOM simulado.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rc-reducer-mutacion" />
+
+**Segunda: se puede probar sin React.** Como es una función pura, puedes llamarla con un estado y
+una acción y comprobar el resultado, sin montar nada. Otra forma de verlo: es la función que le
+pasarías a `reduce`.
+
+<Pregunta id="rc-reducer-reduce" />
+
+**Tercera: React te ayuda a descubrir impurezas.** En desarrollo, dentro de `<StrictMode>`, React
+llama a tu reducer y a tu inicializador **dos veces** y se queda con el resultado de una. Si
+son puros, no se nota; si no, lo verás (ids que saltan, elementos duplicados).
+
+<Pregunta id="rc-strictmode-reducer" />
+
+### Los detalles de la API que importan
+
+- **El estado inicial.** `useReducer(reducer, initialArg, init?)`. Si pasas `init`, el estado
+  inicial es `init(initialArg)`. Se calcula **solo en el primer render**: cambiar `initialArg` después
+  no reinicia nada (para eso, otra `key`).
+- **`dispatch` tiene identidad estable**: es la misma función en todos los renders (por eso no hace
+  falta ponerla en las dependencias de un efecto, aunque ponerla tampoco lo dispara).
+- **Varias acciones en un mismo evento se agrupan** en un solo render, y el reducer las procesa en el
+  orden en que se despacharon.
+- **Si el estado siguiente es idéntico al actual** (`Object.is`), React omite el render de los hijos.
+
+<AntesDeSeguir>
+
+El reducer es `inc: s + 1` y `dbl: s * 2`, y el estado inicial es 1. En un único manejador de clic
+se despachan, en este orden, `inc`, `dbl` e `inc`. ¿Qué estado queda y cuántos renders hay?
+
+<Respuesta>
+
+El reducer se aplica en cadena: 1 → 2 → 4 → 5. Queda **5**, con **un solo render** (las
+actualizaciones de un mismo evento se agrupan). El reducer se ejecutó tres veces, en ese orden:
+lo comprobé ejecutando React 19.3.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rc-init-solo-primera-vez" />
+
+<Pregunta id="rc-mutacion-pantalla" />
+
+### Cuándo conviene un reducer
+
+La propia documentación lo compara con `useState` sin dar un ganador: con `useState` escribes menos
+código al principio; con un reducer, la lógica de actualización queda **en un solo lugar**, es más
+fácil de depurar (puedes registrar cada acción) y de probar. Su recomendación es usar un reducer
+cuando aparecen errores por actualizaciones de estado incorrectas y se quiere más estructura, y se
+pueden mezclar `useState` y `useReducer` en el mismo componente. El carrito del ticket es un caso
+claro: varias partes del estado que cambian juntas.
+
+---
+
+## Context: el tablón de la escalera
+
+Con el carrito ya centralizado, queda el segundo síntoma. El estado vive en `Tienda`, pero lo
+necesitan componentes muy por debajo (la insignia del header, el botón de cada producto). Pasarlo
+por props nivel a nivel se llama *prop drilling*. Context es la alternativa: **se declara un
+contexto, se coloca un provider arriba y cualquier descendiente lo lee** con `useContext`.
+
+```tsx
+const IdiomaContext = createContext("es");   // valor por defecto
+
+function App() {
+  return (
+    <IdiomaContext value="en">
+      <Pagina />
+    </IdiomaContext>
+  );
+}
+
+function Boton() {
+  const idioma = useContext(IdiomaContext);  // "en"
+  // ...
+}
+```
+
+Tres reglas de la referencia de `useContext`, todas con trampa:
+
+1. **El valor por defecto solo se usa si no hay ningún provider por encima.** Un provider con
+   `value={undefined}` sí existe y entrega `undefined`.
+2. **Gana el provider más cercano hacia arriba.**
+3. **`useContext` mira solo por encima del componente que lo llama:** no tiene en cuenta los
+   providers que ese mismo componente devuelve.
+
+<Pregunta id="rc-context-default" />
+
+<Pregunta id="rc-context-mismo-componente" />
+
+### Cuando el valor cambia, a quién cuesta
+
+Para que el contexto cambie, se guarda el valor en un estado del padre y se pasa al provider. La
+documentación lo dice así: React vuelve a renderizar **todos los componentes que leen** ese contexto,
+empezando por el provider que recibe un valor distinto, y compara el valor anterior y el nuevo con
+`Object.is`. Dos detalles que la gente da por supuestos al revés:
+
+- **`memo` no protege a un consumidor.** Si el valor del contexto cambia, el componente que lo lee se
+  renderiza aunque esté envuelto en `memo`.
+- **No hay selectores.** Si el valor es un objeto `{ items, dispatch }` y tu componente solo usa
+  `dispatch`, igualmente se renderiza cuando cambia `items`: el contexto entero es la unidad.
+
+Y de ahí sale el segundo síntoma del ticket. En `Tienda`, el valor es `{ items, dispatch }` escrito
+en línea. Cada render de `Tienda` (por ejemplo, porque cambió el texto del buscador) crea un objeto
+nuevo; para `Object.is` es "un valor distinto"; y toda la insignia se vuelve a pintar.
+
+<Pregunta id="rc-context-object-is" />
+
+<Pregunta id="rc-context-value-inline" />
+
+### Tres arreglos, de menos a más estructural
+
+**1. Estabilizar el valor** con `useMemo` (y `useCallback` para las funciones). La documentación lo
+presenta explícitamente como una optimización de rendimiento: los consumidores no se renderizan salvo
+que cambie algo real.
+
+**2. Dividir el contexto.** Un contexto para el estado y otro para `dispatch`: los componentes que
+solo despachan (el botón "Añadir") no leen el contexto que cambia. Es el patrón que enseña la guía
+oficial *Scaling Up with Reducer and Context*, y `dispatch` es perfecto para esto porque nunca
+cambia de identidad.
+
+**3. Usar `children`.** Si el provider recibe `children` desde fuera, esos elementos son los mismos
+en cada render del provider y React no vuelve a llamar a los componentes que no leen el contexto.
+Si, en cambio, el provider crea esos hijos dentro de su propio código, se renderizan cada vez que
+el provider se renderiza.
+
+<AntesDeSeguir>
+
+`Prov` guarda un número en estado y lo publica en un contexto. Devuelve `<Dentro />` (lo crea él) y
+`{children}` (le llega de fuera). Ninguno de los dos lee el contexto. Cuando el estado de `Prov`
+cambia, ¿cuáles se vuelven a renderizar?
+
+<Respuesta>
+
+Solo `Dentro`. El elemento `<Dentro />` se crea de nuevo en cada render de `Prov`, así que React
+llama al componente. Los `children` son el mismo elemento que le pasó el padre, y React no lo
+vuelve a llamar porque nada de lo que lo rodea ha cambiado para él. (Medido con React 19.3.) Es la
+razón por la que los providers reales se escriben como `function Provider({ children })`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rc-split-contexts" />
+
+### Reducer y context juntos
+
+La guía oficial junta ambas piezas en un solo archivo: un componente `Provider` que gestiona el
+estado con `useReducer`, publica el estado y el `dispatch` en dos contextos, y recibe `children`; y
+dos pequeños hooks (`useCart()` y `useCartDispatch()`) que son lo único que importan el resto de
+componentes. Así puedes cambiar la forma de repartir el estado sin tocar a quien lo usa.
+
+```tsx
+export function CartProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(cartReducer, emptyCart);
+  return (
+    <CartStateContext value={state}>
+      <CartDispatchContext value={dispatch}>{children}</CartDispatchContext>
+    </CartStateContext>
+  );
+}
+
+export const useCart = () => useContext(CartStateContext);
+export const useCartDispatch = () => useContext(CartDispatchContext);
+```
+
+<Callout type="clave">
+
+El estado vive en **un reducer puro**; el reparto lo hace **context**; y el coste de un cambio lo
+marca **quién lee qué**. Divide el contexto por frecuencia de cambio (estado frente a `dispatch`),
+estabiliza el valor y construye el provider con `children`.
+
+</Callout>
+
+<Callout type="cuidado">
+
+Context no es una librería de estado global con selectores. Si dos partes del estado cambian a
+ritmos muy distintos, sepáralas en contextos distintos. Y si el árbol que cuelga de un contexto es
+grande, mide antes de optimizar: para muchos carritos, un contexto sin dividir es perfectamente
+aceptable.
+
+</Callout>
+
+<Profundiza titulo="¿Por qué React llama al reducer mientras renderiza?">
+
+Según la documentación, las acciones que despachas quedan en cola hasta el siguiente render del
+componente, y el reducer se ejecuta durante ese render. Por eso un reducer impuro es especialmente peligroso: su código corre en medio del render, y React
+puede llamarlo más de una vez (de hecho lo hace en desarrollo con `StrictMode`). La documentación
+también avisa de que, si el nuevo valor es idéntico al actual, React puede igualmente necesitar
+llamar a tu componente antes de descartar el resultado; no depende de ello para la lógica, solo
+para pensar en el rendimiento.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvemos al #1187.
+
+1. **¿Cómo se centralizan las transiciones?** Con un `cartReducer` que describe cada acción
+   (`added`, `removed`, `coupon_applied`, `cleared`…). `cleared` devuelve el carrito entero,
+   sin cupón ni descuento: el bug del total negativo desaparece porque ya no hay tres `set…` donde
+   olvidar uno.
+2. **¿Por qué debe ser puro?** Porque se ejecuta durante el render, porque React compara por
+   `Object.is` (una mutación se vuelve invisible) y porque en desarrollo se ejecuta dos veces para
+   delatarte. Con una función pura, además, se prueba sin React.
+3. **¿Qué hace context al cambiar?** Vuelve a renderizar a todos sus consumidores, incluso en `memo`, y
+   compara el `value` con `Object.is`. Un objeto literal es siempre "nuevo".
+4. **¿Cómo se evita que el buscador arrastre a la insignia?** Un `CartProvider` con `children`, con
+   el estado y el `dispatch` en contextos separados (o, como mínimo, con el `value` memoizado).
+   El buscador deja de tocar al carrito.
+
+## Práctica
+
+Ahora te toca arreglar el ticket de verdad, en cuatro pasos. Primero, el reducer del carrito.
+
+<Ejercicio id="rc-reducer-carrito" />
+
+El formulario de checkout también usará un reducer. Esta vez, lo que se pone a prueba es el tipo
+de las acciones: que el compilador impida despachar un recado mal formado.
+
+<Ejercicio id="rc-acciones-tipadas" />
+
+Ahora el segundo síntoma: separa el estado y el `dispatch` en dos contextos y comprueba que el botón
+deja de renderizarse.
+
+<Ejercicio id="rc-contexto-dividido" />
+
+Por último, un contexto que avise cuando alguien olvida el provider, en lugar de fallar lejos del
+error.
+
+<Ejercicio id="rc-contexto-requerido" />
+
+## Lo que ahora puedes explicar
+
+Puedes explicar por qué un reducer es una función pura que recibe un estado y una acción y devuelve
+el siguiente estado, por qué esa pureza no es una manía sino lo que permite que React compare con
+`Object.is`, repita llamadas en desarrollo y deje probar la lógica sin montar nada. Sabes también
+qué cuesta un cambio de contexto (todos sus lectores, `memo` o no) y cómo reducir ese coste dividiendo
+el contexto, estabilizando el valor y recibiendo `children`.
+
+En esta lección ya has escrito, sin darle importancia, funciones `useCart()` y `useCartDispatch()`
+que envuelven un `useContext`. Eso es un custom hook. En la siguiente lección verás qué es exactamente,
+qué puedes extraer en uno y por qué React exige que los hooks se llamen siempre en el mismo orden.

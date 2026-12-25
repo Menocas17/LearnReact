@@ -1,0 +1,369 @@
+## Un jueves con dos tickets en el mismo panel
+
+El panel de Ajustes de tu equipo recibe dos tickets el mismo día:
+
+> **#812 — "Pantalla en blanco al abrir un perfil".** Un cliente nuevo no tiene dirección. Al abrir
+> su ficha, toda la aplicación se queda en blanco: ni menú, ni cabecera. Hay que recargar.
+
+> **#813 — "El modal de 'Invitar miembros' sale cortado y cierra la tarjeta".** El modal está
+> dentro de la tarjeta de Ajustes, que tiene `overflow: hidden`, así que solo se ve la mitad. Y cuando
+> alguien pulsa el botón "Enviar" del modal, además de enviar, la tarjeta se pliega.
+
+El primero viene de una línea que cualquiera habría escrito:
+
+```tsx
+function Direccion({ perfil }: { perfil: Perfil }) {
+  // perfil.direccion es undefined para clientes sin dirección
+  return <p>{perfil.direccion.ciudad}</p>;
+}
+```
+
+Cuando `perfil.direccion` es `undefined`, esa línea lanza un `TypeError` **mientras React renderiza**.
+Y un solo componente roto se lleva por delante toda la pantalla.
+
+En el segundo, el modal se escribió dentro de la tarjeta, sin más:
+
+```tsx
+function Ajustes() {
+  const [abierta, setAbierta] = useState(true);
+  return (
+    <section className="tarjeta" onClick={() => setAbierta((a) => !a)}>
+      <h2>Equipo</h2>
+      {abierta && <Modal>…</Modal>}
+    </section>
+  );
+}
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué una excepción en un componente deja **toda** la pantalla en blanco, y cómo se acota el daño?
+2. ¿Qué errores no se pueden acotar así, y por qué la herramienta oficial sigue siendo una clase?
+3. ¿Cómo sale un modal de un contenedor con `overflow: hidden` sin dejar de pertenecer a su componente?
+4. ¿Por qué un clic en el modal llega al `onClick` de la tarjeta, si en el DOM el modal ya no está dentro?
+
+---
+
+## Trasfondo: React 16 y las pantallas en blanco
+
+El anuncio de React 16.0 (26 de septiembre de 2017) fija la política que sigue vigente: **por defecto,
+si se lanza un error al renderizar o en un método de ciclo de vida, el árbol de componentes entero
+se desmonta desde la raíz**. La misma versión
+presentó dos herramientas: los **error boundaries**, componentes que capturan errores de su
+subárbol y muestran una interfaz alternativa, y los **portals** (`ReactDOM.createPortal`), la forma
+oficial de renderizar hijos en otro nodo del DOM.
+
+Un año después, React 16.6 (23 de octubre de 2018) añadió `static getDerivedStateFromError`, que
+permite mostrar el fallback en el mismo renderizado en el que falló.
+
+## Un organigrama y un plano
+
+Para toda la lección usarás una sola imagen. La aplicación tiene **dos mapas** de la misma oficina:
+
+- El **organigrama** es el árbol de React: quién depende de quién. Por él suben los **errores** de
+  renderizado, los **eventos** de React y el **contexto**.
+- El **plano de la planta** es el DOM: dónde está sentado físicamente cada elemento.
+
+Casi siempre los dos mapas coinciden, porque cada componente se sienta junto a su jefe. Un error
+boundary es **un jefe de guardia** del organigrama: cuando un subordinado tiene un accidente durante
+el turno de trabajo (el renderizado), el accidente sube por el organigrama hasta el jefe de guardia
+más cercano. Un portal es **sentar a un empleado en otra planta sin cambiarle de jefe**.
+
+La imagen tiene un límite que conviene decir ya: sirve para saber **por dónde** viaja algo, no
+**cuándo**. Lo que cubre un jefe de guardia lo marca el momento (el turno de renderizado), no solo
+el organigrama, y verás por qué.
+
+---
+
+## Error boundaries
+
+### Por qué toda la pantalla
+
+Un componente es una función que React llama mientras renderiza. Si esa función lanza una excepción
+y nadie la captura, React no puede completar el árbol. En lugar de dejar una interfaz a medias,
+desmonta todo: el contenedor queda vacío, también lo que no tenía nada que ver con el fallo.
+
+<Pregunta id="eb-raiz-vacia" />
+
+Un **error boundary** es un componente que, al capturar el error, muestra una interfaz alternativa
+en su lugar. No se puede escribir como función: react.dev lo
+dice sin matices ("There is currently no way to write an Error Boundary as a function component"). Se
+escribe una vez como clase, se reutiliza en cualquier parte, y la propia documentación propone también
+el paquete `react-error-boundary`. Dos métodos de clase hacen el trabajo:
+
+```tsx
+class ErrorBoundary extends React.Component<Props, State> {
+  state: State = { error: null };
+
+  // 1. Durante el renderizado: devuelve el estado para mostrar el fallback. Debe ser pura.
+  static getDerivedStateFromError(error: unknown): State {
+    return { error };
+  }
+
+  // 2. Tras renderizar el fallback: para efectos (monitorización, logs).
+  componentDidCatch(error: unknown, info: { componentStack?: string | null }) {
+    logAlServicio(error, info.componentStack);
+  }
+
+  render() {
+    return this.state.error ? this.props.fallback : this.props.children;
+  }
+}
+```
+
+La documentación lo separa así: `getDerivedStateFromError` "should be a pure function", y si quieres
+un efecto, como llamar a un servicio de analítica, va en `componentDidCatch`, que recibe el error y
+`info.componentStack`. Llamar a `setState` desde `componentDidCatch` está desaconsejado a favor del
+método estático.
+
+<Pregunta id="eb-gdsfe-cdc" />
+
+### El jefe de guardia más cercano
+
+El error sube por el organigrama hasta el boundary ancestro **más cercano**. Los boundaries se
+pueden anidar, y cada uno protege solo lo que cuelga de él.
+
+<AntesDeSeguir>
+
+Un boundary externo con `fallback externo` contiene un `<p>hola</p>` y otro boundary con
+`fallback interno` que envuelve un componente que lanza. ¿Qué HTML queda?
+
+<Respuesta>
+
+`<p>hola</p><p>fallback interno</p>`. El boundary interno atrapa el error y solo sustituye su
+propio contenido. El externo ni se entera. Con un boundary alrededor de cada widget independiente
+(una tarjeta, un panel de gráficas) un fallo se queda en su casilla.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="eb-mas-cercano" />
+
+Un boundary **no atrapa sus propios errores**: ni los de su `render` ni los del fallback que muestra.
+Esos suben al siguiente boundary por encima. Por eso el boundary de la raíz debería tener un fallback
+tan simple que no pueda fallar.
+
+<Pregunta id="eb-fallback-lanza" />
+
+### Volver a intentarlo
+
+Otro detalle del ticket #812: cuando el equipo arregla el dato (o el usuario reintenta), el boundary
+**sigue mostrando el fallback**. El estado de error vive en el boundary y nada lo borra. Para
+reintentar hay dos caminos: un método que ponga el estado de nuevo sin error (el botón "Reintentar"
+del fallback) o cambiar la `key` del boundary, que lo desmonta y monta uno nuevo.
+
+<Pregunta id="eb-reset" />
+
+### Lo que un boundary no atrapa
+
+Aquí está la parte que más se malinterpreta. La documentación de `Component` en react.dev es explícita:
+los boundaries **no** atrapan errores de:
+
+- los **manejadores de eventos**,
+- el **renderizado en el servidor**,
+- los errores lanzados **por el propio boundary** (en vez de por sus hijos),
+- el **código asíncrono**, como los callbacks de `setTimeout` o `requestAnimationFrame` (con una excepción: los errores dentro de la función de `startTransition`, de `useTransition`, sí los capturan).
+
+El patrón se entiende con la imagen: el jefe de guardia solo cubre accidentes **durante el turno de
+renderizado**. Un manejador de eventos se ejecuta cuando el usuario hace clic, mucho después de que el
+renderizado terminara, y el código asíncrono, igual. No hay nada que React pueda "desmontar": para esos
+casos, un `try/catch` y un estado de error en el propio manejador.
+
+<Pregunta id="eb-handler-no-captura" />
+
+<Pregunta id="eb-try-catch-asincrono" />
+
+<Callout type="nota">
+
+Las pruebas con React 19.3 muestran además un caso que la lista de la documentación no menciona:
+un error lanzado dentro de un `useEffect` **sí** activó el fallback del boundary. No lo uses como
+regla de diseño (la doc habla de errores de renderizado) pero ayuda a no sorprenderse.
+
+</Callout>
+
+### Qué cambió en React 19
+
+React 19 mejoró el registro de errores. Antes, un error atrapado por un boundary se lanzaba dos
+veces y React lo registraba además con `console.error`: tres mensajes por error. Ahora se registra
+uno solo, con toda la información del error. Y `createRoot` admite dos opciones nuevas para enviar los
+errores a tu monitorización:
+
+```tsx
+const root = createRoot(contenedor, {
+  onCaughtError: (error, errorInfo) => reportar("capturado", error, errorInfo.componentStack),
+  onUncaughtError: (error, errorInfo) => reportar("no capturado", error, errorInfo.componentStack),
+});
+```
+
+`onCaughtError` se llama cuando un boundary atrapó el error; `onUncaughtError`, cuando se lanzó un
+error y ningún boundary lo atrapó. Junto con `onRecoverableError` cubren los tres casos.
+
+<Pregunta id="eb-callbacks-raiz" />
+
+<Callout type="clave">
+
+Un error boundary es una clase que atrapa errores de **renderizado** de sus hijos (nunca los suyos
+ni los de eventos o asincronía). Se coloca con granularidad: uno general cerca de la raíz y otros
+alrededor de cada widget que pueda fallar de forma independiente.
+
+</Callout>
+
+---
+
+## Portals
+
+### El plano y el organigrama divergen
+
+Ahora el ticket #813. El modal necesita aparecer **encima** de todo, y eso exige que su nodo de
+DOM no esté dentro de la tarjeta con `overflow: hidden` (que lo recorta). Pero el modal sigue
+siendo un componente de la tarjeta: lee su estado, recibe sus props, cierra con sus callbacks.
+
+`createPortal(hijos, nodoDom)` hace exactamente eso: renderiza los hijos en otro nodo del DOM sin
+cambiar su lugar en el árbol de React.
+
+```tsx
+import { createPortal } from "react-dom";
+
+function Modal({ children }: { children: React.ReactNode }) {
+  return createPortal(<div className="fondo">{children}</div>, document.body);
+}
+```
+
+La documentación lo dice así: un portal "only changes the physical placement of the DOM node". El
+contenido sigue siendo hijo del componente que lo renderizó. Para el organigrama, nada cambió; el
+plano, sí.
+
+Hay requisitos prácticos: el nodo destino debe existir antes de renderizar el portal, y si le pasas
+un nodo distinto en una actualización, el contenido del portal se recrea. Otra advertencia del
+motor: `createPortal` no se puede usar con el renderizador de servidor. En las pruebas con
+`renderToStaticMarkup` en React 19.3 lanzó el error "Portals are not currently supported by the
+server renderer. Render them conditionally so that they only appear on the client render." Se
+suele renderizar el portal solo tras montar, cuando `document` ya existe.
+
+<Profundiza titulo="Tres usos que la documentación recoge">
+
+react.dev menciona, además de los modales, otros dos usos. Uno es la integración "híbrida": montar
+componentes de React dentro de una página que genera otro framework (un menú lateral en una app de
+Rails) compartiendo un único árbol y su estado, a diferencia de varias raíces separadas. El otro es
+renderizar contenido de React dentro de un nodo que gestiona una librería de terceros, como el
+globo de un mapa. En ambos casos el patrón es el mismo: el componente sigue en su sitio del
+organigrama y solo el nodo físico va a otra parte.
+
+</Profundiza>
+
+### Los eventos siguen el organigrama
+
+Esta es la causa del segundo síntoma del ticket. Los eventos de React viajan por el **árbol de
+React**: un `onClick` de un ancestro se ejecuta también cuando el clic ocurre dentro de un portal, aunque
+el DOM del portal esté en `body`. La doc de react.dev lo advierte: si causa problemas, detén la
+propagación dentro del portal o sube el portal en el árbol.
+
+<AntesDeSeguir>
+
+La tarjeta tiene `onClick` y el modal (portal a `document.body`) tiene su propio `onClick` en un
+`div` que envuelve el botón. ¿Qué manejadores de React se ejecutan al pulsar el botón?
+
+<Respuesta>
+
+Los dos, y en este orden: primero el del `div` del modal y después el de la tarjeta. El evento
+asciende por el organigrama: botón, `div` del modal, tarjeta, aplicación. Si el `div` del modal llama a
+`e.stopPropagation()`, el de la tarjeta ya no se ejecuta.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="portal-eventos-react" />
+
+Pero los oyentes **nativos**, los de `addEventListener`, siguen el plano. Si tu app tiene un oyente en
+el elemento de la tarjeta (por ejemplo una librería de terceros), no verá el clic del modal, porque el
+nodo del botón no es descendiente de la tarjeta en el DOM. Un oyente en `document.body` sí lo verá.
+
+<Pregunta id="portal-dom-nativo" />
+
+El contexto también sigue el organigrama: un hijo de un portal lee los valores del proveedor
+de su **padre de React**, no de su vecindario en el DOM. La documentación lo dice así: el hijo puede
+acceder al contexto que provee el árbol padre. Lo probamos con React 19.3: un componente dentro de
+un portal a `document.body`, cuyo proveedor estaba dentro de la aplicación, leyó el valor de ese
+proveedor.
+
+<Pregunta id="portal-ruta-modelo" />
+
+### Accesibilidad: un portal no hace accesible un modal
+
+Mover el nodo no resuelve nada de accesibilidad. react.dev avisa de que con portales hay que cuidar
+el foco del teclado para que la persona pueda entrar y salir de forma natural, y remite al patrón
+WAI-ARIA del diálogo modal. En los
+ejercicios de esta lección solo modelas la parte de eventos y DOM.
+
+<Callout type="cuidado">
+
+Si renderizas en el servidor, un `createPortal` dentro de un componente fallará:
+pinta el portal solo en el cliente (por ejemplo, tras un `useEffect` que ponga `montado = true`).
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+Volvemos a los dos tickets.
+
+1. **¿Por qué toda la pantalla?** El `TypeError` ocurrió durante el renderizado y ningún error
+   boundary lo atrapó: React desmonta el árbol desde la raíz. Una pantalla a medias sería peor.
+2. **¿Qué no se acota así?** Los errores de manejadores, de código asíncrono, de renderizado en servidor
+   y los propios del boundary. Para los manejadores, `try/catch` con estado de error. Y el boundary es una
+   clase porque aún no existe otra forma de escribirlo: `getDerivedStateFromError` para el estado
+   y `componentDidCatch` para el monitoreo.
+3. **¿Cómo sale el modal?** `createPortal(contenido, document.body)`: el nodo vive en `body`, fuera de
+   la tarjeta con `overflow: hidden`, y sigue siendo hijo de la tarjeta en el árbol de React.
+4. **¿Por qué el clic llega a la tarjeta?** Los eventos de React siguen el árbol de React. Se arregla con
+   `stopPropagation()` en el modal (o sacando el `onClick` de la tarjeta de ese ancestro).
+
+La corrección del ticket #812:
+
+```tsx
+<ErrorBoundary fallback={({ reset }) => <PerfilNoDisponible onRetry={reset} />}>
+  <Direccion perfil={perfil} />
+</ErrorBoundary>
+```
+
+---
+
+## Práctica
+
+Primero el boundary del ticket #812: una clase reutilizable con fallback, reintento y monitorización.
+
+<Ejercicio id="eb-ejercicio-boundary" />
+
+Un fallback no puede suponer que lo lanzado es un `Error`: en JavaScript se puede lanzar cualquier valor.
+Este ejercicio es de tipos.
+
+<Ejercicio id="eb-ejercicio-mensaje-error" />
+
+Ahora el modal del ticket #813, con portal y sin filtrar clics a la tarjeta.
+
+<Ejercicio id="portal-ejercicio-modal" />
+
+Y para cerrar, el modelo de los dos árboles: la ruta de un clic por React y por el DOM. Es una
+simplificación hecha con objetos simples, sin React.
+
+<Ejercicio id="portal-ejercicio-rutas" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes que un error de renderizado sin boundary desmonta toda la aplicación, y que un boundary es una
+clase (con `getDerivedStateFromError` y `componentDidCatch`) que acota el daño al subárbol que cuelga
+de ella; que atrapa errores de renderizado, pero no de manejadores, asincronía, servidor ni los suyos;
+que se reinicia con un método o con una `key`; y que `createRoot` ofrece `onCaughtError` y
+`onUncaughtError` en React 19. Del lado de los portales, sabes que cambian dónde está el nodo del
+DOM, no su lugar en el árbol de React, y por eso los eventos y el contexto siguen el organigrama y
+los oyentes nativos siguen el plano.
+
+Queda una pregunta que ninguno de los dos resuelve: cuando el estado vive **fuera** de React (un
+store propio, el `navigator.onLine` del navegador), ¿cómo lo lee un componente sin quedarse con una
+foto vieja? Y cuando un componente se vuelve a renderizar demasiado, ¿cuándo sirve memoizar? Es la
+siguiente lección: **stores externos y memoización**.
