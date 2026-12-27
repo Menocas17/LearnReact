@@ -91,7 +91,7 @@ console.log("fuera " + backlog.filter((f) => !dentro.includes(f.id)).map((f) => 
     ),
     correct: "a",
     explanation:
-      "Según el artículo de web.dev sobre los Core Web Vitals, las herramientas de laboratorio son útiles en desarrollo, pero «no sustituyen la medición de campo»; Lighthouse no puede medir INP porque no tiene interacción del usuario y usa Total Blocking Time como sustituto. Los umbrales buenos, medidos en el percentil 75 de las cargas (separando móvil y escritorio), son LCP ≤ 2,5 s, INP ≤ 200 ms y CLS ≤ 0,1. La documentación de producción de Next.js dice lo mismo desde otro ángulo: Lighthouse es una prueba simulada que debe combinarse con datos de campo. Las opciones b, c y d afirman cosas que ninguna de las fuentes sostiene. Este entorno no puede medir rendimiento real de navegador: la afirmación es sobre cómo interpretar la medida, no una medida.",
+      "Según el artículo de web.dev sobre los Core Web Vitals, las herramientas de laboratorio son útiles en desarrollo, pero según el artículo solo la medición de campo captura el panorama completo; Lighthouse no puede medir INP porque no tiene interacción del usuario y usa Total Blocking Time como sustituto. Los umbrales buenos, medidos en el percentil 75 de las cargas (separando móvil y escritorio), son LCP ≤ 2,5 s, INP ≤ 200 ms y CLS ≤ 0,1. La documentación de producción de Next.js dice lo mismo desde otro ángulo: Lighthouse es una prueba simulada que debe combinarse con datos de campo. Las opciones b, c y d afirman cosas que ninguna de las fuentes sostiene. Este entorno no puede medir rendimiento real de navegador: la afirmación es sobre cómo interpretar la medida, no una medida.",
   },
   {
     id: "capstone-p75-no-es-la-mediana",
@@ -152,7 +152,7 @@ console.log(orden[pos(75)] <= 2500 ? "pasa" : "no pasa");
     ),
     correct: "c",
     explanation:
-      "El libro de SRE distingue el «qué» (el síntoma) del «porqué» (la causa) y dice que es una de las distinciones más importantes al diseñar monitorización. También que cada aviso debe ser accionable: ante cada alerta tendrías que poder hacer algo, y reaccionar con urgencia. Errores y latencia son dos de los cuatro «golden signals» y son lo que nota el usuario. La CPU o la memoria sueltas (a, d) son recursos útiles para un panel o para diagnosticar la causa, pero no son por sí mismas lo que sufre la persona; y una alerta por cada excepción (b) es ruido que acaba ignorándose. Qué umbrales y duraciones son razonables depende de tu servicio.",
+      "El libro de SRE distingue el «qué» (el síntoma) del «porqué» (la causa) y dice que es una de las distinciones más importantes al diseñar monitorización. También que cada aviso que llega a una persona debe ser accionable y exigir pensar, no una reacción mecánica. Errores y latencia son dos de los cuatro «golden signals» y son lo que nota el usuario. La CPU o la memoria sueltas (a, d) son recursos útiles para un panel o para diagnosticar la causa, pero no son por sí mismas lo que sufre la persona; y una alerta por cada excepción (b) es ruido que acaba ignorándose. Qué umbrales y duraciones son razonables depende de tu servicio.",
   },
   {
     id: "capstone-secreto-con-prefijo-publico",
@@ -179,7 +179,7 @@ console.log(orden[pos(75)] <= 2500 ? "pasa" : "no pasa");
     prompt:
       "En la defensa te preguntan: «¿Por qué Next.js y no Vite con React Router?». ¿Qué respuesta es la mejor defendida?",
     options: opts(
-      "«Necesitaba rutas, servidor y despliegue en pocas semanas (contexto). Valoré Vite con un servidor aparte y Remix, y los descarté por tiempo de montaje y por falta de experiencia previa (alternativas). Acepté acoplar el despliegue a un entorno compatible (consecuencia) y lo reconsideraría si necesitara desplegar en una infraestructura propia».",
+      "«Necesitaba rutas, servidor y despliegue en pocas semanas (contexto). Valoré Vite con un servidor aparte y Remix, y los descarté por tiempo de montaje y por falta de experiencia previa (alternativas). Acepté depender de un framework grande y con cambios frecuentes entre versiones (consecuencia), y lo reconsideraría si el proyecto no necesitara servidor».",
       "«Porque es el más popular, así que será lo mejor».",
       "«Porque lo recomienda todo el mundo en internet».",
       "«Porque era lo que enseñaba el curso, no me planteé otra cosa».",

@@ -286,8 +286,8 @@ const invalidas = citadas.filter((n) => n < 1 || n > fuentes.length);
 
 La Messages API de Claude ofrece una forma más estructurada: devuelves tus fragmentos como bloques
 `search_result` (con `source`, `title` y `content`, una lista de bloques de texto) en el
-resultado de una herramienta o directamente en el mensaje del usuario, y la respuesta puede traer
-citas de tipo `search_result_location` con `cited_text` y los índices de resultado y bloque
+resultado de una herramienta o directamente en el mensaje del usuario, y, si activas `citations: { enabled: true }` en los bloques (están desactivadas por defecto), la respuesta
+puede traer citas de tipo `search_result_location` con `cited_text` y los índices de resultado y bloque
 citados. El bloque de texto es la unidad mínima citable: si quieres citas más finas, parte el
 contenido en bloques más pequeños.
 

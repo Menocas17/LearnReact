@@ -75,14 +75,14 @@ console.log(seguro.includes("\\n"));
     prompt:
       "Activas la telemetría del AI SDK para tener trazas de cada llamada. Su documentación dice que, por defecto, se registran las entradas y las salidas (se desactivan con `recordInputs` y `recordOutputs` a `false`). En DevBoard la gente pega en las tareas datos de clientes. ¿Qué haces?",
     options: opts(
-      "Guardo todo sin cambios, pero lo cifro con un prompt de sistema que le pide al modelo no repetir datos personales.",
+      "Guardo todo sin cambios y añado al prompt de sistema una petición para que el modelo no repita datos personales.",
       "Dejo el valor por defecto: las trazas son un asunto de observabilidad, no de seguridad.",
       "Desactivo la telemetría por completo, porque cualquier traza es un riesgo y no hace falta medir tokens ni latencia.",
       "Trato las trazas como datos sensibles: decido qué se guarda (desactivar o redactar entradas/salidas), con acceso y retención acotados, y conservo siempre lo necesario para medir (modelo, tokens, latencia, estado).",
     ),
     correct: "d",
     explanation:
-      "Una traza con la entrada y la salida completas es, en la práctica, una copia de lo que escribió la gente y de lo que respondió el modelo: si hay datos de clientes, ahí también (OWASP lista la divulgación de información sensible como LLM02:2025). La documentación del AI SDK ofrece justo las perillas para decidirlo: `recordInputs`/`recordOutputs`. Lo que se mide para costos y latencia (modelo, tokens, tiempos, errores) no necesita el contenido. La opción c tira lo útil con lo peligroso; la b ignora el riesgo; la d confunde un prompt con cifrado y con un control de acceso, que no es. Es criterio de ingeniería apoyado en esas dos fuentes: la doc no dice «qué guardar» en tu caso, solo qué se registra por defecto y cómo cambiarlo.",
+      "Una traza con la entrada y la salida completas es, en la práctica, una copia de lo que escribió la gente y de lo que respondió el modelo: si hay datos de clientes, ahí también (OWASP lista la divulgación de información sensible como LLM02:2025). La documentación del AI SDK ofrece justo las perillas para decidirlo: `recordInputs`/`recordOutputs`. Lo que se mide para costos y latencia (modelo, tokens, tiempos, errores) no necesita el contenido. La opción c tira lo útil con lo peligroso; la b ignora el riesgo; la a confunde una petición en un prompt con un control sobre lo que se guarda y quién lo ve, que no es. Es criterio de ingeniería apoyado en esas dos fuentes: la doc no dice «qué guardar» en tu caso, solo qué se registra por defecto y cómo cambiarlo.",
   },
   {
     id: "seguridad-escapar-salida",

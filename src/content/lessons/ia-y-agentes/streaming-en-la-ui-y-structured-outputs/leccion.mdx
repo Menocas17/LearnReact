@@ -115,7 +115,7 @@ export async function POST(request: Request) {
 }
 ```
 
-Se ejecutó esta ruta con `next start` (Next.js 16.4.6) contra un servidor HTTP falso que emitía un evento cada 150 ms. El cliente recibió, en este orden, `event: texto` con `"Tienes "`, `"tres "`, `"tareas "`… y al final `event: fin` con `{"stop_reason":"end_turn"}`, con el tipo de contenido `text/event-stream`. El tiempo de Next.js estaba incluido en esas medidas, pero el punto que importa es cualitativo: llegaron **por separado y con el tiempo entre medias**, no de golpe.
+Se ejecutó esta ruta con `next start` (Next.js 16.4.6) contra un servidor HTTP falso que emitía un evento cada 150 ms. El cliente recibió, en este orden, `event: texto` con `"Tienes "`, `"tres "`, `"tareas "`… y al final `event: fin` con `{"stop_reason":"end_turn"}`, con el tipo de contenido `text/event-stream`. No se midieron tiempos: lo que importa es cualitativo, los trozos llegaron **por separado y con tiempo entre medias**, no de golpe.
 
 Hay una decisión en el `catch` que conviene explicar. La doc de errores de la API avisa de que **un error puede llegar después de un 200**: el estado HTTP ya se envió, así que el fallo viaja como un evento `error` dentro del stream (por ejemplo, `overloaded_error` en periodos de mucho uso) y el SDK no reintenta un error dentro de un stream. Con el SDK, tu código no recibe el evento: el stream termina y la lectura lanza una excepción. Contra el servidor falso se comprobó: el cliente vio un 200 y, después de `"Hola"`, un `event: error`. Por eso la ruta convierte la excepción en un evento `error` propio, y por eso el cliente no puede conformarse con `res.ok`.
 
@@ -260,7 +260,7 @@ Contra un servidor falso que registraba lo que recibía, esto es lo que el SDK 1
 
 ### Validar siempre: por qué «tiene esquema» no significa «es válido»
 
-La doc de salidas estructuradas es honesta sobre sus límites, y conviene leerla literalmente:
+La doc de salidas estructuradas es honesta sobre sus límites (las citas entrecomilladas son traducción nuestra del inglés original; en la doc, el texto es el inglés):
 
 - «En casos raros, una respuesta puede no coincidir con tu esquema»; en modelos posteriores a Claude 5.5, un `stop_reason` lo indica (`schema_enforcement_failed`: descarta la respuesta y no ejecutes sus llamadas a herramientas).
 - «Comprueba el `stop_reason` antes de parsear»: una negativa (`refusal`, que llega como una respuesta HTTP 200 normal, no como un error) o el límite de tokens (`max_tokens`) pueden terminar la respuesta antes de tiempo, y el JSON queda cortado.

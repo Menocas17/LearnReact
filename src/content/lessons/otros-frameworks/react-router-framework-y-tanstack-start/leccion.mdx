@@ -26,12 +26,14 @@ contestar al final:
 
 ## Un poco de historia, sin leyendas
 
+(Las frases entre comillas «así» son traducciones nuestras de la documentación oficial en inglés.)
+
 React Router empezó siendo solo un enrutador de cliente y fue incorporando datos: en la lección
 de [loaders, actions y rutas protegidas](/modulos/routing/loaders-actions-y-rutas-protegidas)
 viste el **modo datos** (`createBrowserRouter`, `loader`, `action`). Lo que cuenta la
-documentación oficial sobre el siguiente paso es esto: React Router v7 es «la siguiente versión
-mayor de Remix después de la v2», y migrar de Remix v2 consiste sobre todo en actualizar
-dependencias: las APIs compartidas que se reexportaban desde paquetes por entorno
+documentación oficial sobre el siguiente paso es esto (en paráfrasis): React Router v7 es la
+siguiente versión mayor de Remix después de la v2, y, si ya habías activado todos los *future
+flags* de Remix v2, migrar consiste sobre todo en actualizar dependencias: las APIs compartidas que se reexportaban desde paquetes por entorno
 (`@remix-run/node`, `@remix-run/react`…) pasaron a `react-router`, el plugin de Vite pasó de
 `remix()` a `reactRouter()` y la configuración vive en `react-router.config.ts`.
 

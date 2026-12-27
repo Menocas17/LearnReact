@@ -28,13 +28,13 @@ export const preguntas: readonly Question[] = [
       "Vas a enviar un cambio grande y quieres dividirlo en PRs pequeños y autocontenidos. ¿Cuál de estas divisiones es la más recomendable según la guía de Google sobre CLs pequeños?",
     options: opts(
       "Un PR con la función nueva y otro, más adelante, con sus tests",
-      "Un PR que añade un endpoint nuevo sin ningún uso y otro que lo usa",
+      "Un PR que mezcla el refactor con la corrección de un bug, y otro con el cambio de comportamiento",
       "Un PR que solo mueve y renombra archivos (refactor) y otro con el cambio de comportamiento que se apoya en él",
       "Un PR por cada archivo modificado, sea cual sea el motivo del cambio",
     ),
     correct: "c",
     explanation:
-      "La guía recomienda separar los refactors de los cambios de comportamiento, porque cada PR se entiende mejor por separado. Las otras opciones van contra la propia guía: un cambio debe incluir sus tests, un API nuevo debe llegar con un uso en el mismo cambio (para entenderlo y para no dejar APIs sin usar) y el tamaño también depende de cuántos archivos toca, pero el criterio es «un cambio autocontenido», no «un archivo».",
+      "La guía recomienda separar los refactors de los cambios de comportamiento, porque cada PR se entiende mejor por separado. Las otras opciones van contra la propia guía: un cambio debe incluir sus tests, un refactor no debe ir mezclado con una corrección de errores, y el tamaño depende también de cuántos archivos toca, pero el criterio es «un cambio autocontenido», no «un archivo».",
   },
   {
     id: "review-predecir-etiquetas",
@@ -84,7 +84,7 @@ function agregar(nuevo: string) {
     ),
     correct: "b",
     explanation:
-      "La guía pide comentar el código, no a la persona; explicar el motivo («cómo mejora la salud del código»); señalar el problema y, cuando ayuda, dar una sugerencia concreta sin quitarle al autor la decisión. El comentario b hace las tres cosas y además es técnicamente exacto: con la misma referencia, `setState` se descarta sin renderizar (lo hemos comprobado ejecutando React en esta lección). «Esto está mal» y «Arréglalo ya» no explican nada, y un «Nit» sobre el reducer ni siquiera señala el bug.",
+      "La guía pide comentar el código, no a la persona; explicar el motivo («cómo mejora la salud del código»); señalar el problema y, cuando ayuda, dar una sugerencia concreta sin quitarle al autor la decisión. El comentario b hace las tres cosas y además es técnicamente exacto: con la misma referencia, `setState` se descarta sin renderizar (comportamiento documentado de `useState`, comprobado además ejecutando React 19.3). «Esto está mal» y «Arréglalo ya» no explican nada, y un «Nit» sobre el reducer ni siquiera señala el bug.",
   },
   {
     id: "review-lgtm-con-comentarios",

@@ -50,7 +50,7 @@ Dos reglas de la documentación lo explican casi todo:
 - **Las carpetas definen segmentos de URL.** `app/blog/[slug]/page.tsx` es la ruta `/blog/<algo>`: tres segmentos (`/`, `blog`, `[slug]`).
 - **Los archivos especiales definen qué se muestra.** Una ruta no es pública hasta que su carpeta tiene un `page` (o un `route`, que veremos más adelante en el módulo).
 
-Por eso Marta tiene `/ayuda` roto: solo existe `app/ayuda/faq/page.tsx`, y la carpeta `app/ayuda` no tiene `page`. La carpeta existe como segmento, pero no es visitable. Lo comprobamos con un proyecto de prueba de Next 16.4.6: una carpeta sin `page` respondió 404 mientras que la subcarpeta con `page` respondió 200.
+Por eso `/ayuda` está roto en el ticket: solo existe `app/ayuda/faq/page.tsx`, y la carpeta `app/ayuda` no tiene `page`. La carpeta existe como segmento, pero no es visitable. Lo comprobamos con un proyecto de prueba de Next 16.4.6: una carpeta sin `page` respondió 404 mientras que la subcarpeta con `page` respondió 200.
 
 <Pregunta id="ar-sin-page" />
 

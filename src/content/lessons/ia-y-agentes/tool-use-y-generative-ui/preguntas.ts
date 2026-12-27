@@ -254,7 +254,7 @@ const registro = {
 function pintar(parte) {
   if (parte.type === "text") return parte.text;
   const nombre = parte.type.slice("tool-".length);
-  const entrada = registro[nombre];
+  const entrada = Object.hasOwn(registro, nombre) ? registro[nombre] : undefined;
   if (!entrada) return "Herramienta no disponible: " + nombre;
   switch (parte.state) {
     case "input-streaming":

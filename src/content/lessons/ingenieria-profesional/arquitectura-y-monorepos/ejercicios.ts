@@ -315,6 +315,10 @@ describe("affected", () => {
   test("sin cambios no hay nada afectado", () => {
     expect(affected([web, ui, tokens], [])).toEqual([]);
   });
+
+  test("el resultado va en orden de construcción, no en el orden de los cambiados", () => {
+    expect(affected([web, ui, tokens, docs], ["web", "@acme/tokens"])).toEqual(["@acme/tokens", "@acme/ui", "docs", "web"]);
+  });
 });
 
 describe("publishedRange", () => {
@@ -471,6 +475,13 @@ describe("plan", () => {
     plan(ps, archivos, cache);
     const cambiado = { a: { "x.js": "1" }, "lodash-fake": { "y.js": "2" } };
     expect(plan(ps, cambiado, cache)).toEqual({ a: "hit", "lodash-fake": "miss" });
+  });
+
+  test("dos paquetes con archivos idénticos tienen huellas distintas (el nombre cuenta)", () => {
+    const cache = new Set();
+    const iguales = { a: { "x.js": "1" }, b: { "x.js": "1" } };
+    plan([{ name: "a" }], iguales, cache);
+    expect(plan([{ name: "a" }, { name: "b" }], iguales, cache)).toEqual({ a: "hit", b: "miss" });
   });
 
   test("volver a un estado anterior vuelve a dar hit", () => {

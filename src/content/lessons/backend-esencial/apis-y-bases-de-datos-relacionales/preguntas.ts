@@ -92,7 +92,7 @@ servidor.close();
     concepts: ["back.http-api"],
     difficulty: "base",
     prompt:
-      "Así responde un route handler al crear y al borrar. ¿Qué imprime? (cada línea: estado, valor de la cabecera o del cuerpo y el último campo indicado)",
+      "Así responde un route handler al crear y al borrar. ¿Qué imprime? (primera línea: estado, cabecera `Location` y cabecera `content-type` del 201; segunda línea: estado, si `body` es `null` y cabecera `content-type` del 204)",
     code: code("js", `
 const creado = Response.json({ id: 7 }, { status: 201, headers: { Location: "/api/proyectos/7" } });
 const borrado = new Response(null, { status: 204 });

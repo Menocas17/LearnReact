@@ -11,7 +11,7 @@ const vidaDelCache: ExerciseDef = {
   language: "ts",
   concepts: ["next.cache"],
   instructions:
-    "Modelo simplificado de una función con \"use cache\" y cacheLife. Implementa crearCache({ revalidate, expire, ahora }), que devuelve { leer(clave, producir) }. `ahora()` devuelve milisegundos; `revalidate` y `expire` están en la misma unidad (ms). Cada clave (en Next, función + argumentos serializados) tiene su propia entrada { valor, creada }. Al leer una clave, con edad = ahora() - creada: (1) sin entrada: espera a producir(), guarda el valor con creada = ahora() y devuélvelo; (2) edad < revalidate: devuelve el valor guardado sin llamar a producir; (3) revalidate <= edad < expire: devuelve YA el valor guardado (obsoleto) y, si no hay ya una regeneración en curso para esa clave, llama a producir() en segundo plano; cuando termine, guarda el nuevo valor con creada = ahora(); si falla, conserva el valor antiguo y no deja ninguna promesa rechazada sin capturar; (4) edad >= expire: espera a producir() y devuelve el valor nuevo. Si expire <= revalidate, crearCache lanza un RangeError (Next valida que expire sea mayor que revalidate). Simplificación: una sola regeneración en curso por clave es una regla de este modelo, no algo documentado.",
+    "Modelo simplificado de una función con \"use cache\" y cacheLife. Implementa crearCache({ revalidate, expire, ahora }), que devuelve { leer(clave, producir) }. `ahora()` devuelve milisegundos; `revalidate` y `expire` están en la misma unidad (ms). Cada clave (en Next, función + argumentos serializados) tiene su propia entrada { valor, creada }. Al leer una clave, con edad = ahora() - creada: (1) sin entrada: espera a producir(), guarda el valor con creada = ahora() y devuélvelo; (2) edad < revalidate: devuelve el valor guardado sin llamar a producir; (3) revalidate <= edad < expire: devuelve YA el valor guardado (obsoleto) y, si no hay ya una regeneración en curso para esa clave, llama a producir() en segundo plano; cuando termine, guarda el nuevo valor con creada = ahora(); si falla, conserva el valor antiguo (y conviene no dejar la promesa rechazada sin capturar, aunque los tests no lo detectan); (4) edad >= expire: espera a producir() y devuelve el valor nuevo. Si expire <= revalidate, crearCache lanza un RangeError (Next valida que expire sea mayor que revalidate). Simplificación: una sola regeneración en curso por clave es una regla de este modelo, no algo documentado.",
   starter: {
     "/cache.ts": `export type Opciones = { revalidate: number; expire: number; ahora: () => number };
 
@@ -82,6 +82,22 @@ describe("crearCache", () => {
     await cache.leer("a", producir);
     await vaciar();
     expect(llamadas()).toBe(2);
+  });
+
+  test("una regeneración todavía en curso no se lanza dos veces", async () => {
+    const reloj = { t: 0 };
+    const cache = crearCache({ revalidate: 10, expire: 100, ahora: () => reloj.t });
+    await cache.leer("a", async () => "v1");
+    reloj.t = 20;
+    let lanzadas = 0;
+    const lenta = () => {
+      lanzadas++;
+      return new Promise<string>(() => {});
+    };
+    await cache.leer("a", lenta);
+    await cache.leer("a", lenta);
+    await cache.leer("a", lenta);
+    expect(lanzadas).toBe(1);
   });
 
   test("pasado expire se espera al valor nuevo", async () => {
@@ -266,6 +282,20 @@ describe("crearCacheConEtiquetas", () => {
     await cache.leer("a", ["t"], productor());
     await vaciar();
     expect(llamadas()).toBe(2);
+  });
+
+  test("una regeneración todavía en curso no se lanza dos veces", async () => {
+    const cache = crearCacheConEtiquetas();
+    await cache.leer("a", ["t"], async () => "v1");
+    cache.revalidateTag("t");
+    let lanzadas = 0;
+    const lenta = () => {
+      lanzadas++;
+      return new Promise<string>(() => {});
+    };
+    await cache.leer("a", ["t"], lenta);
+    await cache.leer("a", ["t"], lenta);
+    expect(lanzadas).toBe(1);
   });
 
   test("updateTag durante una regeneración: el resultado tardío no resucita la entrada", async () => {

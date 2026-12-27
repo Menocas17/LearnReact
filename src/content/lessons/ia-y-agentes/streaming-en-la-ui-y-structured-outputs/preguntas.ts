@@ -198,7 +198,7 @@ function Respuesta({ fuente }: { fuente: (s: AbortSignal) => AsyncIterable<strin
     ),
     correct: "d",
     explanation:
-      "La doc de React sobre StrictMode: en desarrollo ejecuta un ciclo extra de setup+cleanup por cada efecto (setup → cleanup → setup) para revelar efectos sin limpieza; solo ocurre en desarrollo. Aquí no hay cleanup, así que el primer stream no se cancela y ambos escriben en el mismo estado. Comprobado ejecutando React 19.3.0 (build de desarrollo) con `learnreact/dom`: con esta fuente el texto acabó como «HoHolala»; añadiendo `return () => controlador.abort()` y comprobando `signal.aborted` antes de escribir, quedó «Hola», y sin StrictMode solo había una fuente. En producción el efecto corre una vez, pero la limpieza sigue siendo necesaria (por ejemplo, al desmontar el componente).",
+      "La doc de React sobre StrictMode: en desarrollo ejecuta un ciclo extra de setup+cleanup por cada efecto (setup → cleanup → setup) para revelar efectos sin limpieza; solo ocurre en desarrollo. Aquí no hay cleanup, así que el primer stream no se cancela y ambos escriben en el mismo estado. Comprobado ejecutando React 19.3.0 (build de desarrollo) con linkedom y `act`: con esta fuente el texto acabó como «HoHolala»; añadiendo `return () => controlador.abort()` y comprobando `signal.aborted` antes de escribir, quedó «Hola», y sin StrictMode solo había una fuente. En producción el efecto corre una vez, pero la limpieza sigue siendo necesaria (por ejemplo, al desmontar el componente).",
   },
   {
     id: "ai-struct-validar-siempre",

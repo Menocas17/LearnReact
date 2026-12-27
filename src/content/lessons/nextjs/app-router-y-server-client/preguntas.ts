@@ -108,7 +108,7 @@ console.log(archivos.map(url).filter(Boolean).join(" "));
     ),
     correct: "c",
     explanation:
-      "La documentación de Next.js explica que los layouts no se vuelven a renderizar al navegar (se cachean y reutilizan), por lo que no acceden a la ruta ni a los search params: se quedarían desactualizados. Un Client Component sí se vuelve a renderizar al navegar y puede usar `usePathname()`. `window` no existe cuando el layout se ejecuta en el servidor (daría `ReferenceError`), un layout no recibe `pathname` entre sus props (`children`, `params` y los slots) y envolver todo el layout en `\"use client\"` funcionaría pero no es la única forma ni la recomendada: aísla solo el trozo interactivo.",
+      "La documentación de Next.js explica que los layouts no se vuelven a renderizar al navegar, por lo que no acceden a la ruta ni a los search params: se quedarían desactualizados. Un Client Component sí se vuelve a renderizar al navegar y puede usar `usePathname()`. `window` no existe cuando el layout se ejecuta en el servidor (daría `ReferenceError`), un layout no recibe `pathname` entre sus props (`children`, `params` y los slots) y envolver todo el layout en `\"use client\"` funcionaría pero no es la única forma ni la recomendada: aísla solo el trozo interactivo.",
   },
   {
     id: "ar-layouts-conservados",

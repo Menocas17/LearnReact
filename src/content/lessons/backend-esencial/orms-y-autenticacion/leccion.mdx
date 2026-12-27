@@ -221,7 +221,7 @@ revisa antes de subirla.
 
 Prisma resuelve lo mismo con otra forma: en lugar de escribir el esquema en TypeScript, lo describes en un archivo
 declarativo propio (PSL, Prisma Schema Language) con `model`, campos y relaciones, y de él genera un cliente
-tipado y las migraciones. Un ejemplo, tomado de su documentación:
+tipado y las migraciones. Un ejemplo, simplificado a partir del que muestra su documentación (Schema overview):
 
 ```prisma
 model User {
@@ -243,8 +243,8 @@ dedicado y herramientas propias. Ambos te dan tipos, parámetros automáticos y 
 
 <Callout type="cuidado">
 
-La CLI de Prisma cambia entre versiones mayores. La documentación de las series 6 y 7 describe `prisma migrate dev`,
-`prisma migrate deploy` y `prisma db push`; la CLI de Prisma 8.0.1 (la versión vigente de `prisma` en npm el día de
+La CLI de Prisma cambia entre versiones mayores. La documentación de Prisma ORM 7 que consulté describe `prisma migrate dev`
+y otros comandos de la familia `migrate`; la CLI de Prisma 8.0.1 (la versión vigente de `prisma` en npm el día de
 esta revisión) agrupa el flujo en `prisma migration plan` y `prisma db migrate` y habla de un *contract*, como
 muestra su propia ayuda. No he ejecutado un flujo completo de Prisma en esta lección: usa la guía de la versión
 que instales.

@@ -201,6 +201,8 @@ Los perfiles predefinidos son atajos con nombre. La tabla es la de la referencia
 | `weeks` | Semanal | 5 min | 1 semana | 30 días |
 | `max` | Casi inmutable | 5 min | 30 días | 1 año |
 
+Una observación sobre `default`: la referencia dice que no expira nunca, pero el listado de `next build` de una ruta con `use cache` sin `cacheLife` mostró `Expire 1y` (15m / 1y; lo comprobé con Next 16.4.6). Es una discrepancia entre la referencia y el listado que no he llegado a explicar (el código de configuración tiene `expireTime` de un año por defecto, que podría ser el techo del listado, pero no lo comprobé); para razonar, quédate con la tabla de la referencia.
+
 Puedes redefinir cualquiera en `next.config.ts` (la guía avisa de que redefinir `days` o `hours` puede sorprender a quien lea el código), declarar perfiles propios (`editorial`, `biweekly`…) y pasar un objeto en línea: `cacheLife({ revalidate: 900 })`. Lo que omitas hereda del perfil `default`. Sin llamar a `cacheLife` se aplica `default`, y la guía recomienda **poner siempre uno explícito**.
 
 <Pregunta id="next-cache-sin-cachelife" />
@@ -274,7 +276,7 @@ Todo lo anterior se resume en una pregunta de diseño: **¿cuánto de esta pági
 - **No esperes `params`, `searchParams` ni `cookies()` en el layout o en la página** si solo los necesita una parte: pasa la promesa hacia abajo (o `.then` dentro del `<Suspense>`). Lo viste en la lección de streaming.
 - **Convierte datos de petición en argumentos** de funciones cacheadas, como hiciste con `idSesion`: así la parte pesada se cachea y la parte que depende de quien llega es solo el acceso a la cookie.
 
-Y una advertencia sobre los robots: los bots que solo entienden HTML estático necesitan los metadatos en el `<head>` inicial; Next detecta su user agent, se salta el shell prerenderizado y renderiza la página dinámicamente. Por eso los datos que el shell usa en el build deben estar disponibles también en la petición: si no, la página puede cargar para una persona y fallar para un bot.
+Y una advertencia sobre los robots: los bots que solo entienden HTML estático necesitan los metadatos en el `<head>` inicial; Next detecta su user agent, se salta el shell prerenderizado y renderiza la página dinámicamente. Es una consecuencia práctica (mi inferencia, no una cita): lo que tu página necesita para renderizarse también tiene que poder obtenerse en la petición, no solo en el build.
 
 <Profundiza titulo="Qué hace el router del cliente con todo esto">
 

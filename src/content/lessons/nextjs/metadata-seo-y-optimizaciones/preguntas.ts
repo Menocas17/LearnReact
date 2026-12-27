@@ -157,7 +157,7 @@ export async function generateMetadata({ params }) {
     ),
     correct: "a",
     explanation:
-      "Google dice que robots.txt \"no es un mecanismo para mantener una página fuera de Google\" (sirve sobre todo para no saturar tu sitio) y que una URL bloqueada puede indexarse igualmente si otros sitios la enlazan. Para excluirla recomienda `noindex` (o proteger con contraseña), y para que Google vea el `noindex` la página **no puede** estar bloqueada en robots.txt: por eso la combinación de la opción c anula el `noindex`. Un sitemap sugiere URLs, no limita lo que se indexa. En Next.js, `robots: { index: false, follow: true }` generó `<meta name=\"robots\" content=\"noindex, follow\"/>` en una prueba real.",
+      "Google dice, en esencia, que robots.txt no es un mecanismo para mantener una página fuera de Google (sirve sobre todo para no saturar tu sitio) y que una URL bloqueada puede indexarse igualmente si otros sitios la enlazan. Para excluirla recomienda `noindex` (o proteger con contraseña), y para que Google vea el `noindex` la página **no puede** estar bloqueada en robots.txt: por eso la combinación de la opción c anula el `noindex`. Un sitemap sugiere URLs, no limita lo que se indexa. En Next.js, `robots: { index: false, follow: true }` generó `<meta name=\"robots\" content=\"noindex, follow\"/>` en una prueba real.",
   },
   {
     id: "ms-sitemap-limites",
@@ -203,12 +203,12 @@ export async function generateMetadata({ params }) {
     options: opts(
       "Con `beforeInteractive` la página es interactiva antes, porque el script llega primero",
       "Con `lazyOnload` el botón tarda 4 s, porque el script se pide al final",
-      "`beforeInteractive` retrasó el primer clic efectivo hasta ~4,4 s, mientras que con `afterInteractive` (el valor por defecto) y con `lazyOnload` fue de ~0,5 s: reserva `beforeInteractive` para lo que de verdad debe ejecutarse antes de hidratar",
+      "Con `beforeInteractive` el primer clic efectivo esperó a que terminara el script lento (más de 4 s); con `afterInteractive` (el valor por defecto) y con `lazyOnload` el botón respondió enseguida, sin esperar al script: reserva `beforeInteractive` para lo que de verdad debe ejecutarse antes de hidratar",
       "Las tres estrategias tardan lo mismo, porque `next/script` siempre espera a que todos los scripts terminen",
     ),
     correct: "c",
     explanation:
-      "La doc define `beforeInteractive` como cargar antes de cualquier código de Next.js y antes de la hidratación (solo en el layout raíz, e inyectado en el `head`), `afterInteractive` (el valor por defecto) después de algo de hidratación, y `lazyOnload` en el tiempo ocioso del navegador. En nuestra prueba local con Chromium, el HTML se veía a los ~0,17 s en los tres casos, pero el primer clic efectivo fue a los ~4,36 s con `beforeInteractive` y a los ~0,47 s con las otras dos. Es un experimento de orden con un retardo artificial: no mide rendimiento real, solo muestra qué bloquea qué. Además, en esa misma prueba el orden de ejecución con tres scripts fue `beforeInteractive`, `afterInteractive`, `lazyOnload`, sea cual sea el orden en el JSX.",
+      "La doc define `beforeInteractive` como cargar antes de cualquier código de Next.js y antes de la hidratación (solo en el layout raíz, e inyectado en el `head`), `afterInteractive` (el valor por defecto) después de algo de hidratación, y `lazyOnload` en el tiempo ocioso del navegador. En una prueba local con Chromium y un retardo artificial de 4 s, el HTML se veía enseguida en los tres casos, pero el primer clic efectivo solo esperó al script con `beforeInteractive`. Es un experimento de orden: no mide rendimiento real, solo muestra qué bloquea qué. Además, en esa misma prueba el orden de ejecución con tres scripts fue `beforeInteractive`, `afterInteractive`, `lazyOnload`, sea cual sea el orden en el JSX.",
   },
   {
     id: "ms-link-prefetch",

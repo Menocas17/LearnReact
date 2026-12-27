@@ -183,7 +183,7 @@ console.log(importa("docs", "@acme/ui"));
     ),
     correct: "a",
     explanation:
-      "Según la referencia de turbo.json, un nombre con ^ en dependsOn significa \"esa tarea en los paquetes de los que dependo\" (orden topológico); sin ^ es otra tarea del mismo paquete. Con ui y web, el log de la ejecución real mostró @acme/ui:build antes que web:build. Qué se ejecuta de nuevo y qué se reutiliza lo decide la caché, no el ^.",
+      "Según la documentación de Turborepo (en paráfrasis), el prefijo ^ en dependsOn hace que la tarea espere a la misma tarea en las dependencias internas del paquete, empezando por las que no dependen de nadie; sin ^ es otra tarea del mismo paquete. Con ui y web, el log de la ejecución real mostró @acme/ui:build antes que web:build. Qué se ejecuta de nuevo y qué se reutiliza lo decide la caché, no el ^.",
   },
   {
     id: "mono-outputs-sin-declarar",
@@ -200,7 +200,7 @@ console.log(importa("docs", "@acme/ui"));
     ),
     correct: "d",
     explanation:
-      "La huella se calcula con las entradas (archivos del paquete, dependencias…), no con el estado de las salidas. Sin outputs, turbo cachea los logs pero ningún archivo (referencia de turbo.json: si se omite o está vacío, \"no files\" se cachean; guía de caché: \"If you do not declare file outputs for a task, Turborepo will not cache them\"). Se comprobó en el proyecto de prueba: cache hit con el log repetido y dist inexistente. Con outputs: [\"dist/**\"], la misma prueba sí restauró dist.",
+      "La huella se calcula con las entradas (archivos del paquete, dependencias…), no con el estado de las salidas. Sin outputs, turbo cachea los logs pero ningún archivo (la referencia de turbo.json dice, traducido, que omitir `outputs` o dejarlo vacío indica a turbo que no cachee nada salvo los logs, que siempre se cachean; la guía de caché dice, en inglés: \"If you do not declare file outputs for a task, Turborepo will not cache them\"). Se comprobó en el proyecto de prueba: cache hit con el log repetido y dist inexistente. Con outputs: [\"dist/**\"], la misma prueba sí restauró dist.",
   },
   {
     id: "mono-cambio-solo-en-web",
@@ -208,7 +208,7 @@ console.log(importa("docs", "@acme/ui"));
     concepts: ["eng.monorepos"],
     difficulty: "trampa",
     prompt:
-      "Workspace con ui y web (web depende de ui) y tareas build y test (test depende de build, ambas con dependsOn de ^build). Todo está cacheado. Editas solo un archivo de apps/web y ejecutas `turbo run test`. ¿Qué resultado es el correcto?",
+      "Workspace con ui y web (web depende de ui) y tareas build (dependsOn: [\"^build\"]) y test (dependsOn: [\"build\"]). Todo está cacheado. Editas solo un archivo de apps/web y ejecutas `turbo run test`. ¿Qué resultado es el correcto?",
     options: opts(
       "ui:build miss; web:build miss; web:test miss.",
       "ui:build hit; web:build miss; web:test miss.",

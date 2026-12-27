@@ -42,7 +42,7 @@ Qué incluye cada uno, según su documentación:
   usar Row Level Security (RLS) para la autorización": el token de usuario acota el acceso fila a fila cuando se usa con políticas RLS.
 - **Firebase**: Cloud Firestore, Realtime Database y Cloud Storage, protegidos por **Security Rules**. Firebase Authentication
   aporta servicios de backend, SDKs y librerías de UI para autenticar usuarios. La doc de reglas lo plantea así: las reglas se definen
-  fuera de tu app, así que "los clientes no son responsables de aplicar la seguridad".
+  fuera de tu app, así que, en palabras de la doc (paráfrasis), los clientes no son responsables de hacer cumplir la seguridad.
 
 Mira lo que tienen en común: **el servidor de tu aplicación deja de ser el guardián**. En el edificio, ya no hay un portero tuyo: hay
 reglas escritas en la puerta de cada tabla.
@@ -141,13 +141,13 @@ match /users/{userId} {
 }
 ```
 
-La doc avisa de que el conjunto de reglas que permite todo a todos **"NEVER"** debe usarse en producción ("permite a
-cualquiera sobrescribir toda tu base de datos"). Y respecto a cómo se combinan: cuando varias reglas coinciden con una petición,
+La doc avisa de que el conjunto de reglas que permite todo a todos (`allow read, write: if true`) nunca debe usarse en producción (el comentario original dice **NEVER** y que permite a
+cualquiera sobrescribir toda tu base de datos). Y respecto a cómo se combinan: cuando varias reglas coinciden con una petición,
 **basta con que una permita** el acceso (lógica OR): una regla abierta en un comodín anula la restricción de otra.
 En las reglas de versión 1 el comodín recursivo `{name=**}` cubre "una o más" partes de la ruta; en la versión 2, cero o más.
 
-Y lo que menos se espera: las **bibliotecas de servidor (Admin SDK) se saltan las reglas**; "se protege el acceso del servidor
-con IAM". Un Route Handler con Admin SDK es, otra vez, una puerta que **tú** tienes que cerrar: la lección anterior.
+Y lo que menos se espera: según la doc de reglas de Firestore, las **bibliotecas de cliente de servidor se saltan las reglas** y el acceso desde el servidor
+se protege con IAM (paráfrasis); el Admin SDK se presenta en su documentación como un conjunto de bibliotecas de servidor para entornos privilegiados, con privilegios de administrador (no hay una regla de cliente que lo frene). Un Route Handler con Admin SDK es, otra vez, una puerta que **tú** tienes que cerrar: la lección anterior.
 
 <Pregunta id="back-baas-admin-sdk-reglas" />
 

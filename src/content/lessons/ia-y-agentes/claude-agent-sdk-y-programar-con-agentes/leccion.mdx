@@ -69,8 +69,7 @@ for await (const message of query({
 ```
 
 `query` no devuelve un texto: devuelve un **iterador asíncrono** de mensajes que va entregando
-el bucle a medida que ocurre (el `system` de inicio, un `assistant` por cada respuesta del
-modelo, un `user` con los resultados de herramientas…) hasta un mensaje final `result`.
+el bucle a medida que ocurre (el `system` de inicio, un `assistant` por cada bloque de contenido de las respuestas del modelo, un `user` con los resultados de herramientas…) hasta un mensaje final `result`.
 
 <Pregunta id="sdk-query-devuelve" />
 
@@ -134,11 +133,11 @@ en la doc de permisos es otra cosa, como verás a continuación.
 Cuando Claude quiere usar una herramienta, el SDK decide en este orden, según la documentación de
 permisos:
 
-1. **Hooks**: pueden permitir, denegar o dejarlo pasar.
+1. **Hooks**: pueden denegar o dejarlo pasar. Un hook que devuelve `allow` **no** se salta los pasos 2 y 3.
 2. **Reglas deny** (`disallowedTools` y las de los ajustes): si coincide, se deniega. Aplica
    aunque el modo sea `bypassPermissions` y aunque un hook haya dicho `allow`.
-3. **Reglas ask**: piden confirmación.
-4. **Modo de permisos**: `bypassPermissions` aprueba todo lo que llegó hasta aquí;
+3. **Reglas ask**: pasan la llamada a `canUseTool` para pedir confirmación (en `dontAsk` se deniega).
+4. **Modo de permisos**: `bypassPermissions` aprueba lo que llegó hasta aquí, salvo las acciones que ningún modo aprueba automáticamente (la doc de modos de permisos las lista);
    `acceptEdits` aprueba ediciones de archivos y operaciones comunes del sistema de archivos.
 5. **Reglas allow** (`allowedTools` y las de los ajustes).
 6. **`canUseTool`**: tu callback, la última palabra. En `dontAsk` no se llama: lo que habría
@@ -252,8 +251,7 @@ qué significa "hecho".
 
 **2. Planificar.** El *plan mode* hace que Claude explore y proponga sin editar (se activa con
 `claude --permission-mode plan`, con Shift+Tab o con `/plan`) y te deja aprobar el plan antes
-de escribir. Una regla práctica de la guía: si puedes describir el diff en una frase, sáltate el
-plan; si toca varios archivos o no conoces el código, planifica.
+de escribir. Un criterio propio (no es una cita de la guía): si puedes describir el diff en una frase, sáltate el plan; si toca varios archivos o no conoces el código, planifica.
 
 **3. Implementar con una comprobación.** Lo que más cambia el resultado según la guía es darle a
 Claude **una forma de verificar su trabajo** que devuelva pasa o falla: tests, build, un linter.

@@ -230,7 +230,7 @@ Sigue el ejemplo, pero **sin** la línea `stopWhen: isStepCount(5)`. ¿Qué devu
 
 <Pregunta id="ai-tool-use-un-solo-paso" />
 
-El SDK también convierte los fallos en parte de la conversación. Con el modelo simulado, tres casos terminaron igual: la herramienta lanzó una excepción, el modelo envió `{ n: "no" }` donde se esperaba un número, o pidió una herramienta que no existe. En los tres, el paso contiene un `tool-error` y la siguiente llamada al modelo recibe un resultado de error (`output.type: "error-text"`) en lugar de un fallo de `generateText`. En el segundo caso la función `execute` ni siquiera se llegó a ejecutar: el `inputSchema` valida antes.
+El SDK también convierte los fallos en parte de la conversación. Con el modelo simulado, tres casos terminaron igual: la herramienta lanzó una excepción, el modelo envió `{ n: "no" }` donde se esperaba un número, o pidió una herramienta que no existe. En los tres, el paso contiene un `tool-error` y la siguiente llamada al modelo recibe un resultado de error (`output.type: "error-text"`) en lugar de un fallo de `generateText` (la documentación de `generateText` menciona que estos errores pueden lanzarse y atraparse con `try`/`catch`; en la versión 7.1.20 con modelo simulado se comprobó lo descrito aquí, así que verifícalo en tu versión). En el segundo caso la función `execute` ni siquiera se llegó a ejecutar: el `inputSchema` valida antes.
 
 <Pregunta id="ai-tool-use-ai-sdk-entrada-invalida" />
 
@@ -303,7 +303,9 @@ const registro = {
 
 function ToolPart({ part }: { part: ToolPartData }) {
   const nombre = part.type.slice("tool-".length);
-  const entrada = registro[nombre as keyof typeof registro];
+  const entrada = Object.hasOwn(registro, nombre)
+    ? registro[nombre as keyof typeof registro]
+    : undefined;
   if (!entrada) return <p>Herramienta no disponible: {nombre}</p>;
   switch (part.state) {
     case "input-streaming":
@@ -319,7 +321,7 @@ function ToolPart({ part }: { part: ToolPartData }) {
 
 (En un proyecto real el SDK tipa la parte a partir de tus herramientas y no necesitas los `as never`.) Cuatro decisiones de ese código importan:
 
-- **El registro es una lista cerrada.** Si el modelo pide una herramienta que no está, la interfaz muestra un aviso, no ejecuta ni renderiza algo arbitrario.
+- **El registro es una lista cerrada.** Si el modelo pide una herramienta que no está, la interfaz muestra un aviso, no ejecuta ni renderiza algo arbitrario. Por eso se busca con `Object.hasOwn`: con `registro[nombre]` a secas, un nombre como `constructor` o `toString` (que el modelo puede pedir) encontraría una propiedad heredada de `Object` y el componente fallaría.
 - **`Pending` tolera que `input` no exista.** Durante `input-streaming` es parcial o ausente.
 - **Los componentes reciben datos, no HTML.** Un resultado de herramienta se pinta con JSX (que escapa el texto), nunca con `dangerouslySetInnerHTML` sobre una cadena que pudo escribir el modelo o un tercero.
 - **Cada parte lleva su identidad.** Al pintar la lista de partes, la `key` más estable es el `toolCallId` (React la usa para saber qué componente es cuál al actualizar; es la misma regla de las listas de siempre).

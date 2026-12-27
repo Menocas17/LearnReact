@@ -5,7 +5,7 @@ const bucleDeMensajes: ExerciseDef = {
   title: "El ciclo tool_use / tool_result",
   concepts: ["ai.tool-use"],
   instructions:
-    "Implementa runToolLoop(callModel, tools, userText, { maxSteps = 8 }). Modelas el ciclo de la Messages API de Anthropic con un modelo simulado (simplificación: no hay red ni esquemas de entrada). `callModel(messages)` devuelve una promesa de { stop_reason, content }, donde content es un array de bloques { type: 'text', text } o { type: 'tool_use', id, name, input }. `tools` es un objeto nombre -> función asíncrona (input) => resultado. Empieza con messages = [{ role: 'user', content: userText }]. Después de cada respuesta del modelo añade { role: 'assistant', content } con el content SIN modificar. Si stop_reason no es 'tool_use', termina y devuelve { messages, text, steps }, donde text une los bloques de texto de la última respuesta y steps es el número de llamadas al modelo. Si es 'tool_use', ejecuta cada bloque tool_use en orden y añade UN solo mensaje { role: 'user', content: [...] } con un bloque { type: 'tool_result', tool_use_id, content } por cada tool_use, en el mismo orden. `content` es el resultado si ya es un string o su JSON.stringify si no. Si la herramienta no existe, el resultado es { type: 'tool_result', tool_use_id, content: 'Herramienta desconocida: <nombre>', is_error: true }; si lanza, content es el mensaje del error y is_error es true. Los resultados correctos NO llevan la propiedad is_error. Si tras maxSteps llamadas al modelo la última respuesta sigue siendo 'tool_use', lanza un Error cuyo mensaje contenga 'Máximo de pasos' sin ejecutar las herramientas de esa última respuesta.",
+    "Implementa runToolLoop(callModel, tools, userText, { maxSteps = 8 }). Modelas el ciclo de la Messages API de Anthropic con un modelo simulado (simplificación: no hay red ni esquemas de entrada). `callModel(messages)` devuelve una promesa de { stop_reason, content }, donde content es un array de bloques { type: 'text', text } o { type: 'tool_use', id, name, input }. `tools` es un objeto nombre -> función asíncrona (input) => resultado. Empieza con messages = [{ role: 'user', content: userText }]. Después de cada respuesta del modelo añade { role: 'assistant', content } con el content SIN modificar. Si stop_reason no es 'tool_use', termina y devuelve { messages, text, steps }, donde text une los bloques de texto de la última respuesta y steps es el número de llamadas al modelo. Si es 'tool_use', ejecuta cada bloque tool_use en orden y añade UN solo mensaje { role: 'user', content: [...] } con un bloque { type: 'tool_result', tool_use_id, content } por cada tool_use, en el mismo orden. `content` es el resultado si ya es un string o su JSON.stringify si no. Busca la herramienta solo entre las propiedades propias de `tools` (el modelo podría pedir 'constructor' o 'toString'). Si la herramienta no existe, el resultado es { type: 'tool_result', tool_use_id, content: 'Herramienta desconocida: <nombre>', is_error: true }; si lanza, content es el mensaje del error y is_error es true. Los resultados correctos NO llevan la propiedad is_error. Si tras maxSteps llamadas al modelo la última respuesta sigue siendo 'tool_use', lanza un Error cuyo mensaje contenga 'Máximo de pasos' sin ejecutar las herramientas de esa última respuesta.",
   starter: {
     "/loop.js": `function textOf(content) {
   return content
@@ -107,6 +107,19 @@ describe("runToolLoop", () => {
     expect(r.text).toBe("No he podido.");
   });
 
+  test("los nombres heredados de Object ('constructor') tampoco son herramientas", async () => {
+    const { callModel } = scripted([toolUse(use("a", "constructor", {})), done("vale")]);
+    const r = await runToolLoop(callModel, {}, "x");
+    expect(r.messages[2].content).toEqual([
+      {
+        type: "tool_result",
+        tool_use_id: "a",
+        content: "Herramienta desconocida: constructor",
+        is_error: true,
+      },
+    ]);
+  });
+
   test("una herramienta desconocida se responde con is_error, no se lanza", async () => {
     const { callModel } = scripted([toolUse(use("a", "borrar_todo", {})), done("vale")]);
     const r = await runToolLoop(callModel, {}, "x");
@@ -172,7 +185,7 @@ describe("runToolLoop", () => {
 }
 
 async function runOne(tools, block) {
-  const tool = tools[block.name];
+  const tool = Object.hasOwn(tools, block.name) ? tools[block.name] : undefined;
   if (typeof tool !== "function") {
     return {
       type: "tool_result",
@@ -396,7 +409,7 @@ const registroDeComponentes: ExerciseDef = {
   language: "tsx",
   concepts: ["ai.generative-ui"],
   instructions:
-    "Los mensajes del chat llegan como { id, role, parts }. Cada parte es { type: 'text', text } o una herramienta { type: 'tool-<nombre>', toolCallId, state, input?, output?, errorText? }. Implementa en /toolparts.tsx ToolPart({ part, registry }) y MessageView({ message, registry }). `registry` mapea nombre de herramienta a { Pending?, Done }, dos componentes de React: Pending recibe { input } y Done recibe { output }. ToolPart: si el nombre (lo que sigue a 'tool-') no está en el registro, renderiza <p className='tool-unknown'>Herramienta no disponible: NOMBRE</p>; con state 'input-streaming' o 'input-available' renderiza <Pending input={part.input} />, o <p className='tool-pending'>Cargando…</p> si ese registro no tiene Pending; con 'output-available' renderiza <Done output={part.output} />; con 'output-error' renderiza <p role='alert'>Error: TEXTO</p>; con cualquier otro estado no renderiza nada. MessageView envuelve las partes en <div className={'message message-' + message.role}> y renderiza cada parte de texto como <p>, cada parte de herramienta con ToolPart usando toolCallId como key, e ignora cualquier otro tipo de parte. Simplificación: estos objetos modelan los UIMessage del AI SDK, pero no se importa ninguna librería.",
+    "Los mensajes del chat llegan como { id, role, parts }. Cada parte es { type: 'text', text } o una herramienta { type: 'tool-<nombre>', toolCallId, state, input?, output?, errorText? }. Implementa en /toolparts.tsx ToolPart({ part, registry }) y MessageView({ message, registry }). `registry` mapea nombre de herramienta a { Pending?, Done }, dos componentes de React: Pending recibe { input } y Done recibe { output }. ToolPart: si el nombre (lo que sigue a 'tool-') no está entre las propiedades propias del registro (ni siquiera 'constructor'), renderiza <p className='tool-unknown'>Herramienta no disponible: NOMBRE</p>; con state 'input-streaming' o 'input-available' renderiza <Pending input={part.input} />, o <p className='tool-pending'>Cargando…</p> si ese registro no tiene Pending; con 'output-available' renderiza <Done output={part.output} />; con 'output-error' renderiza <p role='alert'>Error: TEXTO</p>; con cualquier otro estado no renderiza nada. MessageView envuelve las partes en <div className={'message message-' + message.role}> y renderiza cada parte de texto como <p>, cada parte de herramienta con ToolPart usando toolCallId como key, e ignora cualquier otro tipo de parte. Simplificación: estos objetos modelan los UIMessage del AI SDK, pero no se importa ninguna librería.",
   starter: {
     "/toolparts.tsx": `export function ToolPart({ part, registry }) {
   return <pre>{JSON.stringify(part)}</pre>;
@@ -479,6 +492,12 @@ describe("ToolPart", () => {
     );
   });
 
+  test("los nombres heredados de Object ('constructor') tampoco están en el registro", () => {
+    expect(html({ type: "tool-constructor", toolCallId: "c4", state: "output-available", output: {} })).toBe(
+      '<p class="tool-unknown">Herramienta no disponible: constructor</p>',
+    );
+  });
+
   test("los estados que aún no sabes pintar no renderizan nada", () => {
     expect(html({ type: "tool-getTasks", toolCallId: "c1", state: "approval-requested", input: {} })).toBe("");
   });
@@ -536,7 +555,7 @@ describe("MessageView", () => {
   solution: {
     "/toolparts.tsx": `export function ToolPart({ part, registry }) {
   const name = part.type.slice("tool-".length);
-  const entry = registry[name];
+  const entry = Object.hasOwn(registry, name) ? registry[name] : undefined;
   if (!entry) return <p className="tool-unknown">Herramienta no disponible: {name}</p>;
   switch (part.state) {
     case "input-streaming":
@@ -678,6 +697,19 @@ describe("applyChunk", () => {
     const next = applyChunk(parts, { type: "text-delta", id: "a", delta: "Hola" });
     expect(next[0]).toBe(parts[0]);
     expect(next).toHaveLength(2);
+  });
+
+  test("al actualizar una herramienta, las demás partes siguen siendo los mismos objetos", () => {
+    const parts = [
+      { type: "text", id: "a", text: "Hola" },
+      { type: "tool-getTasks", toolCallId: "x", state: "input-available", input: {} },
+      { type: "tool-stats", toolCallId: "y", state: "input-available", input: {} },
+    ];
+    const next = applyChunk(parts, { type: "tool-output-available", toolCallId: "y", output: 1 });
+    expect(next[0]).toBe(parts[0]);
+    expect(next[1]).toBe(parts[1]);
+    expect(next[2]).not.toBe(parts[2]);
+    expect(next[2].state).toBe("output-available");
   });
 
   test("varias herramientas a la vez se actualizan por toolCallId", () => {

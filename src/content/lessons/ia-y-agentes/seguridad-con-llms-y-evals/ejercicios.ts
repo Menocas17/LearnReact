@@ -60,6 +60,12 @@ const leerTarea: ToolPolicy = {
       : null,
 };
 const cerrarTarea: ToolPolicy = { ...leerTarea, needsApproval: true };
+// parse normaliza (recorta) el projectId: el alcance se comprueba sobre lo normalizado.
+const leerRecortada: ToolPolicy = {
+  needsApproval: false,
+  parse: (a) =>
+    isRecord(a) && typeof a.projectId === "string" ? { projectId: a.projectId.trim() } : null,
+};
 const buscar: ToolPolicy = {
   needsApproval: false,
   parse: (a) => {
@@ -69,7 +75,7 @@ const buscar: ToolPolicy = {
 };
 
 function gate(maxCalls = 50) {
-  return createGate({ tools: { leerTarea, cerrarTarea, buscar }, userProjectId: "p1", maxCalls });
+  return createGate({ tools: { leerTarea, cerrarTarea, buscar, leerRecortada }, userProjectId: "p1", maxCalls });
 }
 
 describe("createGate", () => {
@@ -110,6 +116,18 @@ describe("createGate", () => {
       reason: "forbidden-scope",
     });
     expect(g.authorize({ name: "cerrarTarea", args: { id: 3, projectId: "p2" } })).toEqual({
+      action: "deny",
+      reason: "forbidden-scope",
+    });
+  });
+
+  test("el alcance se comprueba sobre los argumentos normalizados, no sobre los originales", () => {
+    const g = gate();
+    expect(g.authorize({ name: "leerRecortada", args: { projectId: " p1 " } })).toEqual({
+      action: "allow",
+      args: { projectId: "p1" },
+    });
+    expect(g.authorize({ name: "leerRecortada", args: { projectId: " p2 " } })).toEqual({
       action: "deny",
       reason: "forbidden-scope",
     });
@@ -234,11 +252,17 @@ describe("validación en tiempo de ejecución", () => {
     const salida = validarAccion(entrada);
     expect(salida).toStrictEqual({ tipo: "cerrar", tareaId: 7 });
     expect(salida).not.toBe(entrada);
+    expect(Object.keys(salida as object).sort()).toEqual(["tareaId", "tipo"]);
     expect(validarAccion({ tipo: "comentar", tareaId: 2, texto: "hola", x: 1 })).toStrictEqual({
       tipo: "comentar",
       tareaId: 2,
       texto: "hola",
     });
+    expect(Object.keys(validarAccion({ tipo: "comentar", tareaId: 2, texto: "hola" }) as object).sort()).toEqual([
+      "tareaId",
+      "texto",
+      "tipo",
+    ]);
   });
 
   test("rechaza lo que no cumple el esquema", () => {
@@ -299,15 +323,22 @@ describe("tipos", () => {
     });
   });
 
-  test("una Accion normal tampoco se asigna a AccionValidada", async () => {
-    await expectTypeError(
-      {
-        ...studentFiles(),
-        "/uso.ts":
-          'import type { Accion, AccionValidada } from "./accion";\\ndeclare const a: Accion;\\nexport const v: AccionValidada = a;\\n',
-      },
-      2322,
-    );
+  test("una Accion normal tampoco se asigna a AccionValidada (error de asignación)", async () => {
+    const d = await diagnostics({
+      ...studentFiles(),
+      "/uso.ts":
+        'import type { Accion, AccionValidada } from "./accion";\\ndeclare const a: Accion;\\nexport const v: AccionValidada = a;\\n',
+    });
+    // 2322 (tipo no asignable) o 2741 (falta la propiedad de la marca): ambos son «no se puede asignar».
+    expect(d.some((x) => x.code === 2322 || x.code === 2741)).toBe(true);
+  });
+
+  test("la marca no se puede escribir a mano: ninguna clave de texto fuera de Accion", async () => {
+    await expectNoTypeErrors({
+      ...studentFiles(),
+      "/uso.ts":
+        'import type { Accion, AccionValidada } from "./accion";\\ntype Extra = Extract<Exclude<keyof AccionValidada, keyof Accion>, string>;\\nexport const sinMarcaDeTexto: [Extra] extends [never] ? true : false = true;\\n',
+    });
   });
 
   test("no usa any", () => {
@@ -360,7 +391,7 @@ export const runnerDeCasos: ExerciseDef = {
 - Un caso **pasa solo si pasa todos sus intentos** (los modelos son estocásticos: un acierto suelto no es fiable).
 - Si \`run\` o \`grade\` lanza (o rechaza), ese caso **falla con motivo \`"error"\`** y \`detail\` = el mensaje del error; no se hacen más intentos de ese caso y la evaluación continúa con el siguiente. Si no lanza pero \`grade\` da \`false\`, el motivo es \`"mismatch"\` (sin \`detail\`).
 - Si hay dos casos con el mismo \`id\`, lanza \`Error("id duplicado: <id>")\` **antes de ejecutar nada**.
-- Devuelve \`{ total, passed, passRate, byCategory, results, failures }\`: \`passRate\` es \`passed / total\` (0 si no hay casos); \`byCategory\` usa la misma forma por \`category\`; \`results\` es \`{ [id]: boolean }\`; \`failures\` va en el orden de los casos.
+- Devuelve \`{ total, passed, passRate, byCategory, results, failures }\`: \`passRate\` es \`passed / total\` (0 si no hay casos); \`byCategory\` usa la misma forma por \`category\` (un nombre de categoría como \`constructor\` es una categoría más); \`results\` es \`{ [id]: boolean }\`; \`failures\` va en el orden de los casos.
 
 **\`compareRuns(base, candidate)\`** compara dos informes por id y devuelve \`{ regressions, fixes, missing }\`, cada uno una lista **ordenada alfabéticamente**: \`regressions\` = pasaban en \`base\` y fallan en \`candidate\`; \`fixes\` = fallaban en \`base\` y pasan en \`candidate\`; \`missing\` = ids de \`base\` que ya no están en \`candidate\` (un test que desaparece no es una mejora).
 
@@ -506,6 +537,18 @@ describe("runEval", () => {
     expect(r.failures).toEqual([{ id: "flaky", reason: "mismatch" }]);
   });
 
+  test("una categoría llamada como una propiedad heredada (constructor) cuenta como una más", async () => {
+    const r = await runEval({
+      cases: [
+        { id: "x1", category: "constructor", input: "a", expected: "a" },
+        { id: "x2", category: "constructor", input: "b", expected: "z" },
+      ],
+      run: (t: string) => t,
+      grade: (s, e) => s === e,
+    });
+    expect(r.byCategory.constructor).toEqual({ total: 2, passed: 1, passRate: 0.5 });
+  });
+
   test("ids duplicados: lanza antes de ejecutar nada", async () => {
     let llamadas = 0;
     const dup = [casos[0], { ...casos[1], id: "c1" }];
@@ -603,7 +646,10 @@ export async function runEval<I, O>(options: RunEvalOptions<I, O>): Promise<Eval
     results[testCase.id] = ok;
     if (failure) failures.push(failure);
     if (ok) passed += 1;
-    const stats = (byCategory[testCase.category] ??= { total: 0, passed: 0, passRate: 0 });
+    if (!Object.hasOwn(byCategory, testCase.category)) {
+      byCategory[testCase.category] = { total: 0, passed: 0, passRate: 0 };
+    }
+    const stats = byCategory[testCase.category];
     stats.total += 1;
     if (ok) stats.passed += 1;
   }

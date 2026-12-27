@@ -99,7 +99,7 @@ console.log("[" + textoSinJS(htmlPrerender("/precios")) + "]");
     ),
     correct: "b",
     explanation:
-      "La guía de Vite lo describe como una herramienta de build con un dev server con HMR y un comando de build que empaqueta el código. La página \"Build a React app from scratch\" de react.dev dice que las herramientas de build \"no incluyen soluciones para funcionalidad común como el enrutado, la carga de datos o los estilos\", y avisa de que tendrás que resolver también la división de código y, si los necesitas, SSR, SSG o RSC. Por eso hablar de \"una SPA con Vite\" es decidir qué router y qué librería de datos añadir.",
+      "La guía de Vite lo describe como una herramienta de build con un dev server con HMR y un comando de build que empaqueta el código. La página \"Build a React app from scratch\" de react.dev dice que las herramientas de build no incluyen, por sí solas, soluciones para funcionalidad común como el enrutado, la carga de datos o los estilos (paráfrasis), y avisa de que tendrás que resolver también la división de código y, si los necesitas, SSR, SSG o RSC. Por eso hablar de \"una SPA con Vite\" es decidir qué router y qué librería de datos añadir.",
   },
   {
     id: "fw-vite-fallback-spa",
@@ -116,7 +116,7 @@ console.log("[" + textoSinJS(htmlPrerender("/precios")) + "]");
     ),
     correct: "d",
     explanation:
-      "En una navegación interna, React Router cambia la URL con la API de historial sin pedir nada al servidor; al recargar sí hay una petición real. La documentación de React Router para SPAs dice que el host debe servir `index.html` para cualquier URL y da la regla `/*    /index.html   200` como ejemplo (si ves 404 en rutas válidas, \"probablemente tengas que configurar tu host\"); la guía de despliegue estático de Vite muestra un rewrite equivalente para Firebase Hosting y avisa de que `vite preview` no es un servidor de producción. Se observó que `vite preview` responde con `index.html` a cualquier ruta, así que el problema puede no aparecer en local y sí en producción.",
+      "En una navegación interna, React Router cambia la URL con la API de historial sin pedir nada al servidor; al recargar sí hay una petición real. La documentación de React Router para SPAs dice que el host debe servir `index.html` para cualquier URL y da la regla `/*    /index.html   200` como ejemplo (si ves 404 en rutas válidas, probablemente tengas que configurar tu host, en paráfrasis); la guía de despliegue estático de Vite muestra un rewrite equivalente para Firebase Hosting y avisa de que `vite preview` no es un servidor de producción. Se observó que `vite preview` responde con `index.html` a cualquier ruta, así que el problema puede no aparecer en local y sí en producción.",
   },
   {
     id: "fw-vite-secretos-vite",
@@ -133,7 +133,7 @@ console.log("[" + textoSinJS(htmlPrerender("/precios")) + "]");
     ),
     correct: "a",
     explanation:
-      "La documentación de Vite lo dice sin matices: las variables con prefijo `VITE_` se exponen al código del cliente, se reemplazan estáticamente en el build y \"no deben contener información sensible como claves de API\"; recomienda un servidor o funciones serverless/edge para protegerlas. Se verificó: tras `vite build`, el valor de una `VITE_API_URL` aparecía en `dist/assets/*.js` y el de una variable sin prefijo no.",
+      "La documentación de Vite lo dice sin matices: las variables con prefijo `VITE_` se exponen al código del cliente, se reemplazan estáticamente en el build y no deben contener información sensible como claves de API (traducción libre); recomienda un servidor o funciones serverless/edge para protegerlas. Se verificó: tras `vite build`, el valor de una `VITE_API_URL` aparecía en `dist/assets/*.js` y el de una variable sin prefijo no.",
   },
   {
     id: "fw-spa-modo-rr",
@@ -180,11 +180,11 @@ console.log("[" + textoSinJS(htmlPrerender("/precios")) + "]");
       "React recomienda no usar nunca un framework y construir siempre desde cero con Vite",
       "Vite es uno de los tres frameworks full-stack que recomienda React",
       "Los frameworks recomendados no pueden generar una SPA ni desplegarse sin servidor",
-      "Recomienda frameworks (Next.js con App Router, React Router v7 en modo framework, Expo) cuyas funciones cubren el enrutado y la carga de datos; todos admiten CSR, SPA y SSG, y construir desde cero puede acabar siendo \"lo mismo que construir tu propio framework\"",
+      "Recomienda frameworks (Next.js con App Router, React Router v7 en modo framework, Expo) cuyas funciones cubren el enrutado y la carga de datos; todos admiten CSR, SPA y SSG, y construir desde cero suele acabar equivaliendo a construir tu propio framework a medida",
     ),
     correct: "d",
     explanation:
-      "react.dev recomienda esos frameworks por traer soluciones integradas para enrutado y datos, y precisa que \"todos admiten renderizado en cliente, SPA y generación estática\" y pueden desplegarse en una CDN sin servidor; así se puede empezar con una app solo de cliente y activar funciones de servidor ruta por ruta. De la opción de empezar de cero dice que da más flexibilidad pero obliga a elegir herramientas, y que \"suele equivaler a construir tu propio framework ad hoc\", por lo que solo conviene si te sientes cómodo resolviéndolo o estás seguro de no necesitar esas funciones.",
+      "react.dev recomienda esos frameworks por traer soluciones integradas para enrutado y datos, y precisa (paráfrasis) que todos admiten renderizado en cliente, SPA y generación estática y pueden desplegarse en una CDN sin servidor; así se puede empezar con una app solo de cliente y activar funciones de servidor ruta por ruta. De la opción de empezar de cero dice que da más flexibilidad pero obliga a elegir herramientas, y que suele equivaler a construir tu propio framework a medida, por lo que solo conviene si te sientes cómodo resolviéndolo o estás seguro de no necesitar esas funciones.",
   },
   {
     id: "fw-elegir-modos-rr",
@@ -201,7 +201,7 @@ console.log("[" + textoSinJS(htmlPrerender("/precios")) + "]");
     ),
     correct: "a",
     explanation:
-      "La página de modos de React Router lo resume así: los modos son aditivos y \"moverte de declarativo a datos y a framework añade funciones a costa de control arquitectónico\"; el modo framework envuelve el modo de datos con un plugin de Vite para añadir tipos, división de código y estrategias SPA, SSR y estática. Añade que \"todos los modos admiten cualquier arquitectura y destino de despliegue, así que la pregunta no es si quieres SSR o SPA, sino cuánto quieres hacer tú mismo\".",
+      "La página de modos de React Router lo resume así: los modos son aditivos (pasar de declarativo a datos y a framework añade funciones a costa de control arquitectónico, en paráfrasis); el modo framework envuelve el modo de datos con un plugin de Vite para añadir tipos, división de código y estrategias SPA, SSR y estática. Añade, en paráfrasis, que todos los modos admiten cualquier arquitectura y destino de despliegue, así que la pregunta no es si quieres SSR o SPA, sino cuánto quieres hacer tú mismo.",
   },
   {
     id: "fw-elegir-tanstack-start",
@@ -218,7 +218,7 @@ console.log("[" + textoSinJS(htmlPrerender("/precios")) + "]");
     ),
     correct: "c",
     explanation:
-      "La página de resumen de TanStack Start lo define como \"un framework full-stack de React impulsado por TanStack Router\", afirma que depende al 100 % de TanStack Router para el enrutado y enumera SSR de documento completo, streaming, funciones de servidor (RPC tipadas entre cliente y servidor), rutas de servidor y middleware; se apoya en Vite (o Rsbuild) para el desarrollo y el build. Los estados de madurez de estos proyectos cambian con rapidez: react.dev lo lista entre los frameworks \"emergentes\" y su propia documentación dice a la fecha de la revisión que es estable; consulta siempre la documentación vigente antes de decidir.",
+      "La página de resumen de TanStack Start lo define (traducción libre) como un framework full-stack de React impulsado por TanStack Router, afirma que depende al 100 % de TanStack Router para el enrutado y enumera SSR de documento completo, streaming, funciones de servidor (RPC tipadas entre cliente y servidor), rutas de servidor y middleware; se apoya en Vite (o Rsbuild) para el desarrollo y el build. Los estados de madurez de estos proyectos cambian con rapidez: react.dev lo lista entre los frameworks \"en ascenso\" (up-and-coming) con la etiqueta Beta, mientras que su propia documentación dice a la fecha de la revisión que es estable; consulta siempre la documentación vigente antes de decidir.",
   },
   {
     id: "fw-elegir-hosting-estatico",

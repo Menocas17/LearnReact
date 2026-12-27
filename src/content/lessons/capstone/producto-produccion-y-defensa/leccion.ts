@@ -16,7 +16,9 @@ export const productoProduccionYDefensa: LessonDef = {
   videos: [],
   sources: [
     { title: "Shape Up (Basecamp): apetito, tiempo fijo y alcance variable (capítulo 3 de la parte 1)", url: "https://basecamp.com/shapeup/1.2-chapter-03" },
-    { title: "Shape Up (Basecamp): trabajo «shaped», ciclos de seis semanas y circuit breaker (capítulo 2 de la parte 1)", url: "https://basecamp.com/shapeup/1.1-chapter-02" },
+    { title: "Shape Up (Basecamp): trabajo «shaped» y ciclos de seis semanas (capítulo 2)", url: "https://basecamp.com/shapeup/1.1-chapter-02" },
+    { title: "Shape Up (Basecamp): mesa de apuestas y circuit breaker (capítulo 8)", url: "https://basecamp.com/shapeup/2.2-chapter-08" },
+    { title: "Shape Up (Basecamp): glosario (scope hammering, circuit breaker)", url: "https://basecamp.com/shapeup/4.5-appendix-06" },
     { title: "Michael Nygard: Documenting Architecture Decisions", url: "https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions" },
     { title: "Next.js (doc de la versión instalada): Production checklist", url: "https://nextjs.org/docs/app/guides/production-checklist" },
     { title: "Next.js (doc de la versión instalada): Environment Variables", url: "https://nextjs.org/docs/app/guides/environment-variables" },

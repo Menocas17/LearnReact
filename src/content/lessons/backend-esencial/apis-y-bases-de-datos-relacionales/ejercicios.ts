@@ -537,6 +537,11 @@ describe("tareasPorProyecto (LEFT JOIN + GROUP BY)", () => {
     ]);
   });
 
+  test("el orden respeta el español (las letras con tilde no van al final)", () => {
+    const db = { proyectos: [{ id: 1, nombre: "zeta" }, { id: 2, nombre: "Árbol" }], tareas: [] };
+    expect(tareasPorProyecto(db).map((r) => r.nombre)).toEqual(["Árbol", "zeta"]);
+  });
+
   test("las tareas sin proyecto no cuentan", () => {
     const db = { proyectos: [{ id: 1, nombre: "solo" }], tareas: [{ id: 1, proyectoId: null, titulo: "x" }] };
     expect(tareasPorProyecto(db)).toEqual([{ nombre: "solo", total: 0 }]);

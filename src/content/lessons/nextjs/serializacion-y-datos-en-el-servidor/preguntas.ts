@@ -203,7 +203,7 @@ await paralelo();
     concepts: ["next.data-fetching"],
     difficulty: "trampa",
     prompt:
-      "`Cabecera` y `Pie` (dos Server Components de la misma página) hacen cada uno `await fetch(\"http://localhost:4010/usuario\")`. Visitas la página dos veces (dos peticiones HTTP distintas, sin `\"use cache\"` ni revalidación). ¿Cuántas peticiones recibe la API en total?",
+      "`Cabecera` y `Pie` (dos Server Components de la misma página, dentro de un `<Suspense>`) hacen cada uno `await fetch(\"http://localhost:4010/usuario\")`. Visitas la página dos veces (dos peticiones HTTP distintas, sin `\"use cache\"` ni revalidación). ¿Cuántas peticiones recibe la API en total?",
     options: opts(
       "Dos: una por render; dentro de un render las peticiones `fetch` idénticas se memoizan, pero la memoización no sobrevive al render",
       "Cuatro: cada componente hace la suya en cada visita",

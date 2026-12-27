@@ -319,7 +319,7 @@ const paramsTipos: ExerciseDef = {
 - Los segmentos estáticos no añaden nada; una ruta sin dinámicos da \`{}\`.
 - Varios segmentos dinámicos se combinan en **un único** objeto plano.
 
-Hazlo con tipos de plantilla (template literal types) e \`infer\`: nada de \`any\`, \`unknown\`, \`Record\` ni \`object\` (el test rechaza el texto \`any\`).
+Hazlo con tipos de plantilla (template literal types) e \`infer\`: sin \`any\` (el test rechaza ese texto, incluso en comentarios).
 
 Simplificación declarada: es una versión propia y reducida; Next genera sus tipos reales con \`next dev\`, \`next build\` o \`next typegen\`. El compilador de TypeScript sí es el real.
 

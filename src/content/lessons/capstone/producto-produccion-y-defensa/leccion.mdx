@@ -69,7 +69,7 @@ tiempo. Shape Up habla de equipos y de ciclos de seis semanas; usarlo en un proy
 ### Primero el problema
 
 Antes de recortar hay que saber contra qué se recorta. El mismo libro recomienda, junto al apetito,
-"reducir la comprensión del problema": pasar de "¿qué podríamos construir?" a "¿qué es lo que
+acotar la comprensión del problema (en el libro, *narrow down the problem*): pasar de "¿qué podríamos construir?" a "¿qué es lo que
 realmente va mal?". Su ejemplo es un calendario: la necesidad real era "ver los huecos libres", no
 "hacer todo lo que hace un calendario".
 
@@ -151,9 +151,11 @@ una columna de una hoja de cálculo.
 
 <Profundiza titulo="¿Y si a mitad del plazo no llegas?">
 
-Shape Up propone un "interruptor" (*circuit breaker*): un proyecto que no se entrega dentro de su ciclo
-se cancela por defecto en lugar de prorrogarse automáticamente. La razón que da es que un plazo que se
-puede mover siempre deja de ser un límite. Para un capstone personal te propongo una versión suave
+Shape Up propone un "interruptor" (*circuit breaker*, capítulo 8 del libro): un proyecto que no se
+entrega dentro de su ciclo no recibe una prórroga por defecto. El libro da tres razones: evita que un
+proyecto se descontrole y consuma varias veces el tiempo que valía, indica que algo falló al definirlo
+(en vez de invertir más en un mal enfoque, se replantea el problema) y hace que el equipo asuma las
+decisiones de recorte. Para un capstone personal te propongo una versión suave
 (criterio propio): fija **antes de empezar** un punto de control a mitad del plazo, y decide ya qué
 saldrá del alcance si ese día no estás en la mitad del camino. Decidirlo con la cabeza fría es más
 fácil que hacerlo con prisa.
@@ -173,7 +175,7 @@ tests, accesibilidad, performance, seguridad y observabilidad. Para cada una te 
 
 Lo que ya aprendiste (estrategia de tests, Testing Library, MSW y E2E con Playwright) se resume en una
 decisión de capstone: **el flujo principal tiene un test de extremo a extremo** que pasa en CI, y la
-lógica con reglas (cálculos, validaciones, la compuerta de herramientas de la lección anterior) tiene
+lógica con reglas (cálculos, validaciones, la compuerta de herramientas de la lección de [seguridad con LLMs](/modulos/ia-y-agentes/seguridad-con-llms-y-evals)) tiene
 tests unitarios. Repasa [estrategia de tests](/modulos/testing/estrategia-y-tests-unitarios),
 [E2E con Playwright](/modulos/testing/msw-y-e2e-con-playwright) y
 [CI con GitHub Actions](/modulos/tooling-profesional/ci-con-github-actions): si los tests solo
@@ -238,7 +240,7 @@ roto y configuración de seguridad incorrecta, y sigue con fallos en la cadena d
 software, fallos criptográficos, inyección, diseño inseguro, fallos de autenticación, fallos de
 integridad de software o datos, fallos de registro y alertas, y mal manejo de condiciones
 excepcionales. Si tu capstone tiene una feature de IA, súmale la lista de OWASP para aplicaciones con
-LLM de la [lección anterior](/modulos/ia-y-agentes/seguridad-con-llms-y-evals).
+LLM de la lección de [seguridad con LLMs](/modulos/ia-y-agentes/seguridad-con-llms-y-evals).
 
 La tercera es una prueba muy simple para la configuración, de *The Twelve-Factor App*: la
 configuración se guarda en variables de entorno, y está bien separada del código si podrías publicar el
@@ -257,7 +259,7 @@ demanda recibe el sistema), errores (la tasa de peticiones que fallan) y saturac
 el servicio). El mismo capítulo insiste en separar el **qué** (el síntoma) del **porqué** (la causa), y
 en que cada aviso debe ser accionable.
 
-Si tu capstone llama a un modelo, añade lo que viste en la lección anterior: una traza por llamada con
+Si tu capstone llama a un modelo, añade lo que viste en la lección de seguridad con LLMs y evals: una traza por llamada con
 modelo, tokens, tiempo y estado, **sin guardar contenido sensible de más**.
 
 <Pregunta id="capstone-alerta-que-merece-una-pagina" />
@@ -265,7 +267,7 @@ modelo, tokens, tiempo y estado, **sin guardar contenido sensible de más**.
 ### Otras comprobaciones de Next.js que cuestan poco
 
 La misma lista de producción incluye cosas baratas que se olvidan: páginas de error y 404 globales y
-accesibles (`global-error.tsx`, `global-not-found.tsx`), la API de metadatos para títulos y
+accesibles (`global-error.tsx` y `global-not-found.tsx`, esta última marcada como experimental en la documentación de esta versión), la API de metadatos para títulos y
 descripciones, `next/image` y `next/font` para evitar saltos de maquetación, y `<Suspense>` alrededor
 de lo que lee datos del request para que el resto de la ruta pueda prerenderizarse. Son *warnings*
 típicos: mejoran, pero no los trates como bloqueantes sin pensarlo.

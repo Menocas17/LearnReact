@@ -63,7 +63,7 @@ const mensaje = (n) => "Tienes " + n + " mensaje" + (n !== 1 ? "s" : "");
     ),
     correct: "c",
     explanation:
-      "Un traductor necesita la frase entera, con un marcador para el número, porque el orden de las palabras y las formas del plural cambian entre idiomas (el ruso tiene `one`, `few`, `many` y `other`, y un ternario de dos casos no lo representa). El cambio de `!== 1` a `> 1` ni siquiera arregla el español del cero («0 mensajes»), y el rendimiento es irrelevante aquí.",
+      "Un traductor necesita la frase entera, con un marcador para el número, porque el orden de las palabras y las formas del plural cambian entre idiomas (el ruso tiene `one`, `few`, `many` y `other`, y un ternario de dos casos no lo representa). El cambio de `!== 1` a `> 1` incluso empeora el español, porque el cero pasaría a «0 mensaje», y el rendimiento es irrelevante aquí.",
   },
   {
     id: "i18n-lang-no-soportado-404",
@@ -181,7 +181,7 @@ console.log(dentro(10).join(","), "|", dentro(30).join(","));
     ),
     correct: "b",
     explanation:
-      "Un kill switch es un flag operativo: pensado para que quien opera el sistema pueda desactivar una funcionalidad en producción de inmediato (Martin Fowler los describe así, como una especie de interruptor manual). Eso exige que su valor se consulte en tiempo de ejecución y no esté horneado en el build. Que lo decida el navegador, que se borre al activarse o que se apague gradualmente son lo contrario de lo que se necesita en una incidencia.",
+      "Un kill switch es un flag operativo: pensado para que quien opera el sistema pueda desactivar una funcionalidad en producción de inmediato (Martin Fowler los incluye entre los *ops toggles* y los describe como una forma de que quien opera producción degrade con elegancia funciones no vitales). Eso exige que su valor se consulte en tiempo de ejecución y no esté horneado en el build. Que lo decida el navegador, que se borre al activarse o que se apague gradualmente son lo contrario de lo que se necesita en una incidencia.",
   },
   {
     id: "flags-limpieza",
@@ -198,7 +198,7 @@ console.log(dentro(10).join(","), "|", dentro(30).join(","));
     ),
     correct: "d",
     explanation:
-      "Los flags de lanzamiento son transitorios: según Martin Fowler, cada flag es inventario con coste (más caminos de código y más pruebas), y por eso conviene crear la tarea de retirada al crearlo, ponerle fecha de caducidad y mantener baja la cantidad. Los flags operativos de larga vida (kill switches) son otra categoría y deben tener un dueño, pero no todos los flags lo son.",
+      "Los flags de lanzamiento son transitorios: Martin Fowler propone ver cada flag como inventario con coste de mantenimiento y cita prácticas de equipos: crear la tarea de retirada cuando se introduce el flag de lanzamiento, ponerle fecha de caducidad y limitar cuántos flags puede haber a la vez. Los flags operativos de larga vida (kill switches) son otra categoría y deben tener un dueño, pero no todos los flags lo son.",
   },
   {
     id: "flags-precedencia-reglas",

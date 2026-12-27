@@ -308,6 +308,7 @@ describe("compatibilidad", () => {
       bloqueadas: ["proxy", "server-actions"],
     });
     expect(compatibilidad("export", ["cookies"])).toEqual({ veredicto: "incompatible", bloqueadas: ["cookies"] });
+    expect(compatibilidad("export", ["server-actions", "proxy"]).bloqueadas).toEqual(["server-actions", "proxy"]);
     expect(compatibilidad("export", ["rutas-dinamicas-sin-params", "imagenes-por-defecto", "isr", "route-handlers-con-request"]).bloqueadas).toHaveLength(4);
   });
 

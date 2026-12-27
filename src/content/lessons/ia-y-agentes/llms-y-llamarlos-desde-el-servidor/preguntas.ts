@@ -133,7 +133,7 @@ console.log(generar(10).stopReason);
     ),
     correct: "a",
     explanation:
-      "La doc de reducción de alucinaciones recomienda: dejar que Claude diga «no lo sé», anclar las respuestas en citas literales de los documentos que le das, verificar con citas (retirar lo que no tenga respaldo) y restringirlo a la información proporcionada. Aun así avisa de que estas técnicas reducen las alucinaciones, no las eliminan: hay que validar la información crítica. La temperatura 0 tampoco garantiza nada: el glosario aclara que ni siquiera hace la salida totalmente determinista.",
+      "La doc de reducción de alucinaciones recomienda, entre otras cosas: dejar que Claude diga «no lo sé», anclar las respuestas en citas literales de los documentos que le das, verificar con citas (retirar lo que no tenga respaldo) y restringirlo a la información proporcionada. Aun así avisa de que estas técnicas reducen las alucinaciones, no las eliminan: hay que validar la información crítica. La temperatura 0 tampoco garantiza nada: el glosario aclara que ni siquiera hace la salida totalmente determinista.",
   },
   {
     id: "ai-arq-public-key-nextjs",
@@ -239,6 +239,6 @@ console.log(alNavegador.filter((nombre) => /KEY/.test(nombre)).join(","));
     ),
     correct: "b",
     explanation:
-      "Ocultar la clave no protege el endpoint: tu servidor actúa como un proxy gratuito hacia un servicio de pago. La defensa son los controles que ya conoces del backend más tres propios de los LLM: comprobar quién llama (`getCurrentUser()`), limitar peticiones por usuario, validar y acotar la entrada (número de mensajes y longitud) y decidir en el servidor el modelo y `max_tokens`, ignorando lo que mande el cliente. Una URL no enlazada sigue siendo accesible, y CORS es un control del navegador que no impide llamadas desde otros clientes.",
+      "Ocultar la clave no protege el endpoint: tu servidor actúa como un proxy gratuito hacia un servicio de pago. La defensa son los controles de backend que ya conoces (comprobar quién llama con `getCurrentUser()`, limitar peticiones por usuario, validar y acotar la entrada: número de mensajes y longitud) más uno propio de los LLM: decidir en el servidor el modelo y `max_tokens`, ignorando lo que mande el cliente. Una URL no enlazada sigue siendo accesible, y CORS es un control del navegador que no impide llamadas desde otros clientes.",
   },
 ];

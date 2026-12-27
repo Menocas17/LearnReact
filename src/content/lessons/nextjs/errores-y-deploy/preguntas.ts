@@ -186,7 +186,7 @@ export function Exportar() {
     ),
     correct: "a",
     explanation:
-      "La guía de manejo de errores separa los errores esperados (validación de formularios, peticiones fallidas) de las excepciones inesperadas. Para los primeros: \"evita `try`/`catch` y lanzar errores; modela los errores esperados como valores de retorno\" y muéstralos con `useActionState`. Las excepciones (bugs) sí se lanzan y las recoge un error boundary. `notFound()` es para recursos que no existen, no para entradas inválidas.",
+      "La guía de manejo de errores separa los errores esperados (validación de formularios, peticiones fallidas) de las excepciones inesperadas. Para los primeros, la guía dice que evites `try`/`catch` y lanzar errores, y que modeles los errores esperados como valores de retorno, y se muestran con `useActionState`. Las excepciones (bugs) sí se lanzan y las recoge un error boundary. `notFound()` es para recursos que no existen, no para entradas inválidas.",
   },
   {
     id: "next-errores-status-streaming",
@@ -287,6 +287,6 @@ console.log(ejecutar(paquete, { NEXT_PUBLIC_API: "https://prod.example", API_KEY
     ),
     correct: "d",
     explanation:
-      "La documentación de Vercel sobre variables de entorno dice: \"después de cambiar una variable, vuelve a desplegar el proyecto en el entorno afectado. Los despliegues existentes mantienen sus valores originales, incluso cuando una función lee la variable en tiempo de ejecución\". Además, las variables se asocian a entornos (Production, Preview, Development y entornos personalizados). Consulta siempre esa página: son ajustes de plataforma que pueden evolucionar.",
+      "La documentación de Vercel sobre variables de entorno dice, en resumen (paráfrasis): tras cambiar una variable hay que volver a desplegar el proyecto en el entorno afectado, y los despliegues existentes mantienen sus valores originales, incluso cuando una función lee la variable en tiempo de ejecución. Además, las variables se asocian a entornos (Production, Preview, Development y entornos personalizados). Consulta siempre esa página: son ajustes de plataforma que pueden evolucionar.",
   },
 ];

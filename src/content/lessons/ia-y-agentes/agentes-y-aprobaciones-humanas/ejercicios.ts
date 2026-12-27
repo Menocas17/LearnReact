@@ -5,7 +5,7 @@ const bucleConPresupuesto: ExerciseDef = {
   title: "El bucle agéntico con presupuesto",
   concepts: ["ai.agentes"],
   instructions:
-    "Implementa runAgent(model, tools, prompt, { maxSteps = 10, maxTokens = Infinity, signal } = {}). Es una simplificación del bucle de un agente con un modelo simulado propio (sin red ni SDK): `model(messages)` devuelve una promesa de { text?, toolCalls?, tokens? }, donde toolCalls es un array de { id, name, input } y tokens es el gasto de esa llamada (0 si falta). `tools` es un objeto nombre -> función asíncrona (input) => resultado. Empieza con messages = [{ role: 'user', content: prompt }]. En cada vuelta: (1) si signal?.aborted, devuelve estado 'aborted' sin llamar al modelo; (2) llama al modelo, suma 1 a steps y los tokens a tokens, y añade { role: 'assistant', text: text ?? '', toolCalls: toolCalls ?? [] }; (3) si no hay llamadas a herramientas, devuelve 'finished' (aunque ya hayas superado un límite); (4) si steps >= maxSteps devuelve 'max-steps' y si tokens >= maxTokens devuelve 'max-tokens', en ese orden y SIN ejecutar las herramientas de esa respuesta; (5) si no, ejecuta cada llamada en orden y añade { role: 'tool', toolCallId, output } (o { role: 'tool', toolCallId, error: mensaje } si la herramienta lanza o no existe: 'Herramienta desconocida: <nombre>') y vuelve al principio. Devuelve siempre { status, steps, tokens, messages, text }, donde text es el texto de la última respuesta del modelo.",
+    "Implementa runAgent(model, tools, prompt, { maxSteps = 10, maxTokens = Infinity, signal } = {}). Es una simplificación del bucle de un agente con un modelo simulado propio (sin red ni SDK): `model(messages)` devuelve una promesa de { text?, toolCalls?, tokens? }, donde toolCalls es un array de { id, name, input } y tokens es el gasto de esa llamada (0 si falta). `tools` es un objeto nombre -> función asíncrona (input) => resultado. Empieza con messages = [{ role: 'user', content: prompt }]. En cada vuelta: (1) si signal?.aborted, devuelve estado 'aborted' sin llamar al modelo; (2) llama al modelo, suma 1 a steps y los tokens a tokens, y añade { role: 'assistant', text: text ?? '', toolCalls: toolCalls ?? [] }; (3) si no hay llamadas a herramientas, devuelve 'finished' (aunque ya hayas superado un límite); (4) si steps >= maxSteps devuelve 'max-steps' y si tokens >= maxTokens devuelve 'max-tokens', en ese orden y SIN ejecutar las herramientas de esa respuesta; (5) si no, ejecuta cada llamada en orden y añade { role: 'tool', toolCallId, output } (o { role: 'tool', toolCallId, error: mensaje } si la herramienta lanza o no existe como propiedad propia de `tools`, así que 'constructor' tampoco cuenta: 'Herramienta desconocida: <nombre>') y vuelve al principio. Devuelve siempre { status, steps, tokens, messages, text }, donde text es el texto de la última respuesta del modelo.",
   starter: {
     "/agent.js": `export async function runAgent(model, tools, prompt, { maxSteps = 10, maxTokens = Infinity, signal } = {}) {
   const messages = [{ role: "user", content: prompt }];
@@ -71,6 +71,12 @@ describe("runAgent", () => {
     expect(r).toMatchObject({ status: "max-tokens", steps: 3, tokens: 120 });
   });
 
+  test("el presupuesto se alcanza al igualarlo, no solo al superarlo", async () => {
+    const { model } = scripted([busca]);
+    const r = await runAgent(model, { buscar: async () => 1 }, "x", { maxSteps: 50, maxTokens: 80 });
+    expect(r).toMatchObject({ status: "max-tokens", steps: 2, tokens: 80 });
+  });
+
   test("si ambos límites se cumplen a la vez gana max-steps", async () => {
     const { model } = scripted([busca]);
     const r = await runAgent(model, { buscar: async () => 1 }, "x", { maxSteps: 2, maxTokens: 80 });
@@ -97,6 +103,19 @@ describe("runAgent", () => {
     expect(r.status).toBe("finished");
     expect(r.messages[2]).toEqual({ role: "tool", toolCallId: "a", error: "no hay permiso" });
     expect(r.messages[3]).toEqual({ role: "tool", toolCallId: "b", error: "Herramienta desconocida: nope" });
+  });
+
+  test("un nombre heredado de Object ('constructor') no es una herramienta", async () => {
+    const { model } = scripted([
+      { toolCalls: [call("a", "constructor")], tokens: 1 },
+      { text: "fin", tokens: 1 },
+    ]);
+    const r = await runAgent(model, {}, "x");
+    expect(r.messages[2]).toEqual({
+      role: "tool",
+      toolCallId: "a",
+      error: "Herramienta desconocida: constructor",
+    });
   });
 
   test("abortar antes de empezar no llama al modelo", async () => {
@@ -127,7 +146,7 @@ describe("runAgent", () => {
   },
   solution: {
     "/agent.js": `async function runOne(tools, call) {
-  const tool = tools[call.name];
+  const tool = Object.hasOwn(tools, call.name) ? tools[call.name] : undefined;
   if (typeof tool !== "function") {
     return { role: "tool", toolCallId: call.id, error: "Herramienta desconocida: " + call.name };
   }
@@ -455,7 +474,7 @@ const puertaDeAprobacion: ExerciseDef = {
   language: "ts",
   concepts: ["ai.human-in-the-loop"],
   instructions:
-    "El historial de la conversación lo manda el cliente en cada petición, así que una aprobación solo vale si el servidor puede reconocerla como suya. Implementa createApprovalGate({ secret, sign, policy }) con dos métodos. `policy(call)` devuelve 'auto', 'user-approval' o 'denied'; `sign(secret, payload)` devuelve una firma como string (en la vida real sería un HMAC; aquí la inyecta el test: simplificación). El payload de una llamada es [toolCallId, toolName, stable(input)].join('|'), donde stable serializa el input con las claves de los objetos ordenadas (a nivel profundo). request(call): con 'auto' devuelve { type: 'auto' }; con 'denied', { type: 'denied' }; con 'user-approval', { type: 'user-approval', approvalId: 'ap-' + toolCallId, signature: sign(secret, payload) }. verify(call, response?) devuelve { ok: true } o { ok: false, reason }: con política 'auto' siempre ok; con 'denied' falla con 'policy-denied' aunque la respuesta venga aprobada y firmada; con 'user-approval' falla con 'not-approved' si no hay respuesta o response.approved no es true, con 'missing-signature' si no trae firma y con 'invalid-signature' si la firma no coincide con la que sign(secret, payload) calcula ahora para ESA llamada (mismo id, mismo nombre y mismo input). La política se evalúa de nuevo en verify con la llamada que llega, no con lo que diga el cliente.",
+    "El historial de la conversación lo manda el cliente en cada petición, así que una aprobación solo vale si el servidor puede reconocerla como suya. Implementa createApprovalGate({ secret, sign, policy }) con dos métodos. `policy(call)` devuelve 'auto', 'user-approval' o 'denied'; `sign(secret, payload)` devuelve una firma como string (en la vida real sería un HMAC y la comparación de firmas se haría en tiempo constante, por ejemplo con `crypto.timingSafeEqual`; aquí la inyecta el test y se compara con `!==`: simplificación). El payload de una llamada es [toolCallId, toolName, stable(input)].join('|'), donde stable serializa el input con las claves de los objetos ordenadas (a nivel profundo). request(call): con 'auto' devuelve { type: 'auto' }; con 'denied', { type: 'denied' }; con 'user-approval', { type: 'user-approval', approvalId: 'ap-' + toolCallId, signature: sign(secret, payload) }. verify(call, response?) devuelve { ok: true } o { ok: false, reason }: con política 'auto' siempre ok; con 'denied' falla con 'policy-denied' aunque la respuesta venga aprobada y firmada; con 'user-approval' falla con 'not-approved' si no hay respuesta o response.approved no es true, con 'missing-signature' si no trae firma y con 'invalid-signature' si la firma no coincide con la que sign(secret, payload) calcula ahora para ESA llamada (mismo id, mismo nombre y mismo input). La política se evalúa de nuevo en verify con la llamada que llega, no con lo que diga el cliente.",
   starter: {
     "/gate.ts": `export type Call = { toolCallId: string; toolName: string; input: unknown };
 export type Policy = "auto" | "user-approval" | "denied";

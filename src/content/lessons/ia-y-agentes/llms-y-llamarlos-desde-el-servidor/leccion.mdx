@@ -147,9 +147,8 @@ La doc de Claude sobre reducción de alucinaciones recomienda estrategias básic
 - **Permitir que diga «no lo sé»**, explícitamente.
 - **Fundamentar en citas literales** cuando hay documentos largos: pedirle primero que extraiga citas palabra por palabra y que base su respuesta en ellas.
 - **Verificar con citas**: que cada afirmación vaya acompañada de la cita que la respalda y que **retire** las que no encuentre.
-- **Restringirlo** a la información que le das, no a su conocimiento general.
 
-Y técnicas avanzadas como ejecutar la misma petición varias veces y comparar las salidas (las incoherencias pueden delatar alucinaciones). Todas vienen con una advertencia que conviene leer dos veces: reducen significativamente las alucinaciones, **no las eliminan**; hay que validar la información crítica. Y no esperes ayuda de la temperatura: el glosario aclara que con temperatura 0 los resultados siguen sin ser totalmente deterministas.
+Y técnicas avanzadas: ejecutar la misma petición varias veces y comparar las salidas (las incoherencias pueden delatar alucinaciones), pedirle que verifique o amplíe sus propias respuestas en una segunda petición, y **restringirlo** a la información que le das, no a su conocimiento general. Todas vienen con una advertencia que conviene leer dos veces: reducen significativamente las alucinaciones, **no las eliminan**; hay que validar la información crítica. Y no esperes ayuda de la temperatura: el glosario aclara que con temperatura 0 los resultados siguen sin ser totalmente deterministas.
 
 <Pregunta id="ai-llm-alucinacion-tecnica" />
 
@@ -264,7 +263,7 @@ Cuarta pregunta del ticket: ¿cómo evitas que cualquiera gaste tu dinero? Con l
 
 **Los del proveedor.** La doc de límites de ritmo explica que se miden en peticiones por minuto (RPM), tokens de entrada por minuto (ITPM) y tokens de salida por minuto (OTPM), y que se superan con un 429 que describe cuál se excedió, normalmente con la cabecera `retry-after`. Los límites se organizan en niveles (*tiers*) que suben con el uso, y cada nivel tiene además un **tope de gasto mensual**. Las cabeceras `anthropic-ratelimit-*` te dicen cuánto te queda. Los números concretos están en la doc y cambian: no los copies a tu código.
 
-Los errores siguen un formato predecible: 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 500 `api_error`, 504 `timeout_error` y 529 `overloaded_error`. El cuerpo es JSON con un objeto `error` con `type` y `message`, y un `request_id`. Un 529 puede aparecer cuando hay mucho tráfico en toda la plataforma; reintentar tiene sentido. Un 401 no se arregla reintentando.
+Los errores siguen un formato predecible (esta es la lista de la doc en esta revisión): 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 409 `conflict_error`, 413 `request_too_large`, 429 `rate_limit_error`, 500 `api_error`, 504 `timeout_error` y 529 `overloaded_error`. El cuerpo es JSON con un objeto `error` con `type` y `message`, y un `request_id`. Un 529 puede aparecer cuando hay mucho tráfico en toda la plataforma; reintentar tiene sentido. Un 401 no se arregla reintentando.
 
 <Pregunta id="ai-arq-reintentos-sdk" />
 

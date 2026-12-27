@@ -70,7 +70,7 @@ console.log(ejecutar(guion, 4));
     ),
     correct: "b",
     explanation:
-      "La doc de permisos es explícita: las entradas de `allowedTools` se añaden a las reglas allow y «cualquier otra herramienta que no esté en la lista sigue disponible para Claude»; una llamada que necesite aprobación cae al modo de permisos. En el modo `default` sin callback, esa llamada se deniega, así que en la práctica Bash no se ejecuta, pero no por lo que dice tu compañero, y con `bypassPermissions` sí se aprobaría. Para que la herramienta ni exista para el modelo, usa `tools: [...]` (solo esas integradas) o el nombre a secas en `disallowedTools`.",
+      "La doc de permisos es explícita: las entradas de `allowedTools` se añaden a las reglas allow y «cualquier otra herramienta que no esté en la lista sigue disponible para Claude»; una llamada que necesite aprobación cae al modo de permisos. Bash no queda bloqueado por estar fuera de la lista: según el modo, una llamada que necesite aprobación se pregunta (o va a `canUseTool`) o se deniega, y con `bypassPermissions` sí se aprobaría. Para que la herramienta ni exista para el modelo, usa `tools: [...]` (solo esas integradas) o el nombre a secas en `disallowedTools`.",
   },
   {
     id: "sdk-hooks-prioridad",

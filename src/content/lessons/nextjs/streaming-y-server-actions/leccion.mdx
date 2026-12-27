@@ -213,7 +213,7 @@ En la imagen del restaurante: el menú solo se reparte a clientes sentados, pero
 
 Next añade protecciones de framework, que conviene conocer y no sobrevalorar:
 
-- **Comprobación CSRF.** Compara el `Origin` de la petición con el `Host` (o `X-Forwarded-Host`) y rechaza si no coinciden. Detrás de proxies o CDN se configura `serverActions.allowedOrigins`. En mi prueba, un POST con `Origin` ajeno fue rechazado con `Invalid Server Actions request`.
+- **Comprobación CSRF.** Compara el `Origin` de la petición con el `Host` (o `X-Forwarded-Host`) y rechaza si no coinciden; según la referencia de `serverActions`, una petición **sin** cabecera `Origin` se deja pasar con una advertencia, así que un `curl` normal no se detiene aquí. Detrás de proxies o CDN se configura `serverActions.allowedOrigins`. En mi prueba, un POST con `Origin` ajeno fue rechazado con `Invalid Server Actions request`.
 - **Límite de cuerpo** de 1 MB por defecto (`serverActions.bodySizeLimit`).
 - **IDs de acción cifrados** y eliminación de acciones no usadas de los bundles del cliente.
 - **Cifrado de las variables capturadas** por una acción en línea (closure). En despliegues con varias instancias se fija una clave estable en `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`.

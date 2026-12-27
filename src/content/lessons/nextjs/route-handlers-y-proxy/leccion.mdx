@@ -276,7 +276,7 @@ export const config = { matcher: ["/api/eco"] };
 <Respuesta>
 
 Lo ejecuté en un build de Next.js 16.4.6: el handler leyó `x-req: desde-proxy` (el valor del proxy **sustituye**
-al del cliente) y el cliente recibió `x-res: para-el-cliente` pero **no** `x-req`. Fíjate en la lección de
+al del cliente) y el cliente recibió `x-res: para-el-cliente`. (`x-req` también aparece en la respuesta, pero solo porque este handler la devuelve a propósito; el proxy no la añade a la respuesta.) Fíjate en la lección de
 seguridad escondida: una cabecera interna como `x-req` solo es de fiar si el proxy se ejecuta *siempre* en
 esa ruta. Si el matcher no la cubriera, el valor falso del cliente llegaría intacto al handler.
 

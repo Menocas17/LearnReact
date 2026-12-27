@@ -191,7 +191,7 @@ React hace esto por ti: las expresiones `{valor}` en hijos y atributos se escapa
 con `react-dom/server` (React 19.3): `<p>{"<img src=x onerror=\"alert(1)\">"}</p>` genera
 `&lt;img src=x onerror=&quot;alert(1)&quot;&gt;`, y un `value` o un `alt` con comillas sale con
 `&quot;`. La excepción que la documentación de React marca con letras grandes es
-`dangerouslySetInnerHTML`: "si el HTML no es de confianza, introduces una vulnerabilidad XSS". Genera el
+`dangerouslySetInnerHTML`: (paráfrasis de su advertencia: si el HTML no es de confianza, por ejemplo porque se basa en datos de usuario, se corre el riesgo de introducir una vulnerabilidad XSS). Genera el
 HTML tal cual (`<p><img src=x onerror="alert(1)"></p>` en la prueba).
 
 Qué hacer cuando de verdad necesitas HTML de usuarios (Markdown, texto enriquecido): **sanear** con una
@@ -245,7 +245,7 @@ mismo origen, no un sistema de control de acceso del servidor.
 
 - Una petición **simple** (GET/HEAD/POST con cabeceras seguras y `Content-Type` de formulario) se envía
   igualmente; el servidor tiene que optar por dejar al script leer la respuesta con
-  `Access-Control-Allow-Origin`. MDN lo dice: quien escribe un servidor "ya debe estar protegiéndose" de CSRF.
+  `Access-Control-Allow-Origin`. MDN lo explica así (paráfrasis): como un `<form>` ya podía enviar peticiones simples a cualquier origen antes de que existieran `fetch` y `XMLHttpRequest`, quien escribe un servidor ya debe protegerse de CSRF.
 - Las **no simples** (por ejemplo `Content-Type: application/json`, o `PUT`/`DELETE`) llevan antes un
   **preflight** `OPTIONS` con `Access-Control-Request-Method/Headers`; solo si el servidor lo aprueba (con
   `Allow-Methods`, `Allow-Headers`, y opcionalmente `Max-Age` para cachearlo) se envía la petición real.

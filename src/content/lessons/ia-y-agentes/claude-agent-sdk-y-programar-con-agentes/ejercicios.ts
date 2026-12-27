@@ -7,7 +7,7 @@ const permisos: ExerciseDef = {
   language: "ts",
   concepts: ["ai.agent-sdk"],
   instructions:
-    "Simplificación: modela el orden de evaluación que documenta el Agent SDK, no el SDK real. En /permisos.ts implementa evaluarPermiso(llamada, config) → { permitida: boolean, paso }. `llamada` es { tool: string; arg?: string }. Se asume que toda llamada necesita aprobación (no se modelan las lecturas que no la necesitan). Una regla (en denyRules, askRules o allowRules) coincide si es el nombre de la herramienta a secas (`Bash` coincide con cualquier llamada a Bash) o tiene la forma `Tool(prefijo*)` y la llamada es de esa herramienta con un `arg` que empieza por el prefijo (`Bash(rm *)` coincide con `rm -rf build`). Pasos, en este orden. (1) Hooks: cada hook devuelve 'allow', 'deny' o undefined; si alguno devuelve 'deny' → denegada, paso 'hook'. Un 'allow' NO se salta los pasos 2 y 3: solo se recuerda. (2) Una regla deny que coincida → denegada, paso 'deny', aunque el modo sea bypassPermissions o un hook haya dicho allow. (3) Una regla ask que coincida → se pregunta a canUseTool, paso 'canUseTool', incluso en bypassPermissions. (4) Modo: 'bypassPermissions' → permitida, paso 'modo'; 'acceptEdits' → permitida, paso 'modo', si la herramienta es Edit, Write o NotebookEdit. (5) Si algún hook dijo 'allow', o una regla allow coincide → permitida, paso 'hook' o 'allow' respectivamente (si se cumplen las dos, 'hook'). (6) Si nada lo resolvió: en modo 'dontAsk' → denegada, paso 'dontAsk' y NO se llama a canUseTool; en otro modo se pregunta a canUseTool (paso 'canUseTool'); si no hay canUseTool, denegada con paso 'canUseTool'. canUseTool(llamada) devuelve true o false y solo se invoca cuando el paso lo indica.",
+    "Simplificación: modela el orden de evaluación que documenta el Agent SDK, no el SDK real. En /permisos.ts implementa evaluarPermiso(llamada, config) → { permitida: boolean, paso }. `llamada` es { tool: string; arg?: string }. Se asume que toda llamada necesita aprobación (no se modelan las lecturas que no la necesitan). Una regla (en denyRules, askRules o allowRules) coincide si es el nombre de la herramienta a secas (`Bash` coincide con cualquier llamada a Bash) o tiene la forma `Tool(prefijo*)` y la llamada es de esa herramienta con un `arg` que empieza por el prefijo (`Bash(rm *)` coincide con `rm -rf build`). Pasos, en este orden. (1) Hooks: cada hook devuelve 'allow', 'deny' o undefined; si alguno devuelve 'deny' → denegada, paso 'hook'. Un 'allow' NO se salta los pasos 2 y 3: solo se recuerda. (2) Una regla deny que coincida → denegada, paso 'deny', aunque el modo sea bypassPermissions o un hook haya dicho allow. (3) Una regla ask que coincida → se pregunta a canUseTool, paso 'canUseTool', incluso en bypassPermissions; pero en 'dontAsk' nunca se pregunta: denegada, paso 'dontAsk'. (4) Modo: 'bypassPermissions' → permitida, paso 'modo'; 'acceptEdits' → permitida, paso 'modo', si la herramienta es Edit, Write o NotebookEdit. (5) Si algún hook dijo 'allow', o una regla allow coincide → permitida, paso 'hook' o 'allow' respectivamente (si se cumplen las dos, 'hook'). (6) Si nada lo resolvió: en modo 'dontAsk' → denegada, paso 'dontAsk' y NO se llama a canUseTool; en otro modo se pregunta a canUseTool (paso 'canUseTool'); si no hay canUseTool, denegada con paso 'canUseTool'. canUseTool(llamada) devuelve true o false y solo se invoca cuando el paso lo indica.",
   starter: {
     "/permisos.ts": `export type Llamada = { tool: string; arg?: string };
 export type Modo = "default" | "acceptEdits" | "dontAsk" | "bypassPermissions";
@@ -83,6 +83,13 @@ describe("modos", () => {
     expect(evaluarPermiso({ tool: "Write", arg: "x" }, cfg)).toEqual({ permitida: true, paso: "canUseTool" });
     expect(preguntas).toBe(1);
   });
+  test("en dontAsk, una regla ask se deniega sin llamar a canUseTool", () => {
+    let preguntas = 0;
+    const cfg: Config = { modo: "dontAsk", askRules: ["Bash"], canUseTool: () => (preguntas++, true) };
+    expect(evaluarPermiso({ tool: "Bash", arg: "ls" }, cfg)).toEqual({ permitida: false, paso: "dontAsk" });
+    expect(preguntas).toBe(0);
+  });
+
   test("acceptEdits aprueba ediciones de archivos pero no Bash", () => {
     const cfg: Config = { modo: "acceptEdits", canUseTool: () => false };
     expect(evaluarPermiso({ tool: "Edit", arg: "a.ts" }, cfg)).toEqual({ permitida: true, paso: "modo" });
@@ -143,7 +150,9 @@ export function evaluarPermiso(llamada: Llamada, config: Config): { permitida: b
     permitida: config.canUseTool ? config.canUseTool(llamada) : false,
     paso: "canUseTool",
   });
-  if ((config.askRules ?? []).some((r) => coincide(r, llamada))) return preguntar();
+  if ((config.askRules ?? []).some((r) => coincide(r, llamada))) {
+    return config.modo === "dontAsk" ? { permitida: false, paso: "dontAsk" } : preguntar();
+  }
   if (config.modo === "bypassPermissions") return { permitida: true, paso: "modo" };
   if (config.modo === "acceptEdits" && EDICIONES.includes(llamada.tool)) return { permitida: true, paso: "modo" };
   if (decisiones.includes("allow")) return { permitida: true, paso: "hook" };
@@ -166,7 +175,7 @@ const bucle: ExerciseDef = {
   language: "ts",
   concepts: ["ai.agent-sdk"],
   instructions:
-    "Simplificación: el modelo es una función que tú pasas (ningún modelo real), y el bucle copia el que describe la documentación del Agent SDK. En /agente.ts implementa ejecutarAgente(modelo, herramientas, prompt, { maxTurns, maxBudgetUsd }). `modelo(historial)` devuelve { texto?, llamadas?, costoUsd }; cada llamada es { id, nombre, args }. El historial es una lista de entradas { tipo: 'usuario', texto }, { tipo: 'asistente', texto?, llamadas? } y { tipo: 'resultado', id, contenido, isError }. Bucle: (1) el historial empieza con la entrada del usuario. (2) Si ya se han hecho `maxTurns` turnos (un turno = una respuesta del modelo) y hace falta otro, termina con subtype 'error_max_turns'. (3) Llama al modelo, cuenta el turno, suma costoUsd y añade su respuesta al historial. (4) Si maxBudgetUsd está definido y el gasto total es >= maxBudgetUsd, termina con 'error_max_budget_usd' (la respuesta que llega al tope cuenta, pero no se ejecutan sus llamadas). (5) Si la respuesta no tiene llamadas, termina con 'success' y result = su texto (o '' si no hay). (6) Si tiene llamadas, ejecuta cada una en orden: si la herramienta no existe o lanza un Error, añade un resultado con isError true y el mensaje (el bucle NO termina: el modelo lo verá); si no, añade su resultado con isError false; después vuelve al paso 2. Devuelve { subtype, num_turns, total_cost_usd } y, solo en 'success', también result. Pasa al modelo una copia del historial (no el array que sigues modificando).",
+    "Simplificación: el modelo es una función que tú pasas (ningún modelo real), y el bucle copia el que describe la documentación del Agent SDK. En /agente.ts implementa ejecutarAgente(modelo, herramientas, prompt, { maxTurns, maxBudgetUsd }). `modelo(historial)` devuelve { texto?, llamadas?, costoUsd }; cada llamada es { id, nombre, args }. El historial es una lista de entradas { tipo: 'usuario', texto }, { tipo: 'asistente', texto?, llamadas? } y { tipo: 'resultado', id, contenido, isError }. Bucle: (1) el historial empieza con la entrada del usuario. (2) Si ya se han hecho `maxTurns` turnos (un turno = una respuesta del modelo) y hace falta otro, termina con subtype 'error_max_turns'. (3) Llama al modelo, cuenta el turno, suma costoUsd y añade su respuesta al historial. (4) Si maxBudgetUsd está definido y el gasto total es >= maxBudgetUsd, termina con 'error_max_budget_usd' (la respuesta que llega al tope cuenta, pero no se ejecutan sus llamadas). (5) Si la respuesta no tiene llamadas, termina con 'success' y result = su texto (o '' si no hay). (6) Si tiene llamadas, ejecuta cada una en orden: si la herramienta no existe (solo cuentan las propiedades propias de `herramientas`: 'constructor' no es una herramienta) o lanza un Error, añade un resultado con isError true y el mensaje (el bucle NO termina: el modelo lo verá); si no, añade su resultado con isError false; después vuelve al paso 2. Devuelve { subtype, num_turns, total_cost_usd } y, solo en 'success', también result. Pasa al modelo una copia del historial (no el array que sigues modificando).",
   starter: {
     "/agente.ts": `export type Llamada = { id: string; nombre: string; args: unknown };
 export type Entrada =
@@ -252,6 +261,19 @@ describe("el bucle", () => {
     expect(resultados).toHaveLength(2);
     expect(resultados[0]).toMatchObject({ id: "1", contenido: "disco lleno", isError: true });
     expect(resultados[1]).toMatchObject({ id: "2", isError: true });
+  });
+
+  test("un nombre heredado de Object ('constructor') tampoco es una herramienta", () => {
+    const vistos: Entrada[][] = [];
+    const m: Modelo = (h) => {
+      vistos.push(h);
+      return vistos.length === 1
+        ? { llamadas: [llamada("1", "constructor")], costoUsd: 0 }
+        : { texto: "vale", costoUsd: 0 };
+    };
+    const r = ejecutarAgente(m, herramientas, "x");
+    expect(r.subtype).toBe("success");
+    expect(vistos[1].filter((e) => e.tipo === "resultado")[0]).toMatchObject({ id: "1", isError: true });
   });
 });
 
@@ -343,7 +365,7 @@ export function ejecutarAgente(
       return { subtype: "success", result: respuesta.texto ?? "", num_turns: turnos, total_cost_usd: gasto };
     }
     for (const llamada of respuesta.llamadas) {
-      const herramienta = herramientas[llamada.nombre];
+      const herramienta = Object.hasOwn(herramientas, llamada.nombre) ? herramientas[llamada.nombre] : undefined;
       if (!herramienta) {
         historial.push({ tipo: "resultado", id: llamada.id, contenido: \`Tool \${llamada.nombre} not found\`, isError: true });
         continue;

@@ -411,7 +411,7 @@ libro: en vez de leer entero, buscas la palabra y vas a sus páginas.
 
 No tienes que adivinar si un índice ayuda: **pregúntale al planificador** con `EXPLAIN`, que muestra el plan
 sin ejecutar la consulta. Esto es lo que imprimió PGlite (Postgres 18) con 20 000 tareas repartidas entre 50
-proyectos, antes y después de crear el índice:
+proyectos, antes y después de crear el índice (las cifras exactas de `cost` y `width` dependen de los datos y de la versión; lo que importa es la forma del plan):
 
 ```text
 EXPLAIN SELECT * FROM tarea WHERE proyecto_id = 12;

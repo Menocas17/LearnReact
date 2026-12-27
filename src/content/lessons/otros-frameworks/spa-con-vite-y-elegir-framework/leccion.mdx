@@ -75,9 +75,9 @@ solo el contenedor y la referencia al script. Todo lo que ves en pantalla lo pin
 
 La página "Build a React app from scratch" de react.dev lista los problemas que aparecen al partir de
 una herramienta de build: **enrutado** (mapear URLs a partes de la app), **carga de datos** (estados de
-carga y de error y caché, "que puede ser complejo"), **división de código** (paquetes que se cargan bajo
+carga y de error y caché, algo que la página admite que puede ser complejo), **división de código** (paquetes que se cargan bajo
 demanda) y, si los necesitas, **patrones de renderizado** como SSR, SSG o Server Components. Concluye con
-una frase honesta: ir por ahí "suele ser lo mismo que construir tu propio framework ad hoc", así que solo
+una frase honesta (en traducción libre): ir por ahí suele equivaler a construir tu propio framework a medida, así que solo
 conviene si te sientes cómodo resolviéndolo o estás seguro de que nunca necesitarás esas funciones.
 
 Esto no es una advertencia contra Vite: es un recordatorio de que **elegir "SPA con Vite" no termina la
@@ -111,8 +111,8 @@ servidor**. Pero si recargas en esa URL, el navegador sí hace una petición rea
 host de ficheros estáticos no existe ese archivo, así que responde 404.
 
 La solución es configurar el host para que sirva `index.html` en las rutas de la app. La documentación de
-React Router para SPAs lo dice así: si recibes 404 en rutas válidas, "probablemente tengas que configurar
-tu host", y da como ejemplo, para hosts con un archivo `_redirects`, la regla `/*    /index.html   200`. La
+React Router para SPAs lo dice así: si recibes 404 en rutas válidas, probablemente tengas que configurar
+tu host (paráfrasis), y da como ejemplo, para hosts con un archivo `_redirects`, la regla `/*    /index.html   200`. La
 guía de despliegue estático de Vite muestra un rewrite equivalente en su ejemplo de Firebase Hosting.
 
 Un matiz que observamos: `vite preview` (el servidor local para probar el build) respondió `index.html`
@@ -150,7 +150,7 @@ cambian):
   modo framework y Expo (para apps nativas), por traer soluciones integradas para enrutado y datos.
   Precisa que todos admiten renderizado en cliente, SPA y generación estática, y que se pueden desplegar en
   una CDN sin servidor. Eso permite empezar con una app solo de cliente y activar funciones de servidor
-  por ruta si las necesidades cambian. También menciona otros frameworks emergentes, entre ellos TanStack Start.
+  por ruta si las necesidades cambian. También menciona otros frameworks "en ascenso" (up-and-coming), entre ellos TanStack Start, al que etiqueta como Beta.
 - **Next.js** explica en su guía de SPAs que puede ser una SPA estricta o un sitio estático y que, si el
   proyecto crece, puedes añadir funciones de servidor. Su exportación estática (`output: "export"`) no
   admite las funciones que necesitan servidor (Server Actions, `proxy`, cookies, ISR...).
@@ -158,8 +158,8 @@ cambian):
   framework (plugin de Vite con tipos, división de código y estrategias SPA, SSR o estática). Resume la
   elección así: todos los modos admiten cualquier arquitectura y destino de despliegue, y la cuestión es
   cuánto quieres hacer tú mismo. En modo SPA (`ssr: false`) genera un `index.html` prerrenderizando solo
-  la ruta raíz, y solo la raíz puede tener `loader`.
-- **TanStack Start** se presenta como "un framework full-stack de React impulsado por TanStack Router" que
+  la ruta raíz, y solo la raíz puede tener `loader` (salvo que prerrenderices las demás rutas).
+- **TanStack Start** se presenta (traducción libre) como un framework full-stack de React impulsado por TanStack Router, que
   ofrece SSR de documento completo, streaming y funciones de servidor tipadas, sobre Vite.
 
 Fíjate en el patrón que se repite: **ninguna de las documentaciones presenta la SPA como incompatible con su

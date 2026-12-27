@@ -6,7 +6,7 @@ const chunking: ExerciseDef = {
   title: "Trocear documentos con solape",
   concepts: ["ai.rag"],
   instructions:
-    "Implementa chunkWords(texto, { size, overlap = 0 }), que parte un texto en fragmentos de como máximo `size` palabras. Cada fragmento empieza `size - overlap` palabras después del anterior, de modo que fragmentos contiguos comparten `overlap` palabras. Devuelve objetos { index, start, text }: `index` es la posición del fragmento (0, 1, 2…), `start` la posición de su primera palabra en el texto y `text` sus palabras unidas por un espacio. Las palabras se separan por cualquier espacio en blanco (espacios, tabuladores, saltos de línea). Reglas: un texto vacío o solo con espacios da []; en cuanto un fragmento llega hasta la última palabra se termina (no se genera un último fragmento que ya esté contenido en el anterior); si `size` no es un entero mayor que 0, o `overlap` es negativo o mayor o igual que `size`, lanza un Error. Es una versión simplificada que cuenta palabras: los sistemas reales suelen medir tokens.",
+    "Implementa chunkWords(texto, { size, overlap = 0 }), que parte un texto en fragmentos de como máximo `size` palabras. Cada fragmento empieza `size - overlap` palabras después del anterior, de modo que fragmentos contiguos comparten `overlap` palabras. Devuelve objetos { index, start, text }: `index` es la posición del fragmento (0, 1, 2…), `start` la posición de su primera palabra en el texto y `text` sus palabras unidas por un espacio. Las palabras se separan por cualquier espacio en blanco (espacios, tabuladores, saltos de línea). Reglas: un texto vacío o solo con espacios da []; en cuanto un fragmento llega hasta la última palabra se termina (no se genera un último fragmento que ya esté contenido en el anterior); si `size` no es un entero mayor que 0, o `overlap` no es un entero entre 0 y `size - 1`, lanza un Error. Es una versión simplificada que cuenta palabras: los sistemas reales suelen medir tokens.",
   starter: {
     "/chunk.js": `export function chunkWords(texto, { size, overlap = 0 }) {
   // Por ahora todo el texto es un único fragmento
@@ -56,6 +56,7 @@ describe("chunkWords", () => {
     expect(() => chunkWords("a b c", { size: 3, overlap: 3 })).toThrow();
     expect(() => chunkWords("a b c", { size: 3, overlap: 5 })).toThrow();
     expect(() => chunkWords("a b c", { size: 3, overlap: -1 })).toThrow();
+    expect(() => chunkWords("a b c d", { size: 3, overlap: 1.5 })).toThrow();
   });
 
   test("cada palabra del texto aparece en algún fragmento", () => {
@@ -71,7 +72,9 @@ describe("chunkWords", () => {
   solution: {
     "/chunk.js": `export function chunkWords(texto, { size, overlap = 0 }) {
   if (!Number.isInteger(size) || size <= 0) throw new Error("size debe ser un entero mayor que 0");
-  if (overlap < 0 || overlap >= size) throw new Error("overlap debe estar entre 0 y size - 1");
+  if (!Number.isInteger(overlap) || overlap < 0 || overlap >= size) {
+    throw new Error("overlap debe ser un entero entre 0 y size - 1");
+  }
   const palabras = texto.split(/\\s+/).filter(Boolean);
   const trozos = [];
   for (let start = 0; start < palabras.length; start += size - overlap) {
@@ -188,6 +191,10 @@ describe("citasInvalidas", () => {
   test("el 0 y los números por encima del total son inválidos, sin repetir y ordenados", () => {
     expect(citasInvalidas("x [5] y [0] z [5] w [1] [4]", 3)).toEqual([0, 4, 5]);
   });
+  test("ordena numéricamente, no como texto", () => {
+    expect(citasInvalidas("[10] [9] [2] [100]", 1)).toEqual([2, 9, 10, 100]);
+  });
+
   test("sin citas o todas válidas: lista vacía", () => {
     expect(citasInvalidas("Sin citas.", 2)).toEqual([]);
     expect(citasInvalidas("Todo bien [1][2].", 2)).toEqual([]);
@@ -460,6 +467,12 @@ export const r: ResultadoHerramienta = { content: [t, i], isError: false };\`;
 export const t: BloqueTexto = { type: "text" };\`;
   const d = await diagnostics({ ...studentFiles(), "/uso2.ts": sinTexto });
   expect(d.some((x) => x.file === "/uso2.ts")).toBe(true);
+});
+
+test("isError es opcional: un resultado correcto no lo lleva", async () => {
+  const codigo = \`import type { ResultadoHerramienta } from "./contenido";
+export const r: ResultadoHerramienta = { content: [{ type: "text", text: "ok" }] };\`;
+  expect(await diagnostics({ ...studentFiles(), "/uso3.ts": codigo })).toEqual([]);
 });
 
 test("textoPlano solo junta el texto", () => {

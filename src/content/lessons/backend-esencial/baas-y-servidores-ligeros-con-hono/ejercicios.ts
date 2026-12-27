@@ -605,6 +605,8 @@ describe("middleware", () => {
     });
     app.get("/admin/panel", (c) => c.text("panel"));
     app.get("/publico", (c) => c.text("publico"));
+    app.get("/administracion", (c) => c.text("otra ruta"));
+    expect(await text(await app.request("/administracion"))).toBe("200 otra ruta");
     expect(await text(await app.request("/admin/panel"))).toBe('403 {"error":"prohibido"}');
     expect(await text(await app.request("/admin/panel", { headers: { "x-role": "admin" } }))).toBe("200 panel");
     expect(await text(await app.request("/publico"))).toBe("200 publico");

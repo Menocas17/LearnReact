@@ -148,7 +148,7 @@ proyecto de prueba:
 ```
 src/app/page.ts
   3:1  error  '@/features/cart/internal/store' import is restricted from being used by a pattern.
-              Importa solo la API pública: @/features/<feature>  no-restricted-imports
+              Importa solo la API pública: @/features/<feature>.  no-restricted-imports
 ```
 
 </Respuesta>
@@ -279,9 +279,9 @@ Con tres paquetes, `pnpm -r build` los construye todos. Con cincuenta, reconstru
 inviable. Turborepo es un orquestador de tareas con dos ideas:
 
 1. **Orden por grafo.** En `turbo.json` declaras qué tareas existen y cómo se relacionan. Un nombre con
-   `^` en `dependsOn` significa "esa tarea en los paquetes de los que dependo".
-2. **Caché por huella.** Turborepo calcula una huella de cada tarea (los archivos del paquete, las huellas
-   de sus dependencias y otras entradas, como la propia configuración) y, si ya la ha ejecutado, restaura
+   `^` en `dependsOn` hace que la tarea espere a la misma tarea en las dependencias internas del paquete (en paráfrasis de la documentación).
+2. **Caché por huella.** Turborepo calcula una huella de cada tarea (por defecto, los archivos versionados con Git del paquete,
+   las huellas de sus dependencias y otras entradas, como la propia configuración) y, si ya la ha ejecutado, restaura
    las salidas y repite los logs.
 
 ```json
@@ -314,6 +314,8 @@ web:test: cache hit, replaying logs 64e8e96310b55fea
 Cached:    3 cached, 3 total
   Time:    10ms >>> FULL TURBO
 ```
+
+(Estas pruebas se hicieron en un repositorio Git con `dist` en `.gitignore`. En una prueba previa sin repositorio, los archivos de `dist` entraron en la huella y la segunda ejecución fue *miss*: la huella depende de qué archivos considera «del paquete».)
 
 <AntesDeSeguir>
 

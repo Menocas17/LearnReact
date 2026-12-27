@@ -105,6 +105,14 @@ describe("planMvp: imprescindibles y dependencias", () => {
     expect(planMvp(f, 5)).toEqual({ included: ["g", "base"], excluded: ["f1"], usedDays: 3, remainingDays: 2 });
   });
 
+  test("el costo de cierre no vuelve a contar una dependencia que ya está incluida", () => {
+    const f: Feature[] = [
+      { id: "base", value: 5, days: 2 },
+      { id: "x", value: 1, days: 1, dependsOn: ["base"] },
+    ];
+    expect(planMvp(f, 4)).toEqual({ included: ["base", "x"], excluded: [], usedDays: 3, remainingDays: 1 });
+  });
+
   test("una dependencia ya incluida no se cuenta dos veces", () => {
     const f: Feature[] = [
       { id: "base", value: 4, days: 2 },
@@ -495,6 +503,11 @@ describe("assessVitals", () => {
     expect(JSON.stringify(muestras)).toBe(antes);
   });
 
+  test("ordena numéricamente, no como texto", () => {
+    const r = assessVitals(cargas("inp", [5, 10, 20, 100, 300]));
+    expect(r.inp).toEqual({ samples: 5, p75: 100, good: true });
+  });
+
   test("pasa solo si pasan las tres", () => {
     const base = [{ lcp: 2000, inp: 100, cls: 0.05 }, { lcp: 2100, inp: 120, cls: 0.06 }];
     expect(assessVitals(base).passes).toBe(true);
@@ -779,7 +792,7 @@ export function auditClaims(claims: readonly Claim[], available: readonly string
     "/defensa.test.ts": `import { auditClaims } from "./defensa";
 import type { Claim } from "./defensa";
 
-const available = ["test:e2e/checkout.spec.ts", "test:unit/cart.test.ts", "metric:lcp-p75", "adr:0007"];
+const available = ["test:e2e/checkout.spec.ts", "test:unit/cart.test.ts", "metric:lcp-p75", "adr:0007", "doc:metricas-notas"];
 
 describe("auditClaims", () => {
   test("clasifica cada afirmación en una sola categoría", () => {
@@ -821,6 +834,24 @@ describe("auditClaims", () => {
     expect(r.broken).toEqual([{ id: "x", missing: ["metric:fantasma"] }]);
     expect(r.unsupported).toEqual(["y"]);
     expect(r.needsMetric).toEqual(["z"]);
+  });
+
+  test("una referencia rota gana a la falta de métrica, y «metric:» es un prefijo", () => {
+    const r = auditClaims(
+      [
+        { id: "p", text: "Tarda 200 ms", evidence: ["test:fantasma"] },
+        { id: "q", text: "Tarda 200 ms", evidence: ["doc:metricas-notas"] },
+      ],
+      available,
+    );
+    expect(r.broken).toEqual([{ id: "p", missing: ["test:fantasma"] }]);
+    expect(r.needsMetric).toEqual(["q"]);
+    expect(r.ready).toBe(false);
+  });
+
+  test("ready es false con solo una afirmación que necesita métrica", () => {
+    const r = auditClaims([{ id: "q", text: "Tarda 200 ms", evidence: ["adr:0007"] }], available);
+    expect(r).toEqual({ supported: [], unsupported: [], broken: [], needsMetric: ["q"], ready: false });
   });
 
   test("las referencias que faltan no se repiten y conservan el orden", () => {

@@ -81,8 +81,8 @@ Y ahora la frase de OWASP que hay que tomarse en serio antes de escribir una sol
 defensa. En la página de LLM01 se dice que, dado el carácter estocástico de los modelos, **no está
 claro que existan métodos infalibles de prevención** de la inyección de prompt, y que ni RAG ni
 el *fine-tuning* la mitigan del todo, según la investigación que cita. La documentación de Anthropic
-dice algo parecido con otras palabras: aunque Claude es "inherentemente resistente" a estos
-ataques, los pasos adicionales de su página "fortalecen" las defensas.
+dice algo parecido con otras palabras: aunque Claude es, según esa página, inherentemente resiliente
+frente a estos ataques, los pasos adicionales que enumera refuerzan las defensas de tu aplicación.
 
 De ahí sale el principio de toda la lección: **diseña asumiendo que el modelo, alguna vez, hará
 lo que el texto le diga.** Y que lo que importa es qué puede hacer entonces.
@@ -213,8 +213,8 @@ Y las medidas de prevención de la misma página que se traducen directamente a 
   lectura.
 - **Ejecuta en el contexto del usuario**, con su autenticación y los permisos justos, no con una
   cuenta de servicio poderosa.
-- **Pide aprobación** humana para las acciones de alto impacto. (Es el patrón de `ai.human-in-the-loop`,
-  que verás en la UI del agente.)
+- **Pide aprobación** humana para las acciones de alto impacto. (Es el patrón de la lección de agentes y
+  aprobaciones humanas.)
 - **Mediación completa**: la autorización se aplica en el sistema de destino, no se deja al criterio
   del modelo.
 
@@ -598,5 +598,5 @@ quién califica, por qué un porcentaje global puede tapar una regresión y qué
 responder a "¿cuánto cuesta y cuánto tarda?", sin guardar de más.
 
 Estas dos habilidades son lo que separa una demo de una feature que se puede poner en producción. Y
-"poner en producción" es justo el tema de la siguiente lección: el proyecto final, donde tendrás
+"poner en producción" es justo el tema del proyecto final del curso (el módulo siguiente), donde tendrás
 que decidir qué construir, comprobar que está listo para el mundo real y defender cada decisión.
