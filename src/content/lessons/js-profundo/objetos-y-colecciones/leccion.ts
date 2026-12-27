@@ -17,7 +17,7 @@ export const objetosYColecciones: LessonDef = {
     {
       youtubeId: "vra1CscMtQs",
       title: "MAP Y SET EN JAVASCRIPT",
-      channel: "Vida MRR - Programacion web",
+      channel: "Marcos Rivas Dev | Vida MRR",
       lang: "es",
       focus: "Las operaciones básicas de Map y Set (set, get, has, delete, size) y cómo se recorren con for...of.",
     },
