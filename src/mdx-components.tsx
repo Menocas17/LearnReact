@@ -37,7 +37,7 @@ const components: MDXComponents = {
     <blockquote className="space-y-2 border-l-4 border-primary/40 pl-4" {...props} />
   ),
   hr: () => <hr className="my-10 border-border" />,
-  a: (props) => <a className="text-primary underline-offset-2 hover:underline" {...props} />,
+  a: (props) => <a className="text-primary underline underline-offset-2 hover:decoration-2" {...props} />,
   code: (props) => <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[0.9em]" {...props} />,
   // Las tablas anchas se desplazan en horizontal en lugar de romper el diseño en móvil.
   table: (props) => (
@@ -45,7 +45,16 @@ const components: MDXComponents = {
       <table className="w-full min-w-[30rem] border-collapse text-left text-sm leading-normal" {...props} />
     </div>
   ),
-  th: (props) => <th className="border-b border-border bg-subtle px-3 py-2 font-semibold" {...props} />,
+  // Una celda de cabecera vacía (esquina de una tabla cruzada) se pinta como celda normal:
+  // un <th> sin texto no tiene nombre accesible.
+  th: ({ children, ...props }) =>
+    textOf(children).trim() === "" ? (
+      <td className="border-b border-border bg-subtle px-3 py-2" {...props} />
+    ) : (
+      <th className="border-b border-border bg-subtle px-3 py-2 font-semibold" {...props}>
+        {children}
+      </th>
+    ),
   td: (props) => <td className="border-t border-border px-3 py-2 align-top" {...props} />,
   pre: CodeBlock,
   AntesDeSeguir,

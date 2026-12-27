@@ -128,6 +128,28 @@ body {
   }
 }
 
+/* Algunos colores del tema github-light no llegan a 4,5:1 sobre el fondo del bloque; se oscurecen. */
+@media not (prefers-color-scheme: dark) {
+  .shiki span[style*="--shiki-light:#6a737d" i] {
+    color: #59636e;
+  }
+  .shiki span[style*="--shiki-light:#d73a49" i] {
+    color: #cf222e;
+  }
+  .shiki span[style*="--shiki-light:#22863a" i] {
+    color: #1c7a33;
+  }
+  .shiki span[style*="--shiki-light:#e36209" i] {
+    color: #a04100;
+  }
+}
+/* En oscuro, los comentarios (#6a737d) quedan en 3,5:1 sobre el fondo del bloque. */
+@media (prefers-color-scheme: dark) {
+  .shiki span[style*="--shiki-dark:#6a737d" i] {
+    color: #8b949e;
+  }
+}
+
 /* Bloque marcado como "aquí lo dejé" en una lección. */
 [data-lesson-content] > * {
   scroll-margin-top: 5rem;
@@ -143,4 +165,28 @@ body {
   left: 0;
   font-size: 0.75rem;
   color: var(--primary);
+}
+
+/* Sandpack (editor de los ejercicios): colores de su tema "auto" que no llegan a 4,5:1. */
+@media not (prefers-color-scheme: dark) {
+  .sp-wrapper .sp-tab-button {
+    color: #595959 !important;
+  }
+  .sp-wrapper .sp-syntax-comment {
+    color: #6b6b66 !important;
+  }
+  .sp-wrapper .sp-syntax-definition {
+    color: #5f7600 !important;
+  }
+  .sp-wrapper .sp-tab-button[data-active="true"] {
+    color: #2b59c3 !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .sp-wrapper .sp-syntax-comment {
+    color: #9a9a94 !important;
+  }
+  .sp-wrapper .sp-syntax-static {
+    color: #ef6f68 !important;
+  }
 }

@@ -107,7 +107,7 @@ export function NavLinks({ variant, pathname }: { variant: "top" | "bottom"; pat
     );
   }
   return (
-    <ul className="mx-auto grid max-w-lg grid-cols-4">
+    <ul className="mx-auto grid max-w-lg grid-cols-5">
       {navItems.map((item) => {
         const active = isActive(item, pathname);
         return (

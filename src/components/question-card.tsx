@@ -72,7 +72,7 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
         />
       )}
 
-      <fieldset disabled={result !== null || pending} className="space-y-2">
+      <fieldset disabled={result !== null || pending} className="min-w-0 space-y-2">
         <legend className="sr-only">Opciones</legend>
         {question.options.map((option) => {
           const isSelected = selected === option.id;

@@ -65,11 +65,11 @@ async function Lesson({
       <article className="min-w-0 space-y-8">
         <header className="space-y-3">
           <nav aria-label="Migas de pan" className="text-sm text-muted">
-            <Link href="/mapa" className="hover:underline">
+            <Link href="/mapa" className="inline-block py-1.5 hover:underline">
               Mapa
             </Link>
             <span aria-hidden> / </span>
-            <Link href={`/modulos/${mod.slug}`} className="hover:underline">
+            <Link href={`/modulos/${mod.slug}`} className="inline-block py-1.5 hover:underline">
               Módulo {mod.number}: {mod.title}
             </Link>
           </nav>

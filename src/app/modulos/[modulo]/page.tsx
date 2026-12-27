@@ -38,7 +38,7 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
     <div className="space-y-8">
       <header className="space-y-2">
         <nav aria-label="Migas de pan" className="text-sm text-muted">
-          <Link href="/mapa" className="hover:underline">
+          <Link href="/mapa" className="inline-block py-1.5 hover:underline">
             Mapa
           </Link>
           <span aria-hidden> / </span>
@@ -59,7 +59,7 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
             {lessons.map((l, i) => (
               <li key={l.id}>
                 {/* Toda la tarjeta es el enlace: objetivo táctil grande. */}
-                <Card className="relative flex items-start gap-3 p-4 transition-colors focus-within:bg-subtle hover:bg-subtle sm:items-center sm:gap-4">
+                <Card className="relative flex items-start gap-3 p-4 transition-colors focus-within:bg-subtle focus-within:ring-2 focus-within:ring-primary hover:bg-subtle sm:items-center sm:gap-4">
                   <span
                     aria-hidden
                     className="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium text-muted"

@@ -72,7 +72,7 @@ export function BookmarkControls({ lessonId, saved }: Props) {
   }
 
   return (
-    <div className="fixed right-4 bottom-4 z-20 flex flex-col items-end gap-2">
+    <div className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 md:bottom-4 flex flex-col items-end gap-2">
       {message && (
         <p role="status" className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background shadow">
           {message}
