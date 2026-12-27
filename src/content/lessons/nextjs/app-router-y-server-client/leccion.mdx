@@ -1,0 +1,200 @@
+## El menú que se olvida de lo que escribes
+
+Un martes llega este ticket al proyecto del blog:
+
+> **#3121 — El buscador del menú se vacía al cambiar de sección.** Escribo algo en el buscador del menú lateral, pulso «Ajustes» y al llegar el buscador está vacío. Además, moví la página de ayuda a `app/ayuda/faq/page.tsx` y `/ayuda` da 404. Intenté resaltar el enlace activo con `usePathname` en el layout y me dice que no puedo usar hooks. Lo arreglé poniendo `"use client"` arriba del layout, pero ahora Dani dice que el bundle ha engordado.
+
+El menú tiene este aspecto:
+
+```tsx
+// app/layout.tsx
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html lang="es">
+      <body>
+        <nav>
+          <Buscador />
+          <a href="/blog">Blog</a>
+          <a href="/ajustes">Ajustes</a>
+        </nav>
+        {children}
+      </body>
+    </html>
+  );
+}
+```
+
+Esta lección responde a cuatro preguntas:
+
+1. ¿Qué convierte una carpeta en una URL y por qué `/ayuda` da 404?
+2. ¿Por qué se vacía el buscador, y qué hace un `<Link>` distinto de un `<a>`?
+3. ¿Dónde se ejecuta cada componente y por qué un layout no puede usar `usePathname`?
+4. ¿Dónde va exactamente `"use client"` para resaltar el enlace activo sin engordar el bundle?
+
+---
+
+## Un teatro con decorado fijo
+
+La imagen que usaremos es un **teatro**. El **escenario con su decorado** es el layout: se queda montado mientras cambian las escenas. La **escena** es la página: la que entra y sale cuando navegas. Las carpetas son el **plano del edificio**: dicen en qué sala se representa cada escena. Y lo que ocurre **entre bastidores** (el servidor) prepara el decorado antes de que el público lo vea.
+
+El límite de la metáfora, para que no engañe: entre bastidores no solo se prepara lo que el público no necesita ver. Algunas piezas (los Client Components) se **ensayan** entre bastidores para tener un primer aspecto (el HTML) y además viajan a la sala para actuar en vivo. Lo veremos en la segunda parte.
+
+## De dónde viene
+
+Antes del App Router, Next.js ya enrutaba por archivos, pero con la carpeta `pages/`: cada archivo era una página y los layouts se montaban a mano. El App Router (la carpeta `app/`) conserva la idea de enrutar con el sistema de archivos y añade que **las carpetas definen los segmentos de la URL y unos archivos especiales definen la interfaz de cada segmento**, y que los layouts se anidan. Se apoya en los Server Components de React: según la documentación de Next.js, los layouts y las páginas son Server Components por defecto.
+
+## Primera capa: carpetas, `page` y `layout`
+
+Dos reglas de la documentación lo explican casi todo:
+
+- **Las carpetas definen segmentos de URL.** `app/blog/[slug]/page.tsx` es la ruta `/blog/<algo>`: tres segmentos (`/`, `blog`, `[slug]`).
+- **Los archivos especiales definen qué se muestra.** Una ruta no es pública hasta que su carpeta tiene un `page` (o un `route`, que veremos más adelante en el módulo).
+
+Por eso `/ayuda` está roto en el ticket: solo existe `app/ayuda/faq/page.tsx`, y la carpeta `app/ayuda` no tiene `page`. La carpeta existe como segmento, pero no es visitable. Lo comprobamos con un proyecto de prueba de Next 16.4.6: una carpeta sin `page` respondió 404 mientras que la subcarpeta con `page` respondió 200.
+
+<Pregunta id="ar-sin-page" />
+
+Hay dos formas de organizar carpetas sin cambiar la URL:
+
+- **Grupos** `(nombre)`: la carpeta no añade segmento. `app/(marketing)/precios/page.tsx` es `/precios`. Sirven para dar a un subconjunto de rutas su propio layout.
+- **Carpetas privadas** `_nombre`: ni ellas ni sus subcarpetas participan en el enrutado.
+
+<Pregunta id="ar-pred-url" />
+
+Y los **segmentos dinámicos**: `[slug]` captura un segmento, `[...resto]` uno o más y `[[...resto]]` cero o más. El valor llega como `params`, que en Next 16 es una **promesa**: `const { slug } = await params`.
+
+<AntesDeSeguir>
+
+Con `app/blog/[slug]/page.tsx` y una carpeta privada `app/blog/_components/` que contiene un `page.tsx`, ¿qué crees que responde `/blog/_components`?
+
+<Respuesta>
+
+La página dinámica, con `slug = "_components"`. La carpeta privada no participa en el enrutado, así que su `page.tsx` no publica nada, pero la URL `/blog/_components` no deja de ser una URL válida que `[slug]` captura. Se comprobó con Next 16.4.6: la respuesta fue «Post: _components».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ar-privada-dinamica" />
+
+<Ejercicio id="ar-ej-url-de-archivo" />
+
+### Layouts: lo que se queda en el escenario
+
+Un layout es la interfaz compartida por varias páginas. Recibe `children`, que será una página u otro layout anidado, y **en la navegación conserva su estado, sigue siendo interactivo y no se vuelve a renderizar**. Los layouts se anidan: si existen `app/layout.tsx` y `app/blog/layout.tsx`, el primero envuelve al segundo, y este a las páginas de `/blog`.
+
+El layout raíz es obligatorio y debe contener `<html>` y `<body>`.
+
+<Callout type="clave">
+
+Un layout envuelve a las páginas de su carpeta y de las de debajo, y se conserva al navegar entre ellas. Una consecuencia directa: **no puede leer cosas que cambian con la navegación**, como la ruta actual o los search params, porque se quedarían obsoletas.
+
+</Callout>
+
+<Pregunta id="ar-layout-pathname" />
+
+Un matiz que medimos: con Cache Components activado (como en este proyecto), al pasar de `/dashboard/a` a `/perfil` el layout de `dashboard` ya no se muestra (quedó con `display: none` en el DOM), mientras que el layout raíz, que envuelve a las dos páginas, conservó su estado. Entre `/dashboard/a` y `/dashboard/b` se conservaron los dos. No afirmamos más que lo observado.
+
+<Pregunta id="ar-layouts-conservados" />
+
+<Ejercicio id="ar-ej-layouts-compartidos" />
+
+Si no hay `app/layout.tsx` y existen, por ejemplo, `app/(tienda)/layout.tsx` y `app/(marketing)/layout.tsx`, cada uno es un *root layout*. La documentación advierte de que navegar entre varios root layouts hace una **carga completa** de la página en lugar de una transición en el cliente.
+
+### Las `params` también tienen tipo
+
+`params` no es siempre un `string`: según la documentación, `[slug]` da `{ slug: string }`, `[...slug]` da `{ slug: string[] }` y `[[...slug]]` da `{ slug?: string[] }`. Next genera tipos globales (`PageProps<'/blog/[slug]'>`, `LayoutProps<'/dashboard'>`) al ejecutar `next dev`, `next build` o `next typegen`. En el ejercicio siguiente escribes tú una versión mínima de ese tipo.
+
+<Ejercicio id="ar-ej-params-tipos" />
+
+### Con Cache Components, los `params` se leen dentro de `<Suspense>`
+
+En este proyecto está activado Cache Components. Allí los `params` de una ruta dinámica sin `generateStaticParams` son datos de runtime, y leerlos fuera de un `<Suspense>` impide generar el caparazón estático de la página. Lo reprodujimos: con un `<Suspense>` en el layout el build pasa; sin él, falla con «uncached or runtime data… outside of `<Suspense>`». La convención del proyecto es pasar la promesa a un hijo y esperarla ahí:
+
+```tsx
+export default function Page(props: PageProps<"/blog/[slug]">) {
+  return (
+    <Suspense fallback={<p>Cargando…</p>}>
+      <Contenido params={props.params} />
+    </Suspense>
+  );
+}
+```
+
+<Pregunta id="ar-params-suspense" />
+
+### Navegar: `<Link>` frente a `<a>`
+
+`<Link>` extiende al `<a>` con dos cosas: **precarga** las rutas cuando entran en el viewport y hace **transiciones en el cliente**: mantiene los layouts compartidos y sustituye solo la página, sin recargar el documento. Con un `<a>` normal, el navegador carga una página nueva y el estado de React se pierde. Es exactamente lo que le pasó al buscador del ticket.
+
+<Pregunta id="ar-link-vs-a" />
+
+---
+
+## Segunda parte: dónde se ejecuta cada componente
+
+Hasta aquí hemos hablado de rutas. Falta responder cuándo corre cada cosa, y para eso hace falta separar dos preguntas que se confunden: *¿dónde se ejecuta?* y *¿viaja su código al navegador?*
+
+La guía de frontera de Next.js tiene esta tabla:
+
+| | En el servidor | En el navegador |
+|---|---|---|
+| **Server Component** | Sí | No |
+| **Client Component** | Sí | Sí |
+
+Un Client Component se renderiza en el servidor para producir el HTML inicial **y** se ejecuta en el navegador al hidratar. «Client» significa que su código también llega al navegador, no que sea exclusivo suyo. (La lección [Server Components](/modulos/react-moderno/server-components) de React explica el modelo en profundidad; aquí nos quedamos con cómo se aplica en Next.)
+
+Lo comprobamos de dos maneras. Un Client Component que lee `window` en el cuerpo del render hizo fallar `next build` con `ReferenceError: window is not defined`, porque se renderiza también en el servidor:
+
+<Pregunta id="ar-pred-window" />
+
+Y un Client Component con `console.log` en su render mostró el log tanto en el prerender del build (servidor) como en la consola del navegador.
+
+<Pregunta id="ar-log-cliente" />
+
+### Qué no puede hacer un Server Component
+
+Los Server Components pueden leer datos y usar secretos, pero no estado ni efectos ni manejadores de eventos. Si importas `useState` en uno, Next lo detecta al compilar:
+
+<Pregunta id="ar-use-state-servidor" />
+
+### `"use client"` es una frontera de módulos
+
+La directiva va al principio del archivo, antes de los imports. Marca ese módulo y **todo lo que importa** como código de cliente. Por eso no hace falta ponerla en cada archivo del subárbol: basta en el punto de entrada. Y por eso el parche del ticket (la directiva en el layout) engordó el bundle: los imports del layout viajaron con él.
+
+La regla práctica de la documentación: pon la directiva en los archivos de los componentes interactivos, no en grandes trozos de UI. Si el layout tiene un logo estático y un buscador interactivo, solo el buscador es de cliente.
+
+<Pregunta id="ar-layout-isla" />
+
+<AntesDeSeguir>
+
+El enlace activo necesita la ruta actual. Si lo extraemos a un componente `EnlaceActivo` con la directiva, ¿puede el menú que lo usa seguir siendo un Server Component?
+
+<Respuesta>
+
+Sí. Un Server Component puede renderizar un Client Component: en el servidor queda una referencia al módulo cliente y las props que se le pasan. El menú no necesita hooks; solo el enlace sí. Es lo que haces en el ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Ejercicio id="ar-ej-enlace-activo" />
+
+<Profundiza titulo="Qué no hemos podido ejecutar aquí">
+
+El sandbox de ejercicios de la plataforma no ejecuta Next.js ni Server Components, así que los ejercicios **modelan** las reglas con código propio (mapeo de archivos a URL, capas de layouts, tipos de `params`) y lo declaran en el enunciado. Lo que sí se comprobó con Next 16.4.6 real, en un proyecto de prueba con Cache Components y precarga parcial activados: la lista de rutas de `next build`, las respuestas HTTP de `next start`, el estado de un contador de cliente al navegar con `<Link>` y con `<a>` (Chromium con Playwright), los mensajes de error al compilar y el prerender. No medimos tamaños de bundle ni el comportamiento de la precarga.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+1. **`/ayuda` da 404** porque una carpeta no es una URL hasta que tiene `page` o `route`. Solo existía `app/ayuda/faq/page.tsx`: o se añade `app/ayuda/page.tsx` o se enlaza a `/ayuda/faq`.
+2. **El buscador se vaciaba** porque el menú usaba `<a>`, que recarga el documento. Con `<Link>` la transición ocurre en el cliente y el layout (con su estado) se conserva.
+3. **`usePathname` no funciona en el layout** porque es un Server Component (no admite hooks) y, además, no se vuelve a renderizar al navegar.
+4. **La solución** es una isla: un `EnlaceActivo` con `"use client"` y solo la lógica del resaltado. El layout sigue en servidor y el bundle solo carga lo imprescindible.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes explicar que las carpetas definen segmentos y los archivos especiales definen la interfaz, que los grupos y las carpetas privadas organizan sin cambiar la URL, que los layouts se conservan y por eso no ven la ruta, que `<Link>` evita la recarga, que un Client Component también se ejecuta en el servidor y que `"use client"` es una frontera de módulos que conviene poner lo más abajo posible. En la siguiente lección verás qué puede cruzar esa frontera y cómo leer datos en el servidor sin `useEffect`.

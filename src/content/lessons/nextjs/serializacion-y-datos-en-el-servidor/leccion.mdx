@@ -1,0 +1,158 @@
+## El hash que viajó sin que nadie lo pintara
+
+Dos tickets llegan la misma semana al proyecto del blog:
+
+> **#3140 — Revisión de seguridad.** En la respuesta de `/perfil` (pestaña Red, sin ejecutar nada) aparece el campo `hashClave` del usuario. El componente `Bienvenida` solo muestra el nombre. ¿Cómo llega eso al navegador?
+
+> **#3155 — La lista de posts tarda en aparecer.** La página `/posts` carga con un «Cargando…» y los posts salen un segundo después. Es un Client Component con `useEffect` y `fetch`. Y al pasarle al componente una función `formatear` como prop, el build explota.
+
+El código del primero es este:
+
+```tsx
+// app/perfil/page.tsx (Server Component)
+export default async function Page() {
+  const fila = await db.usuario.buscar(); // { nombre, hashClave }
+  return <Bienvenida usuario={fila} />;
+}
+
+// app/perfil/bienvenida.tsx
+"use client";
+export function Bienvenida({ usuario }: { usuario: { nombre: string } }) {
+  return <h1>Hola, {usuario.nombre}</h1>;
+}
+```
+
+Esta lección responde a cuatro preguntas:
+
+1. ¿Qué puede cruzar de un Server Component a un Client Component, y qué llega entero?
+2. ¿Cómo se mete un Server Component *dentro* de uno de cliente sin mandar su código al navegador?
+3. ¿Por qué el `useEffect` del segundo ticket llega tarde, y cómo se piden los datos en el servidor sin él?
+4. ¿Cómo se evita que dos `await` seguidos hagan la página más lenta de lo necesario?
+
+(El modelo general de Server Components, `"use client"` y `"use server"` ya está en la lección [Server Components](/modulos/react-moderno/server-components) de React. Aquí lo aplicamos en Next.js y nos centramos en lo que viaja y en cómo se piden los datos.)
+
+---
+
+## La ventanilla de la cocina
+
+Volvemos a una imagen sencilla: una **ventanilla** entre la cocina (servidor) y la sala (navegador). Lo que pasa por ella tiene que caber: no se pasan los cuchillos ni la cocina entera, se pasan **platos servidos**, descritos con un formato que ambos lados entienden. Y, a diferencia de lo que se ve desde la sala, **todo lo que se coloca en la bandeja viaja**, aunque el camarero no lo use.
+
+Límite de la imagen: una Server Function (una función marcada con `"use server"`) sí puede pasar la ventanilla, pero como una **referencia**, no como copia de su código.
+
+## Primera capa: qué cruza, y cuánto
+
+Los props que un Server Component le pasa a un Client Component tienen que ser **serializables**. La lista de react.dev: `string`, `number`, `bigint`, `boolean`, `undefined`, `null`, símbolos registrados con `Symbol.for`; `Date`; arrays, `Map`, `Set`, TypedArray y `ArrayBuffer` con contenido serializable; objetos planos con propiedades serializables; elementos JSX; promesas; y Server Functions. **No** cruzan las funciones normales, las clases, las instancias de clase, los objetos con prototipo `null` ni los símbolos no registrados.
+
+Si piensas en JSON, esa lista sorprende: con `JSON.stringify` una `Date` se convierte en cadena, un `Map` en un objeto vacío y `undefined` o las funciones desaparecen. React no usa JSON.
+
+<Pregunta id="sd-pred-json" />
+
+<Pregunta id="sd-tipos-que-cruzan" />
+
+Lo comprobamos con Next 16.4.6 en un proyecto de prueba: el Client Component recibió una `Date`, un `Map`, un `Set`, un `bigint`, un `Uint8Array` y un símbolo de `Symbol.for`. Y los fallos son errores de build (en el prerender), con mensajes claros:
+
+<Pregunta id="sd-instancia-clase" />
+
+<Pregunta id="sd-funcion-como-prop" />
+
+<Callout type="clave">
+
+Lo que no cruza falla ruidosamente al compilar. Lo peligroso es lo contrario: **lo que sí cruza, cruza entero**. Un tipo de TypeScript no recorta nada en ejecución.
+
+</Callout>
+
+<AntesDeSeguir>
+
+La página pasa la fila entera `{ nombre, hashClave }` a un componente que solo pinta el nombre y que declara `usuario: { nombre: string }`. ¿Aparece `hashClave` en el HTML de la respuesta?
+
+<Respuesta>
+
+Sí. En nuestro proyecto de prueba el HTML de Next 16.4.6 contenía el campo y su valor: viaja en el payload RSC incrustado en la respuesta. TypeScript solo comprueba en tiempo de compilación; en ejecución, React serializa el objeto que recibió.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="sd-fuga-de-props" />
+
+Esa es la respuesta al primer ticket. La documentación de seguridad de Next.js recomienda una capa de acceso a datos que devuelva **solo los campos que la interfaz necesita**, y marcar los módulos de acceso a datos con `import "server-only"` para que importarlos desde un Client Component sea un error de compilación (comprobado: «'server-only' cannot be imported from a Client Component module»).
+
+<Pregunta id="sd-server-only" />
+
+Los tipos sí pueden ayudar a *describir* lo que debería cruzar, aunque no sustituyen la comprobación en ejecución. En estos dos ejercicios lo practicas: primero como tipo y después como función en ejecución.
+
+<Ejercicio id="sd-ej-tipo-serializable" />
+
+<Ejercicio id="sd-ej-validar-props" />
+
+---
+
+## Segunda capa: un Server Component dentro de uno de cliente
+
+La otra cara de la frontera: un Client Component puede recibir como `children` (o como cualquier prop) **la salida ya renderizada** de un Server Component. La guía de Next.js lo ilustra con un `<Modal>` de cliente que envuelve un `<Cart>` de servidor: `Cart` se ejecuta en el servidor porque su **dueño** (el componente cuyo código contiene su JSX) es la página; `Modal` solo es su **padre** y recibe el resultado.
+
+Un elemento JSX es serializable, y por eso cruza. El código no: **el código cruza por los imports; los datos, por los props**.
+
+Lo medimos: en un build, un texto único de `Cart` no apareció en ningún archivo de `.next/static` (el JS que baja al cliente), y sí estaba en el HTML prerenderizado; el de la isla cliente estaba en un archivo de `.next/static`.
+
+<Pregunta id="sd-children-codigo" />
+
+Mantén el patrón: la isla cliente recibe `children`, no importa al Server Component. Si lo importara, pasaría al bundle del cliente. (Más detalle del patrón en la lección de Server Components de React.)
+
+---
+
+## Tercera capa: datos en el servidor, sin `useEffect`
+
+Vamos al segundo ticket. Un Client Component que hace `fetch` en un `useEffect` tiene una limitación estructural: **los efectos no se ejecutan al renderizar en el servidor**, así que el HTML que sale del servidor tiene el estado inicial («Cargando…») y los datos solo se piden después de hidratar, en el navegador. Lo comprobamos con `renderToString` de React 19.3: el componente dio `<p>Cargando…</p>` y su efecto no se ejecutó.
+
+Un Server Component, en cambio, puede ser una función `async` y esperar sus datos con `await` durante el render (con `fetch`, un ORM o la base de datos directamente). El HTML de la respuesta ya incluye el resultado: en nuestro proyecto de prueba, la página con `await fetch` a una API local tenía el dato en el HTML.
+
+<Pregunta id="sd-effect-vs-servidor" />
+
+Los datos no cuestan una API intermedia: el componente que los necesita los pide. La documentación añade dos reglas importantes:
+
+- Las peticiones `fetch` **idénticas** (misma URL y opciones, método GET) se **memoizan durante el render**, así que puedes pedir los datos en el componente que los necesita en lugar de bajar todo por props. La memoización dura un render: no es la caché persistente (esa es otra lección, con `"use cache"`).
+- Para consultas que no usan `fetch` (un ORM, la base de datos) se envuelve la función con `React.cache`, que comparte el resultado dentro de la misma petición.
+
+<Pregunta id="sd-memo-fetch" />
+
+<Ejercicio id="sd-ej-memo-por-render" />
+
+### Cascadas y paralelo
+
+Dentro de un componente, dos `await` seguidos son **secuenciales** aunque no dependan entre sí. La documentación propone iniciar las peticiones primero y esperarlas juntas con `Promise.all`. Medimos con una API local que tardaba 300 ms por petición: la versión secuencial tardó unos 640-710 ms y la paralela unos 320 ms. (No es una medida de rendimiento general: solo muestra que los tiempos se suman o se solapan.)
+
+<Pregunta id="sd-pred-cascada" />
+
+<Ejercicio id="sd-ej-pagina-en-paralelo" />
+
+### Y los datos que no se pueden esperar
+
+Con Cache Components activado (como en este proyecto), acceder a datos no cacheados (`fetch`, `cookies()`, `params`…) fuera de `<Suspense>` impide prerenderizar la ruta y `next build` falla. La solución es pedirlos en un componente hijo envuelto en `<Suspense fallback>`: el caparazón estático se envía enseguida y los datos llegan después. Eso es streaming, que verás en detalle en otra lección.
+
+<Pregunta id="sd-fetch-sin-suspense" />
+
+<Callout type="nota">
+
+¿Y obtener datos en el cliente? La propia documentación de Next.js dice que puede seguir siendo necesario cuando la petición depende de un estado que solo existe en el cliente o de una interacción del usuario. Y que para el caso de datos de servidor que llegan tarde a un Client Component se puede pasar la **promesa** como prop (las promesas son serializables) y leerla con `use()` dentro de un `<Suspense>`: la petición ya arrancó antes de que el cliente se ejecute, así que no hay que repetirla tras montar.
+
+</Callout>
+
+<Profundiza titulo="Qué no hemos podido ejecutar aquí">
+
+El sandbox de ejercicios no ejecuta Next.js ni Server Components, así que los ejercicios **modelan** las reglas con código propio (un tipo para lo serializable, un validador en ejecución, la memoización por render y una página `async` llamada a mano) y lo declaran en el enunciado. Lo que sí se comprobó con Next 16.4.6 real (en un proyecto de prueba con Cache Components y precarga parcial activados): los mensajes de error de funciones, instancias de clase y `server-only`; que `hashClave` aparece en el HTML; lo que recibe el cliente (`Date`, `Map`, `Set`, `bigint`…); qué archivos del cliente contienen el código de un componente; las peticiones recibidas por una API local y su duración; y el error de `fetch` fuera de `<Suspense>`. Con `react-dom/server` real se comprobó que un `useEffect` no se ejecuta al renderizar en el servidor. No medimos rendimiento real del navegador ni la forma exacta del payload RSC, que depende de la versión.
+
+</Profundiza>
+
+---
+
+## Los tickets, resueltos
+
+1. **#3140:** `hashClave` llegaba porque la página pasaba la fila entera: lo que cruza la frontera cruza entero, se pinte o no. Se arregla seleccionando los campos públicos en el servidor (una capa de acceso a datos con `server-only`) antes de pasarlos como props.
+2. **#3155, la función:** `formatear` no es serializable. Se calcula el texto en el servidor y se pasa el `string`, o la lógica de presentación vive en el módulo cliente.
+3. **#3155, la carga tardía:** el `useEffect` solo pide los datos tras hidratar. La página pasa a ser un Server Component `async` que espera sus datos (en paralelo con `Promise.all` cuando son independientes) y, si algo es lento, lo envuelve en `<Suspense>` para enviar el resto enseguida.
+4. **El contenido de servidor dentro de una isla cliente** va como `children`, nunca importado.
+
+## Lo que ahora puedes explicar
+
+Ahora puedes explicar qué tipos pueden cruzar de servidor a cliente y por qué no es JSON, por qué todo lo que pasas viaja entero y cómo evitar filtrar campos; cómo se anida un Server Component dentro de uno de cliente sin enviar su código; por qué un `useEffect` no puede darle datos al HTML inicial; y cómo se evitan las cascadas con peticiones en paralelo y memoización por render. En la siguiente lección verás cómo enviar la interfaz por partes con streaming y cómo cambiar datos con Server Actions.

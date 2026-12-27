@@ -1,0 +1,273 @@
+## El agente que hizo de más
+
+Dos semanas después de lanzar el asistente de DevBoard con herramientas, alguien le da un objetivo en vez de una pregunta. Llega este ticket:
+
+> **#1031 — "El agente de orden se pasó".** Le pedí «ordena el tablero de esta semana». Estuvo trabajando varios minutos, archivó tareas que seguían activas y, mirando el registro, repitió la misma búsqueda de «pendientes» una y otra vez. ¿No puede preguntarme antes de archivar nada? Y por favor, que pare si se enreda.
+
+Con la lección anterior ya sabes lo que pasa por debajo: el modelo pide herramientas, tu código las ejecuta y devuelve resultados. Lo nuevo es que ahora el modelo decide **cuántas vueltas dar**. Antes, un humano cerraba cada turno con una pregunta; ahora el bucle sigue solo hasta que el modelo decide que ha terminado, o hasta que algo lo detiene.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué convierte a un modelo con herramientas en un agente, y qué tiene de peligroso el bucle?
+2. ¿Cómo se le pone un freno: pasos, tokens, tiempo? ¿Y cómo sabes por qué paró?
+3. ¿Qué hace el agente cuando una herramienta falla o repite siempre lo mismo?
+4. ¿Cómo se pide una confirmación humana antes de una acción delicada, y qué debe comprobar el servidor para que no se pueda saltar?
+
+---
+
+## Qué es un agente
+
+La guía de Anthropic «Building effective agents» distingue dos tipos de sistemas. En los **workflows**, modelos y herramientas se orquestan mediante caminos de código predefinidos: tu código decide el orden. En los **agentes**, el propio modelo dirige dinámicamente su proceso y su uso de herramientas. La documentación del AI SDK lo dice aún más corto: agentes son modelos que usan herramientas **en un bucle** para cumplir una tarea. Las piezas son tres: el modelo (decide la siguiente acción), las herramientas (la extienden más allá del texto) y el bucle (gestiona el contexto y decide cuándo termina).
+
+La misma guía recuerda dos cosas que son el hilo de esta lección. Primero, que es habitual incluir **condiciones de parada**, como un número máximo de iteraciones, para mantener el control. Segundo, que los agentes pueden **pausar para pedir información humana** en puntos de control o cuando se bloquean. Recomienda además probar extensamente en entornos aislados, con barreras de protección.
+
+Para esta lección usarás una sola imagen: **un circuito con contador y barrera**.
+
+- El agente da **vueltas a un circuito**. Cada vuelta es una llamada al modelo más las herramientas que pida.
+- Un **contador de vueltas** (y de gasto) corta el circuito si se pasa del límite: es el presupuesto.
+- Una **barrera con llave** bloquea las vueltas que contienen una acción delicada. Solo se abre si un humano gira la llave, y la llave solo abre **esa** barrera concreta (esa llamada, con esos argumentos).
+
+La imagen tiene un límite honesto: el agente no «quiere» nada ni se cansa; es un bucle de código que llama a un modelo. Los problemas del ticket no son de voluntad, son de diseño: faltaba el contador y faltaba la barrera.
+
+### El bucle y su historial
+
+El bucle del ciclo de herramientas ya lo conoces. Un agente es ese mismo bucle con más pasos y un objetivo abierto. Un detalle con consecuencias: el modelo no guarda estado entre llamadas. Cada vuelta tiene que enviar **todo el contexto previo**: el tutorial oficial de Claude lo explica como mantener una lista de mensajes a la que se va añadiendo, y cada petición incluye el contexto completo. Con el AI SDK y un modelo simulado, las llamadas sucesivas de un bucle de cuatro pasos recibieron 1, 3, 5 y 7 mensajes. Cada vuelta envía más que la anterior, y por eso un agente con muchos pasos cuesta más que la suma de pasos sueltos (la lección no da cifras de coste: dependen del modelo y de la tarifa vigente, y están en la documentación del proveedor).
+
+<Pregunta id="ai-agentes-agente-vs-workflow" />
+
+<Pregunta id="ai-agentes-historial-crece" />
+
+---
+
+## Cuándo se detiene el bucle
+
+En el AI SDK, el bucle continúa hasta que ocurre una de estas cosas, según su documentación:
+
+- el modelo termina con un motivo distinto de pedir herramientas;
+- una herramienta pedida **no tiene** `execute` (el resultado debe llegar de fuera);
+- una llamada **necesita aprobación**;
+- se cumple una **condición de parada** (`stopWhen`).
+
+`stoppedBy`, disponible en el resultado de `generateText` y `streamText`, dice cuál fue. Sus valores son `model`, `stop-condition`, `tool-without-execute` y `approval`. Esto importa porque `finishReason` solo describe la última llamada al modelo: un bucle cortado por el límite de pasos sigue reportando `tool-calls`, y sin mirar `stoppedBy` no distingues un agente que terminó de uno al que cortaste a medias.
+
+<Pregunta id="ai-agentes-finish-reason-vs-stopped-by" />
+
+### Los límites por defecto
+
+Los valores por defecto cambian según con qué API trabajas, y es una fuente clásica de sorpresas:
+
+| API | Límite por defecto |
+|---|---|
+| `generateText` y `streamText` | `isStepCount(1)`: una sola vuelta, aunque haya herramientas |
+| `ToolLoopAgent` | `isStepCount(20)`; si el límite de 20 corta un bucle que podía seguir, el SDK emite un aviso |
+| `isLoopFinished()` | Sin límite de pasos (la documentación avisa de usarlo con cuidado) |
+| Bucle manual con la API de Anthropic | El que tú escribas; el tutorial oficial usa solo `while stop_reason == "tool_use"`. El *tool runner* del SDK de Anthropic acepta `max_iterations` |
+
+Todos los valores de la tabla del AI SDK se comprobaron con modelos simulados: con `ToolLoopAgent` y un modelo que siempre pedía herramientas hubo exactamente 20 llamadas, `stoppedBy: "stop-condition"` y `finishReason: "tool-calls"`. La recomendación de la documentación es **fijar `stopWhen` explícitamente** aunque quieras conservar los 20 pasos: así el límite es una decisión y no un valor heredado.
+
+<Pregunta id="ai-agentes-tool-loop-agent-por-defecto" />
+
+### Un presupuesto que no solo cuenta pasos
+
+Los pasos son un freno burdo: tres pasos con resultados enormes cuestan más que diez pequeños. El AI SDK permite una condición propia que recibe los pasos hechos y devuelve si hay que parar; se pueden combinar varias (el bucle para cuando se cumple cualquiera):
+
+```ts
+import { ToolLoopAgent, isStepCount, type StopCondition } from "ai";
+
+const sinPresupuesto: StopCondition<typeof tools> = ({ steps }) => {
+  const gastados = steps.reduce((total, step) => total + (step.usage.totalTokens ?? 0), 0);
+  return gastados >= MAX_TOKENS; // el umbral lo eliges tú
+};
+
+const agent = new ToolLoopAgent({
+  model,
+  tools,
+  stopWhen: [isStepCount(15), sinPresupuesto],
+});
+```
+
+Con un modelo simulado que gastaba 15 tokens por paso y un umbral de 40, el bucle paró tras 3 pasos con `stoppedBy: "stop-condition"`. La suma de `usage` por paso es el mecanismo; el umbral, y lo que cuesta cada token, los decides tú con la tarifa del proveedor.
+
+Tres frenos más completan el presupuesto:
+
+- **Tiempo.** Pasa un `abortSignal` (la API estándar `AbortSignal`) y aborta si el usuario cancela o se agota el plazo. Con el SDK, abortar a mitad de bucle **rechaza** la promesa con `AbortError`; no devuelve un resultado parcial. Y no deshace nada: lo que las herramientas ya escribieron sigue escrito (en la prueba con el modelo simulado, la herramienta del paso en curso llegó a ejecutarse antes del rechazo, así que no des por hecho que abortar frena una herramienta que ya empezó).
+- **Respuestas truncadas.** Si el modelo se queda sin `max_tokens` a mitad de un `tool_use`, la documentación indica reintentar con un límite mayor; ejecutar una llamada cortada sería ejecutar argumentos incompletos.
+- **Control por paso.** `prepareStep` se ejecuta antes de cada paso y puede cambiar el modelo, las herramientas activas (`activeTools`), el `toolChoice` o los mensajes. Con modelos simulados se comprobó que devolver `{ toolChoice: { type: "tool", toolName: "t" } }` en el paso 0 y `{ activeTools: ["u"] }` en los siguientes llegaba al modelo tal cual: forzar una herramienta al principio y restringir las posibles después.
+
+<Pregunta id="ai-agentes-predecir-presupuesto" />
+
+<Pregunta id="ai-agentes-abortar" />
+
+<AntesDeSeguir>
+
+Tu agente tiene `stopWhen: isStepCount(5)` y en el paso 5 el modelo pide `archiveTask`. ¿Se ejecuta esa herramienta? ¿Y si el paso 5 es una respuesta final de texto?
+
+<Respuesta>
+
+Depende de dónde evalúe la condición el bucle. En el AI SDK las condiciones de parada se evalúan sobre los pasos que ya tienen **resultados de herramientas**: un paso es una llamada al modelo más la ejecución de las herramientas locales que pidió. Si el paso 5 pide `archiveTask`, esa herramienta **sí se ejecuta** (el paso incluye su ejecución) y luego el bucle se detiene sin pedirle al modelo que comente el resultado. Por eso un tope de pasos puede dejar el trabajo a medias y conviene reservar un paso final sin herramientas si quieres una respuesta cerrada. Si el paso 5 es una respuesta de texto, el bucle termina de forma natural (`stoppedBy: "model"`). En el ejercicio del bucle de esta lección tomarás otra decisión de diseño, deliberadamente distinta: no ejecutar las herramientas de la última vuelta permitida.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Errores y atascos
+
+Un agente falla de dos formas distintas.
+
+La primera es la que ya conoces: una herramienta lanza una excepción o el modelo manda argumentos inválidos. El resultado de error vuelve al modelo (con la API, un `tool_result` con `is_error: true`; con el SDK, un `tool-error`), y el modelo puede corregir. La documentación de la API pide limitar los reintentos del bucle, porque un modelo puede llamar de nuevo a la herramienta con un nuevo `tool_use` indefinidamente.
+
+La segunda es más traicionera: **nada falla, pero el agente no avanza**. Repite la misma consulta con los mismos argumentos y obtiene el mismo resultado. El tope de pasos lo acabará cortando, pero después de gastar todos los pasos. Un detector sencillo cuenta cuántas veces se ejecutó la misma llamada (mismo nombre y mismos argumentos, sin importar el orden de las claves del objeto) y cuántos errores seguidos lleva, y corta con un motivo claro: `repeated-call` o `too-many-errors`. Es un criterio de diseño propio de esta lección, no algo que traiga la API ni el SDK, pero responde al síntoma exacto del ticket (la búsqueda de «pendientes» repetida).
+
+<Pregunta id="ai-agentes-predecir-atasco" />
+
+Cuando el agente se corta, el usuario necesita saber **por qué** y qué se hizo hasta entonces: «he parado tras 15 pasos; archivé 12 tareas; no he podido terminar el resto». Un corte silencioso es peor que no haber puesto límite.
+
+---
+
+## Dejar a un humano en el circuito
+
+Cualquier acción que modifique datos, gaste dinero, ejecute código, envíe mensajes o acceda a datos privados es candidata a pasar por una persona. Es la lista que da la documentación del AI SDK para justificar la aprobación. Un criterio práctico (nuestro, no de la documentación): las lecturas pasan solas; lo que no se puede deshacer o tiene efectos fuera de tu sistema pide permiso; y lo que no debería existir en esa aplicación se **prohíbe** sin preguntar.
+
+El AI SDK modela esto con `toolApproval`, una política por herramienta (o una función para todas) que devuelve uno de cuatro estados:
+
+- `'not-applicable'`: se ejecuta normalmente (valor por defecto);
+- `'approved'`: aprobación automática registrada;
+- `'denied'`: denegación automática (con un `reason` opcional);
+- `'user-approval'`: se emite una solicitud y se espera una respuesta explícita.
+
+```ts
+const agent = new ToolLoopAgent({
+  model,
+  tools: { getTasks, archiveTask, deleteAll },
+  toolApproval: {
+    archiveTask: "user-approval",
+    deleteAll: { type: "denied", reason: "Borrar todo está desactivado" },
+  },
+});
+```
+
+La política también puede ser una función de la entrada (por ejemplo, pedir aprobación solo si se archivan más de cinco tareas), de modo que la barrera se activa cuando importa.
+
+### Dos peticiones, no una espera
+
+La aprobación se hace en dos pasos. Con `generateText` o `agent.generate`, se comprobó con un modelo simulado:
+
+```ts
+const messages: ModelMessage[] = [{ role: "user", content: "Archiva la 7" }];
+const first = await agent.generate({ messages });
+messages.push(...first.responseMessages);
+// first.stoppedBy === "approval", y archiveTask NO se ha ejecutado
+
+for (const part of first.content) {
+  if (part.type === "tool-approval-request") {
+    messages.push({
+      role: "tool",
+      content: [{ type: "tool-approval-response", approvalId: part.approvalId, approved: true }],
+    });
+  }
+}
+const second = await agent.generate({ messages });
+// ahora archiveTask se ejecuta y el modelo recibe su resultado
+```
+
+Con `approved: false`, la herramienta no se ejecuta y el modelo recibe un resultado con `output: { type: "execution-denied", reason }`. La documentación recomienda indicarle por instrucciones que no reintente una acción no aprobada, para que no pida lo mismo en bucle. Es el diseño correcto para una aplicación web: entre las dos peticiones puede pasar un minuto o un día, y no hay ninguna promesa esperando.
+
+<Pregunta id="ai-hitl-solicitud-de-aprobacion" />
+
+<Pregunta id="ai-hitl-rechazo" />
+
+### En la interfaz
+
+En un chat con `useChat`, la solicitud llega como una parte de herramienta con `state: "approval-requested"` y un objeto `approval` con su `id`. Se responde con `addToolApprovalResponse({ id, approved })`, y la opción `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses` envía la continuación sola cuando todas las solicitudes tienen respuesta (se comprobó que esa función devuelve `false` antes de responder y `true` después). Los estados de una parte con aprobación siguen este camino:
+
+- `approval-requested`: pendiente, se muestra la tarjeta con los botones;
+- `approval-responded`: ya hay decisión, esperando a que continúe el servidor;
+- `output-available`: se aprobó y la herramienta se ejecutó;
+- `output-denied`: se rechazó (también el estado de una denegación automática, que además trae `approval.isAutomatic`);
+- `output-error`: la herramienta falló después de aprobarse.
+
+Solo debes llamar a `addToolApprovalResponse` para aprobaciones manuales: las automáticas ya traen su estado.
+
+Una buena tarjeta de aprobación hace tres cosas que el ticket echaba en falta. Muestra **qué se va a ejecutar de verdad**: el nombre de la herramienta y los argumentos reales, no solo la frase en lenguaje natural que escribió el modelo (la frase puede decir «archivar tareas antiguas» y los argumentos llevar el id de todas). Acepta **una sola decisión**: en cuanto se responde, los botones desaparecen, y un doble clic no genera dos respuestas. Y comunica el resultado de forma accesible: un `role="status"` para los avisos informativos y `role="alert"` para un error, que los lectores de pantalla anuncian.
+
+<Pregunta id="ai-hitl-predecir-estados" />
+
+### El servidor no se fía del cliente
+
+Esta es la parte que más se pasa por alto. En el patrón habitual de `useChat`, el servidor reconstruye la conversación con los mensajes que envía el navegador en cada petición; no guarda estado entre ellas. Es decir, **el historial es entrada del cliente**, y una aprobación dentro de ese historial es solo texto que alguien pudo escribir.
+
+El AI SDK lo advierte en su documentación y se comprobó con un modelo simulado. Con la configuración por defecto, un historial fabricado a mano con una llamada a `deleteTask` y una respuesta `approved: true` que el servidor nunca emitió, con una entrada válida según el esquema, **ejecutó la herramienta** con los argumentos del cliente. La documentación lo describe: la aprobación reconstruida se revalida contra el esquema de entrada y la política, pero un cliente puede fabricar una que parezca válida.
+
+La defensa que ofrece el SDK es firmar las solicitudes en el servidor (HMAC) con `experimental_toolApprovalSecret`:
+
+```ts
+const agent = new ToolLoopAgent({
+  model,
+  tools,
+  toolApproval: { deleteTask: "user-approval" },
+  experimental_toolApprovalSecret: process.env.TOOL_APPROVAL_SECRET,
+});
+```
+
+La firma liga la aprobación al **nombre de la herramienta, el id de la llamada y los argumentos**. Con el secreto configurado, la misma petición fabricada falló con `InvalidToolApprovalSignatureError`, y también falló una aprobación auténtica a la que se cambió el id de la tarea en la llamada; la aprobación sin modificar sí se ejecutó. La documentación añade que una política de denegación del servidor prevalece aunque el cliente mande una respuesta aprobada y firmada, que el secreto debe tener alta entropía (al menos 32 bytes aleatorios) y estar disponible en todas las instancias del servidor, y que el nombre lleva el prefijo `experimental_` (su API puede cambiar). El secreto nunca viaja al cliente.
+
+Tres reglas completan la barrera, y la segunda y la tercera son criterio nuestro más que del SDK:
+
+1. **Firma lo que el humano vio.** El humano aprueba un nombre y unos argumentos; el servidor ejecuta exactamente esos. Si cambia cualquiera, la aprobación no vale.
+2. **La herramienta comprueba la autorización por su cuenta.** Que el usuario pulse «Aprobar» no sustituye a comprobar en `execute` que ese usuario tiene derecho a esa tarea. La aprobación es una confirmación de intención, no un permiso.
+3. **Que repetir no duplique.** Una aprobación puede reintentarse tras un fallo. La documentación recomienda usar `toolCallId` como clave de idempotencia al llamar a servicios externos (pagos, emails): así una repetición no cobra dos veces. Si el historial tiene una aprobación sin resultado, el resultado es desconocido, no «no ejecutado».
+
+<Pregunta id="ai-hitl-aprobacion-falsificada" />
+
+<Callout type="clave">
+
+La aprobación humana es un control de seguridad, y un control que se puede falsificar desde el navegador no es un control. La decisión nace en el cliente, pero **se verifica en el servidor**, contra algo que el servidor firmó y que va ligado a esa llamada concreta.
+
+</Callout>
+
+<Profundiza titulo="Qué no prueba la aprobación">
+
+Aprobar no hace segura una acción: hace que una persona la haya visto. Si la acción es peligrosa por sí misma (borrar datos sin copia, enviar un email a todos los clientes), pedir un clic es una red de seguridad débil, porque la gente se acostumbra a pulsar «Aprobar». Combina la aprobación con acciones reversibles (archivar en vez de borrar), con permisos mínimos para las herramientas y con registros de lo ejecutado. La seguridad con LLMs, incluida la inyección de instrucciones a través de los resultados de herramientas, tiene su propia lección en este módulo.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #1031.
+
+1. **¿Qué es un agente y qué tiene de peligroso el bucle?** Un modelo con herramientas que decide cuántas vueltas dar; el peligro es que cada vuelta reenvía el historial entero, gasta más y puede hacer cosas con efectos. El agente del ticket estaba en un bucle sin contador ni barrera.
+2. **¿Cómo se le pone freno?** Un `stopWhen` explícito (pasos y gasto de tokens), un `abortSignal` para el tiempo y, siempre, mirar `stoppedBy` para decir al usuario por qué paró.
+3. **¿Y si falla o se enreda?** Los errores vuelven al modelo, con reintentos limitados; un detector de llamadas repetidas habría cortado la búsqueda de «pendientes» a la tercera ejecución, con un motivo legible.
+4. **¿Cómo se pide confirmación?** `archiveTask` pasa a `user-approval`: el agente se detiene con una solicitud, la interfaz muestra una tarjeta con la herramienta y los argumentos reales, el usuario decide una vez, y el servidor verifica que esa aprobación es suya, de esa llamada y con esos argumentos antes de ejecutar.
+
+---
+
+## Práctica
+
+Empieza por el corazón del ticket: un bucle de agente con presupuesto de pasos, de tokens y de tiempo.
+
+<Ejercicio id="ai-agente-bucle-con-presupuesto" />
+
+Ahora el síntoma de las búsquedas repetidas: un detector de atascos que no se deja engañar por el orden de las claves.
+
+<Ejercicio id="ai-agente-detector-de-atascos" />
+
+La parte visible de la barrera: la tarjeta que pide la aprobación y se queda en una sola decisión.
+
+<Ejercicio id="ai-hitl-tarjeta-de-aprobacion" />
+
+Y la parte invisible, la que decide si la aprobación vale: la puerta del servidor.
+
+<Ejercicio id="ai-hitl-puerta-de-aprobacion" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un agente como un circuito: una vuelta es una llamada al modelo más sus herramientas, el historial crece con cada una, un contador (pasos, tokens, tiempo) lo corta, y una barrera con llave exige que un humano apruebe lo delicado, con una llave que solo abre esa llamada concreta. Sabes por qué `stoppedBy` cuenta más que `finishReason`, qué límites traen por defecto `generateText` y `ToolLoopAgent`, cómo distinguir un error de un atasco y por qué una aprobación que viaja en el historial del cliente hay que firmarla en el servidor.
+
+Lo que has visto da la mitad de un agente de producción: el bucle y el control. Falta saber qué hacer con lo que las herramientas devuelven (los resultados pueden contener instrucciones ocultas), con la salida del modelo (que hay que validar) y con la medición de si todo esto funciona. Esos tres huecos son las lecciones de seguridad con LLMs y de evals del módulo, que construyen sobre este circuito, y el proyecto del módulo, un agente en DevBoard que consulta y organiza tareas con aprobación, streaming y evals.

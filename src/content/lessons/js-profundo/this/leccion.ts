@@ -31,7 +31,7 @@ export const thisLesson: LessonDef = {
     {
       youtubeId: "OZ02GSH9QkY",
       title: "¿PARA QUÉ SIRVE CALL(), BIND() Y APPLY() EN JAVASCRIPT?",
-      channel: "Vida MRR - Programacion web",
+      channel: "Marcos Rivas Dev | Vida MRR",
       lang: "es",
       focus: "Para qué sirven call, bind y apply; sustituye al video que ya no coincidía con su ficha.",
     },

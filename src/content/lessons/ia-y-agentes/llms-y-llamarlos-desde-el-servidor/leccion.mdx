@@ -1,0 +1,317 @@
+## Un ticket con tres síntomas
+
+El equipo de DevBoard lanzó la semana pasada un asistente que responde preguntas sobre las tareas de cada usuario. Hoy llegan tres mensajes a la vez:
+
+> **#1187 — "El asistente inventa tareas y la factura de IA se ha disparado".**
+> (1) Una usuaria dice que el asistente le contestó «tienes asignada la tarea *Migrar a Postgres 18*». Esa tarea no existe.
+> (2) Finanzas pregunta por qué el gasto en IA crece más rápido que el número de mensajes que escriben los usuarios.
+> (3) En la revisión de código alguien comenta: *«¿esto de `NEXT_PUBLIC_ANTHROPIC_API_KEY` no se manda al navegador?»*
+
+El código del chat es el que cualquiera escribiría un viernes por la tarde:
+
+```ts
+// .env.local:  NEXT_PUBLIC_ANTHROPIC_API_KEY=<tu clave>
+// components/chat.tsx ("use client")
+const client = new Anthropic({
+  apiKey: process.env.NEXT_PUBLIC_ANTHROPIC_API_KEY,
+  dangerouslyAllowBrowser: true,
+});
+
+async function enviar(historial: Mensaje[], texto: string) {
+  const r = await client.messages.create({
+    model: MODELO,
+    max_tokens: 4096,
+    messages: [...historial, { role: "user", content: texto }],
+  });
+  return r.content;
+}
+```
+
+Funciona en local, y por eso nadie lo cuestionó. Esta lección va a responder cuatro preguntas:
+
+1. ¿Por qué el gasto crece más rápido que los mensajes?
+2. ¿Por qué un modelo inventa algo con tanta seguridad, y qué se puede hacer?
+3. ¿Qué tiene de malo esa clave y dónde debe vivir?
+4. ¿Qué tiene que hacer tu servidor para que nadie más gaste tu dinero?
+
+---
+
+## Qué es (y qué no es) un LLM para quien lo llama desde una app
+
+Un modelo de lenguaje grande (LLM, *large language model*) es, en palabras del glosario de Anthropic, un modelo de lenguaje con muchos parámetros, entrenado con enormes cantidades de texto. Los modelos de Claude se preentrenan para predecir, dado el texto anterior, lo que viene a continuación, y después se afinan con técnicas como el aprendizaje por refuerzo con retroalimentación humana (RLHF) para que actúen como asistentes útiles.
+
+Para un desarrollador lo importante es lo que **no** es: no es una base de datos ni un buscador. Genera texto plausible a partir del que le das. Cuando el texto plausible coincide con la realidad, parece magia; cuando no, tienes una **alucinación**. La propia documentación lo dice sin rodeos: incluso los modelos más avanzados pueden generar a veces texto factualmente incorrecto o inconsistente con el contexto dado.
+
+### La metáfora de la lección: el consultor al teléfono
+
+Para toda la lección usarás una sola imagen. El modelo es **un consultor externo al que llamas por teléfono**:
+
+- No recuerda nada entre llamadas: cada vez que llamas, **le lees en voz alta toda la conversación** hasta ese momento.
+- Tiene una **mesa de tamaño fijo** (la ventana de contexto): solo puede tener a la vista lo que cabe en ella, incluida la respuesta que está dando.
+- Cobra **por palabra leída y por palabra dicha** (en realidad, por token), y dictar cuesta más que escuchar.
+- Tu **servidor es la centralita** de la empresa. La tarjeta de crédito de la empresa (la API key) está en la centralita; el cliente solo pide a la centralita que llame.
+
+La metáfora tiene un límite que conviene no olvidar: un consultor humano sabría decir «de eso no tengo ni idea». Un modelo puede responder con la misma seguridad cuando acierta y cuando no. Por eso la centralita (tu código) no puede fiarse sin más.
+
+---
+
+## Tokens: la unidad en la que se mide todo
+
+Los tokens son, según el glosario de Claude, las unidades más pequeñas que procesa un modelo, y pueden corresponder a palabras, subpalabras, caracteres o incluso bytes. Cuántos caracteres representa un token depende del modelo y del idioma. A fecha de esta revisión, el glosario indica que los modelos Claude 4.7 y posteriores usan un tokenizador nuevo que produce aproximadamente un 30 % más de tokens para el mismo texto que los anteriores, en los que un token equivalía a unos 3,5 caracteres en inglés. Para contar con exactitud hay que usar el endpoint de **conteo de tokens** (`POST /v1/messages/count_tokens`) con el modelo que vas a usar.
+
+Esto tiene una consecuencia práctica inmediata: un límite de «100 palabras» no es un límite de coste. La doc de latencia advierte de que, como los LLM cuentan tokens y no palabras, pedir un número exacto de palabras funciona peor que pedir un número de frases o párrafos. El tope duro es el parámetro `max_tokens`, y es realmente duro: cuando la respuesta lo alcanza, la API la corta, quizá a mitad de frase o de palabra.
+
+<AntesDeSeguir>
+
+Una función simula un «modelo» que iba a decir siete tokens y le pones `max_tokens = 4`. ¿Cómo acaba el texto y qué `stop_reason` recibes?
+
+```js
+const tokens = ["El ", "plan ", "pro ", "inclu", "ye ", "tres ", "usuarios."];
+const salida = tokens.slice(0, 4);
+console.log(salida.join(""));
+```
+
+<Respuesta>
+
+Imprime `El plan pro inclu`. El corte cae donde caen los tokens, no donde caen las palabras. Con la API real, además, la respuesta trae `stop_reason: "max_tokens"`: es la señal de que el texto está incompleto. Una interfaz que lo muestra como si fuera una respuesta entera está mintiendo al usuario.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba justo eso: qué ves cuando el límite corta y qué cuenta como «respuesta completa».
+
+<Pregunta id="ai-llm-max-tokens-corte" />
+
+Y esta, la confusión entre palabras y tokens a la hora de poner límites.
+
+<Pregunta id="ai-llm-token-palabras" />
+
+## La ventana de contexto: la mesa del consultor
+
+La doc define la ventana de contexto como todo el texto al que el modelo puede referirse al generar una respuesta, **incluida la propia respuesta**; es su «memoria de trabajo». Cuenta todo lo que viaja en la petición: el system prompt, cada mensaje de `messages` (con resultados de herramientas, imágenes y documentos), las definiciones de herramientas, y lo que el modelo genera, incluido su razonamiento si lo activas. Cada respuesta informa de lo consumido en el campo `usage`.
+
+Hay dos ideas que explican la segunda pregunta del ticket, la factura:
+
+1. **La API no tiene memoria de conversación.** Para que el modelo «recuerde», tu app reenvía el historial entero en cada petición. La doc lo dice así: la entrada y la salida de un turno pasan a formar parte de la entrada del siguiente.
+2. **Por tanto, pagas el historial una y otra vez.** Si cada turno añade tokens, la entrada de la petición n es la suma de todo lo anterior. El coste de una conversación crece más rápido que lo que escribe el usuario.
+
+<AntesDeSeguir>
+
+Tres turnos. Los números son tokens: el usuario escribe 20 y el modelo responde 100; luego 15 y 80; luego 30 y 120. Si cada petición reenvía el historial, ¿cuántos tokens de **entrada** se envían en total entre las tres peticiones? ¿Y cuántos tokens distintos hay en la conversación?
+
+<Respuesta>
+
+Las entradas son 20, 135 y 245: suman **400** tokens de entrada facturados. Pero en toda la conversación solo hay 365 tokens distintos (20 + 100 + 15 + 80 + 30 + 120). Los 35 de diferencia son tokens antiguos que se han vuelto a enviar. En una conversación de diez turnos la diferencia ya no es pequeña, y esa es la respuesta a la pregunta de Finanzas: el gasto crece con el **historial acumulado**, no con los mensajes nuevos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ai-llm-historial-acumulado" />
+
+### Qué pasa cuando no cabe
+
+Si la entrada por sí sola supera la ventana, la API responde con un 400 `invalid_request_error` en todos los modelos. En los modelos Claude 4.5 y posteriores, si la entrada cabe pero entrada más `max_tokens` la supera, la API acepta la petición y la generación puede acabar con `stop_reason: "model_context_window_exceeded"`; los modelos anteriores devolvían un error de validación. Y hay un matiz que la doc subraya: **más contexto no es automáticamente mejor**. A medida que crece el número de tokens, la precisión y el recuerdo se degradan (el *context rot* que menciona la doc), así que decidir qué entra en el contexto importa tanto como cuánto espacio queda.
+
+<Pregunta id="ai-llm-ventana-desbordada" />
+
+<Callout type="cuidado">
+
+Los tamaños de ventana, los identificadores de modelo, los precios y los límites de ritmo **cambian con frecuencia**. Esta lección no los fija: cuando necesites un número, léelo en la tabla de modelos y en las páginas de precios y límites de la documentación oficial (enlazadas al final), y guarda el modelo en una variable de configuración, no en el código.
+
+</Callout>
+
+## Coste: entrada, salida y caché
+
+El coste se calcula con los tokens de `usage` y una tarifa por millón de tokens que es distinta para la entrada y la salida, y que depende del modelo. Con prompt caching, la entrada se reparte en tres campos: `input_tokens` (solo lo que va **después** del último punto de caché), `cache_read_input_tokens` y `cache_creation_input_tokens`. La doc da la fórmula del total:
+
+```text
+total_input_tokens = cache_read_input_tokens + cache_creation_input_tokens + input_tokens
+```
+
+Con un documento de 200.000 tokens en caché y una pregunta de 50, verías `input_tokens: 50` aunque la entrada total sea de 200.050. Si construyes un panel de costes y solo sumas `input_tokens`, **subestimas** la ventana consumida. Las tarifas de lectura de caché son una fracción de la tarifa base de entrada, y por eso la caché abarata el gasto, pero los tokens cacheados siguen ocupando la ventana. El ejercicio de la sección de práctica pone esta aritmética en código.
+
+## Latencia: TTFT y longitud de la respuesta
+
+La doc de latencia distingue dos medidas: la latencia total y el **tiempo hasta el primer token** (TTFT). La segunda es la que importa cuando enseñas la respuesta a medida que llega. Para reducir la latencia propone, entre otras cosas, elegir el modelo adecuado, recortar los tokens del prompt y de la salida, y usar streaming, que mejora la capacidad de respuesta *percibida*. El streaming no hace que el modelo piense más rápido: hace que el usuario no mire una pantalla en blanco. Lo construirás en la próxima lección.
+
+<Pregunta id="ai-llm-ttft-streaming" />
+
+## Alucinaciones: qué hace la documentación y qué no promete
+
+Primera pregunta del ticket: ¿por qué inventó una tarea? Porque su código le pidió «las tareas de la usuaria» sin darle las tareas. El modelo no tiene acceso a tu base de datos; solo ve el texto que le envías. Sin datos, genera algo plausible.
+
+La doc de Claude sobre reducción de alucinaciones recomienda estrategias básicas:
+
+- **Permitir que diga «no lo sé»**, explícitamente.
+- **Fundamentar en citas literales** cuando hay documentos largos: pedirle primero que extraiga citas palabra por palabra y que base su respuesta en ellas.
+- **Verificar con citas**: que cada afirmación vaya acompañada de la cita que la respalda y que **retire** las que no encuentre.
+
+Y técnicas avanzadas: ejecutar la misma petición varias veces y comparar las salidas (las incoherencias pueden delatar alucinaciones), pedirle que verifique o amplíe sus propias respuestas en una segunda petición, y **restringirlo** a la información que le das, no a su conocimiento general. Todas vienen con una advertencia que conviene leer dos veces: reducen significativamente las alucinaciones, **no las eliminan**; hay que validar la información crítica. Y no esperes ayuda de la temperatura: el glosario aclara que con temperatura 0 los resultados siguen sin ser totalmente deterministas.
+
+<Pregunta id="ai-llm-alucinacion-tecnica" />
+
+Hay una trampa en «verificar con citas» que el ejercicio de la práctica te hace tocar: comprobar que la cita **existe** en el documento es barato y automático; comprobar que **respalda** la afirmación no lo es.
+
+---
+
+## Llamar al modelo desde el servidor
+
+Volvamos a la tercera pregunta del ticket. El código del principio guarda la clave en `NEXT_PUBLIC_ANTHROPIC_API_KEY`. La doc de variables de entorno de Next.js lo explica: las variables **sin** el prefijo `NEXT_PUBLIC_` solo están disponibles en el entorno de Node.js; las que **lo llevan** se sustituyen por su valor en tiempo de build dentro del JavaScript que se envía al navegador. Esa clave está, literalmente, en el bundle que descarga cada visitante.
+
+El SDK de Anthropic ya lo sabe: por defecto se niega a funcionar en un entorno de navegador, porque «arriesga exponer tus credenciales secretas a atacantes», y obliga a escribir `dangerouslyAllowBrowser: true` para saltarse la protección. Ese nombre no es casual. Y la doc de claves de Claude lo resume en una frase: mantén las claves fuera del control de versiones, del código de cliente y de los prompts. Una clave publicada debe tratarse como comprometida: se desactiva o se borra desde la consola y se crea otra.
+
+<Pregunta id="ai-arq-public-key-nextjs" />
+
+La regla del prefijo es mecánica, y por eso se puede modelar con unas pocas líneas.
+
+<Pregunta id="ai-arq-env-expuestas" />
+
+### La arquitectura mínima
+
+La corrección tiene una forma muy concreta: el navegador **nunca** habla con el proveedor. Habla con tu servidor, y tu servidor (la centralita) habla con el proveedor.
+
+```text
+Navegador ──POST /api/chat──▶ Route Handler (tu servidor) ──POST /v1/messages──▶ API de Claude
+          ◀── { texto } ────        ANTHROPIC_API_KEY        ◀── mensaje ────────
+```
+
+Un Route Handler de Next.js 16 que lo implementa, con las convenciones de este curso (`getCurrentUser()`, validación con Zod, el servidor decide `model` y `max_tokens`):
+
+```ts
+// app/api/chat/route.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { getCurrentUser } from "@/lib/auth/current-user";
+import { permitir } from "@/lib/limiter";
+
+// Lee ANTHROPIC_API_KEY del entorno del servidor.
+const client = new Anthropic();
+
+const Cuerpo = z.object({
+  messages: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(4000) }))
+    .min(1)
+    .max(20),
+});
+
+export async function POST(request: Request) {
+  const usuario = await getCurrentUser();
+  if (!usuario) return Response.json({ error: "no autorizado" }, { status: 401 });
+  if (!permitir(usuario.id)) return Response.json({ error: "demasiadas peticiones" }, { status: 429 });
+
+  const cuerpo = Cuerpo.safeParse(await request.json().catch(() => null));
+  if (!cuerpo.success) return Response.json({ error: "petición inválida" }, { status: 400 });
+
+  try {
+    const respuesta = await client.messages.create(
+      {
+        model: process.env.AI_MODEL!, // el servidor decide el modelo
+        max_tokens: 1024, // y el tope de salida
+        system: "Eres el asistente de DevBoard. Responde solo con las tareas que te damos.",
+        messages: cuerpo.data.messages,
+      },
+      { signal: request.signal },
+    );
+    const texto = respuesta.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+    return Response.json({ texto });
+  } catch (error) {
+    if (error instanceof Anthropic.APIError && (error.status === 429 || error.status === 529)) {
+      return Response.json({ error: "el asistente está ocupado, reintenta en un momento" }, { status: 503 });
+    }
+    return Response.json({ error: "servicio no disponible" }, { status: 502 });
+  }
+}
+```
+
+Varias decisiones merecen explicación:
+
+- **Los métodos que no son `GET` no se cachean** en los Route Handlers (lo dice la doc de Next.js), así que una `POST` como esta siempre ejecuta su código.
+- **El orden importa**: primero identificas, luego limitas el ritmo, luego validas, y solo al final llamas al modelo. Cada paso que falla ahorra una llamada que cuesta dinero.
+- **El cliente solo manda mensajes.** El modelo, el `system` y el `max_tokens` los fija el servidor; si los aceptaras del cuerpo, cualquiera podría pedir el modelo más caro y la respuesta más larga.
+- **El error que ve el usuario no es el error del proveedor.** Un mensaje de error original puede contener datos internos; el usuario recibe una frase genérica y tú registras el detalle (con el `request-id` que toda respuesta trae, para poder reclamar con soporte).
+- **`request.signal`** se pasa al SDK para que, si el usuario se va, la llamada al proveedor se cancele. Lo comprobamos ejecutando una app Next.js 16.4.6 real: al cortar el cliente, `request.signal` se dispara.
+
+### Cómo comprobar la forma de las peticiones sin gastar un céntimo
+
+No necesitas un modelo ni una clave real para saber qué envía tu código. El SDK acepta `baseURL` (o la variable `ANTHROPIC_BASE_URL`): apúntalo a un servidor HTTP falso local que registre lo que recibe. Así se verificó esta lección. Contra un servidor falso, `client.messages.create(...)` produce:
+
+```text
+POST /v1/messages
+authorization: Bearer <la clave>      anthropic-version: 2026-10-21      content-type: application/json
+{"model":"…","max_tokens":1024,"system":"…","messages":[{"role":"user","content":"hola"}]}
+```
+
+La doc de la API indica que para peticiones HTTP directas se envían las cabeceras de autenticación (`Authorization: Bearer …`, o la heredada `x-api-key`), `anthropic-version` y `content-type`, y que el SDK las pone por ti. Con esta forma comprobada puedes escribir tests de tu Route Handler que no dependan del proveedor: el servidor falso devuelve un mensaje, un 529 o una respuesta lenta, y compruebas que tu ruta devuelve 200, 503 o cancela.
+
+<Profundiza titulo="Qué comprobó el servidor falso en esta lección">
+
+Con un Route Handler como el anterior, `next start` y un servidor HTTP falso como proveedor, se comprobó: (1) sin sesión, 401 y **ninguna** petición llega al proveedor; (2) un cuerpo con `max_tokens: 99999` y `model` arbitrarios llega al proveedor con `max_tokens: 1024` y el modelo del servidor; (3) un cuerpo inválido da 400 sin llamar al proveedor; (4) un 529 del proveedor produce 3 peticiones (el SDK reintenta 2 veces por defecto) y un 503 hacia el cliente; (5) la sexta petición seguida de un usuario recibe 429 con un límite de cinco; (6) si el cliente corta mientras el proveedor tarda, el servidor falso ve cerrarse su conexión. Cada punto es un test que puedes escribir en tu proyecto.
+
+Lo que **no** se comprobó, por no haber acceso a un modelo: cómo responde de verdad Claude. Todo lo que dice esta lección sobre su comportamiento sale de la documentación oficial, enlazada abajo.
+
+</Profundiza>
+
+<Pregunta id="ai-arq-endpoint-sin-sesion" />
+
+## Límites, errores y reintentos
+
+Cuarta pregunta del ticket: ¿cómo evitas que cualquiera gaste tu dinero? Con límites en **tres capas**: los tuyos, los del SDK y los del proveedor.
+
+**Los tuyos.** Autenticación, límite de peticiones por usuario, tope de mensajes y de longitud, y `max_tokens` fijo. El limitador del ejemplo guarda sus datos en memoria: sirve para entender la idea, pero en producción cada instancia del servidor tiene su propia memoria, así que se usa un almacén compartido.
+
+**Los del proveedor.** La doc de límites de ritmo explica que se miden en peticiones por minuto (RPM), tokens de entrada por minuto (ITPM) y tokens de salida por minuto (OTPM), y que se superan con un 429 que describe cuál se excedió, normalmente con la cabecera `retry-after`. Los límites se organizan en niveles (*tiers*) que suben con el uso, y cada nivel tiene además un **tope de gasto mensual**. Las cabeceras `anthropic-ratelimit-*` te dicen cuánto te queda. Los números concretos están en la doc y cambian: no los copies a tu código.
+
+Los errores siguen un formato predecible (esta es la lista de la doc en esta revisión): 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 409 `conflict_error`, 413 `request_too_large`, 429 `rate_limit_error`, 500 `api_error`, 504 `timeout_error` y 529 `overloaded_error`. El cuerpo es JSON con un objeto `error` con `type` y `message`, y un `request_id`. Un 529 puede aparecer cuando hay mucho tráfico en toda la plataforma; reintentar tiene sentido. Un 401 no se arregla reintentando.
+
+<Pregunta id="ai-arq-reintentos-sdk" />
+
+Hay un 429 que **no** se arregla esperando: el del tope de gasto. La doc lo describe: al alcanzarlo, el uso se pausa hasta las 00:00 UTC del primer día del mes siguiente (salvo que pidas un límite mayor), la respuesta es un 429 `rate_limit_error` **sin** `retry-after`, y el campo `error.details.error_code` vale `enforced_spend_limit_reached`. Los reintentos automáticos del SDK fallan hasta que se restablezca el acceso. También puedes fijar tu propio límite de gasto por debajo del de tu nivel; si lo alcanzas, la respuesta es un 400 `invalid_request_error`.
+
+<Pregunta id="ai-arq-429-tope-de-gasto" />
+
+<Callout type="clave">
+
+Tu servidor es la única parte que ve la clave y el único sitio donde puedes imponer límites. Todo lo que llegue del navegador es una **petición de un desconocido**: se autentica, se acota, se valida y, solo entonces, se traduce a una llamada al modelo con parámetros que decides tú.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+Volvamos al #1187.
+
+1. **¿Por qué el gasto crece más rápido que los mensajes?** Porque cada petición reenvía el historial completo. En el ejemplo, 365 tokens distintos se facturaron como 400 de entrada; con conversaciones largas la brecha se agranda. Se mide con `usage` (sumando también los campos de caché), se acota con límites de mensajes, `max_tokens` fijo y, si hace falta, recortando o resumiendo el historial.
+2. **¿Por qué inventó una tarea?** Nadie le dio las tareas. El arreglo es darle las tareas reales de la usuaria en la petición, permitirle decir «no lo sé» y pedir citas verificables; y aun así, tratar su salida como no confiable cuando es crítica.
+3. **¿Qué tiene de malo la clave?** `NEXT_PUBLIC_` la incrusta en el JavaScript de cada visitante. Se rota, se guarda como `ANTHROPIC_API_KEY` (sin prefijo) y se usa solo desde un Route Handler o una Server Action.
+4. **¿Cómo evitas que cualquiera te gaste el dinero?** Con la ruta de la sección anterior: sesión, límite por usuario, entrada validada y acotada, `model` y `max_tokens` fijados por el servidor, errores genéricos hacia el cliente y un tope de gasto propio en la consola.
+
+---
+
+## Práctica: las cuentas y la ruta del asistente
+
+El runner no tiene red ni modelos, así que **modelas** cada pieza con funciones puras y simulas el proveedor. Los precios de los tests son ficticios: los reales están en la documentación oficial. Primero, la aritmética del ticket: ventana, historial acumulado y coste con caché.
+
+<Ejercicio id="ai-llm-presupuesto-de-contexto" />
+
+Ahora la técnica «verificar con citas» de la documentación: retira lo que el modelo no puede respaldar.
+
+<Ejercicio id="ai-llm-citas-literales" />
+
+La regla del prefijo `NEXT_PUBLIC_` como auditoría de entorno: la que habría detectado el problema en la revisión.
+
+<Ejercicio id="ai-arq-variables-expuestas" />
+
+Y para cerrar, la ruta del servidor con el orden de comprobaciones y los errores genéricos.
+
+<Ejercicio id="ai-arq-manejador-de-chat" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves el modelo como un consultor al que hay que leerle toda la conversación en cada llamada: sabes que la ventana de contexto incluye la propia respuesta, por qué el coste crece con el historial y no solo con los mensajes nuevos, qué tres campos suman la entrada cuando hay caché, y por qué `max_tokens` es un tope y no un objetivo. Sabes qué dice la documentación sobre alucinaciones (permitir «no lo sé», citas literales, restringir la fuente) y también lo que no promete: que desaparezcan. Del lado de la arquitectura, sabes que `NEXT_PUBLIC_` publica, que la clave vive solo en el servidor y que la ruta que la usa tiene que autenticar, limitar, validar y fijar los parámetros caros antes de llamar; que el SDK reintenta los errores transitorios pero no los 401, y que el 429 del tope de gasto no se arregla esperando.
+
+La ruta que escribiste devuelve la respuesta cuando el modelo termina. Con respuestas largas, eso significa un usuario mirando una pantalla en blanco: es el problema de la TTFT. En la siguiente lección harás que el texto aparezca a medida que llega, con eventos enviados por el servidor, y que el usuario pueda cancelarlo; y que, cuando tu código necesite datos y no prosa, el modelo conteste con una estructura que **tu código valida** siempre antes de fiarse de ella.

@@ -1,0 +1,387 @@
+## Un ticket con dos capturas de pantalla
+
+El lunes llega este ticket a DevBoard, la aplicación de tableros que llevas construyendo:
+
+> **#2107 — "Mi tablero ha desaparecido y el de otra persona tiene un comentario raro".** Una
+> usuaria dice que ha perdido un tablero que no había borrado. En los registros aparece la
+> llamada `deleteBoard(42)` hecha con la sesión de **otra** cuenta. Además, un comentario del
+> tablero 17 muestra un icono de imagen rota y, según soporte, "abre cosas" al pasar el ratón.
+
+Abres el código y encuentras dos cosas que, por separado, parecían inofensivas:
+
+```tsx
+// app/boards/[id]/page.tsx: solo entra quien tiene sesión
+export default async function BoardPage({ params }) {
+  const user = await getCurrentUser();           // redirige a /login si no hay sesión
+  ...
+  return <form action={deleteBoard.bind(null, id)}><button>Borrar</button></form>;
+}
+
+// app/boards/actions.ts
+"use server";
+export async function deleteBoard(id: number) {
+  await db.delete(boards).where(eq(boards.id, id));   // ¿quién llama? ¿de quién es?
+}
+
+// components/comment.tsx
+<div dangerouslySetInnerHTML={{ __html: comment.body }} />
+```
+
+La página exige sesión, así que "está protegido". Pero algo falla. Esta lección responde a cuatro
+preguntas:
+
+1. ¿Por qué comprobar que hay sesión **no** es lo mismo que comprobar que **puedes** hacer esto?
+2. ¿Dónde se pone la comprobación para que no se olvide en ningún sitio? (la *Data Access Layer*)
+3. ¿Qué dos fallos son los del ticket, y cómo se evitan XSS, CSRF, inyección SQL y fugas de secretos?
+4. ¿Por qué CORS **no** habría evitado nada de esto?
+
+Todo el contenido es defensivo: cómo se rompe lo suficiente para entender qué cerrar, y cómo se cierra.
+
+---
+
+## Por qué hay tantas cerraduras
+
+Durante años la web fue de documentos públicos. Cuando empezaron a vivir en ella aplicaciones con
+cuentas, el navegador heredó una decisión de diseño: **adjunta automáticamente las cookies del
+sitio a cada petición a ese sitio**, la haya originado tu página o cualquier otra. De esa comodidad
+sale casi toda la lista de este tema: si el navegador manda la cookie solo, otro sitio puede
+provocar peticiones en tu nombre (CSRF); si tu página pinta como HTML lo que escribió otra
+persona, su código corre con tus permisos (XSS); y si el servidor se fía de "es el usuario correcto" sin
+mirar a qué recurso accede, cualquiera con cuenta puede tocar lo de todos (autorización rota).
+
+La imagen que usaremos es la de **un edificio de oficinas con muchas puertas**. No existe una
+cerradura universal: cada puerta (la entrada de datos, la salida a HTML, la consulta a la base de datos,
+la cookie, el origen de la petición) necesita **la suya**, y la regla maestra es que **la puerta se
+cierra por defecto**: un olvido debe dejarte fuera, no dentro. A lo largo de la lección, cada
+vulnerabilidad es una puerta y cada defensa, su cerradura. Y como ningún edificio confía en una sola
+cerradura, hablaremos de **defensa en profundidad**: varias capas, de modo que el fallo de una no
+lo entregue todo.
+
+---
+
+## Autorización: quién eres y qué puedes tocar
+
+Dos preguntas distintas, que se confunden constantemente:
+
+- **Autenticación**: ¿quién eres? (la lección anterior: sesión, cookie, OAuth).
+- **Autorización**: ¿puedes hacer **esto** sobre **este recurso**?
+
+En el edificio: la portería comprueba tu tarjeta (autenticación); la sala de archivo comprueba si
+**esa carpeta** es tuya (autorización). Un ticket con una tarjeta válida no abre todas las carpetas.
+
+El fallo del ticket tiene nombre: **IDOR** (*Insecure Direct Object Reference*, referencia directa
+insegura a un objeto). La guía de OWASP sobre autorización lo resume en una frase: cambiar o adivinar un
+identificador no debe dar acceso, y por eso hay que comprobar el acceso **en cada petición** al
+objeto concreto. Otras reglas de la misma guía, en lenguaje de edificio:
+
+- **Denegar por defecto**: sin una regla que lo permita, no se entra.
+- **Mínimo privilegio**: cada cuenta recibe solo lo que necesita.
+- **Validar permisos en todas las peticiones**: "en la mayoría" no basta.
+- **Nunca confiar en comprobaciones del cliente**: ocultar un botón es experiencia de usuario, no seguridad.
+
+<Pregunta id="back-authz-idor-predecir" />
+
+<AntesDeSeguir>
+
+Dos versiones de "mis notas". Ana tiene sesión y el cliente envía un `userId` en la petición. ¿Qué
+imprime?
+
+```js
+const filas = [
+  { userId: "ana", nota: "a" },
+  { userId: "luis", nota: "l" },
+];
+const listarPorParametro = (sesion, userIdDelCliente) =>
+  filas.filter((f) => f.userId === userIdDelCliente).map((f) => f.nota).join(",");
+const listarPorSesion = (sesion) =>
+  filas.filter((f) => f.userId === sesion.id).map((f) => f.nota).join(",");
+
+console.log(listarPorParametro({ id: "ana" }, "luis"));
+console.log(listarPorSesion({ id: "ana" }));
+```
+
+<Respuesta>
+
+Imprime `l` y después `a`. La primera versión devuelve las notas de Luis a Ana porque **se fía de
+un dato que manda el cliente**. La segunda usa el identificador que sale de la sesión validada en
+el servidor y no hay forma de pedir otro. Regla práctica: el "quién" nunca viaja en el formulario;
+sale de la sesión.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="back-authz-denegar-por-defecto" />
+
+### La Data Access Layer: una sola ventanilla
+
+Comprobar permisos en cada sitio funciona hasta que alguien olvida uno. La guía de seguridad de datos de
+Next.js (`node_modules/next/dist/docs/01-app/02-guides/data-security.md`) recomienda para
+proyectos nuevos una **Data Access Layer (DAL)**: una librería interna que controla **cómo y cuándo
+se leen los datos y qué llega al render**. Debe:
+
+- ejecutarse **solo en el servidor** (`import "server-only"` rompe el *build* si se importa en el cliente),
+- **comprobar la autorización**,
+- devolver **DTOs** (objetos de transferencia de datos) mínimos: solo los campos que esa persona puede ver.
+
+En el edificio es **la ventanilla única**: nadie entra a los archivos; pides el documento y la
+ventanilla te da una copia con lo que te corresponde.
+
+Este mismo repositorio hace una parte de esto, así que léelo: `src/lib/auth/current-user.ts`
+exporta `getSessionUser()` (envuelto en `cache` de React para resolver la sesión una vez por petición)
+y `getCurrentUser()`, que redirige a `/login` si no hay usuario. La función solo devuelve un `CurrentUser`
+con `id`, `name` e `image`: no la fila entera ni el correo. Comprueba además que el correo esté
+verificado y en la lista de permitidos. Y fíjate en `src/proxy.ts`: el comentario dice que es un
+**chequeo optimista** (solo mira si existe la cookie) y que "la validación real ocurre en
+`getCurrentUser()`". Es la separación que recomienda la doc: el proxy es una primera puerta barata; la
+decisión de verdad está en la DAL.
+
+Y en `src/app/marcador/actions.ts`, la acción `saveBookmark` hace lo que el ticket no hacía: valida la
+entrada con Zod, llama a `getCurrentUser()` y escribe `userId: user.id`, **tomado de la sesión, no del
+argumento**.
+
+```ts
+export async function saveBookmark(raw: z.input<typeof input>) {
+  const data = input.parse(raw);
+  const user = await getCurrentUser();
+  ...
+  const values = { ...data, userId: user.id, updatedAt: new Date() };
+```
+
+<Callout type="clave">
+
+Una Server Action es un punto de entrada propio, alcanzable por POST directo. La doc de Next.js lo dice
+claro: una comprobación a nivel de página **no se extiende** a las acciones definidas en ella. Dentro de cada
+acción: validar la entrada, comprobar el usuario y comprobar que ese usuario puede tocar **ese** recurso
+(autorización, no solo autenticación). Mejor aún: que lo haga la DAL y la acción sea fina.
+
+</Callout>
+
+<Pregunta id="back-authz-accion-no-heredada" />
+
+<Pregunta id="back-authz-dal-dto" />
+
+<Profundiza titulo="Roles, atributos y relaciones">
+
+Un `if (user.role === "admin")` es RBAC (control de acceso por roles) y funciona hasta que aparecen
+reglas como "puede editar si es miembro **de este** proyecto". OWASP señala que RBAC tiene limitaciones
+para decisiones a nivel de objeto y recomienda, normalmente, preferir ABAC (atributos: hora, dispositivo,
+propietario…) o ReBAC (relaciones usuario-recurso). En DevBoard, "miembro del proyecto" es una relación:
+el ejercicio de esta lección usa la forma más simple (autor o administrador) para centrarse en el patrón.
+
+</Profundiza>
+
+---
+
+## XSS: cuando tu página ejecuta lo que escribió otro
+
+MDN define XSS como conseguir que un sitio ejecute código malicioso **como si fuese parte del sitio**,
+y señala las dos condiciones: aceptar entrada que alguien pudo fabricar y meterla en la página sin tratarla.
+El ejemplo clásico de MDN es el del ticket: un comentario guardado en la base de datos y servido a
+todos los visitantes (XSS almacenado). Una vez ejecuta, el código corre con tus permisos: lee el DOM, usa
+tu sesión y puede enviar peticiones válidas como tú; por eso OWASP advierte que **el XSS invalida las defensas contra CSRF**.
+
+La defensa primaria es **codificar la salida según el contexto**: la guía de OWASP distingue
+cuerpo HTML, atributos (siempre entrecomillados), JavaScript, CSS y URLs, y insiste en que no hay una
+técnica única. La pregunta siguiente lo demuestra con dos funciones de escape y un atributo entrecomillado:
+
+<Pregunta id="back-seg-escapar-atributo" />
+
+React hace esto por ti: las expresiones `{valor}` en hijos y atributos se escapan. Lo comprobamos
+con `react-dom/server` (React 19.3): `<p>{"<img src=x onerror=\"alert(1)\">"}</p>` genera
+`&lt;img src=x onerror=&quot;alert(1)&quot;&gt;`, y un `value` o un `alt` con comillas sale con
+`&quot;`. La excepción que la documentación de React marca con letras grandes es
+`dangerouslySetInnerHTML`: (paráfrasis de su advertencia: si el HTML no es de confianza, por ejemplo porque se basa en datos de usuario, se corre el riesgo de introducir una vulnerabilidad XSS). Genera el
+HTML tal cual (`<p><img src=x onerror="alert(1)"></p>` en la prueba).
+
+Qué hacer cuando de verdad necesitas HTML de usuarios (Markdown, texto enriquecido): **sanear** con una
+librería reputada (OWASP y MDN nombran DOMPurify), mantenerla actualizada y no modificar el resultado
+después. Y qué más:
+
+- **URLs**: valida el esquema permitido (`http`, `https`, `mailto`) antes de poner un `href`. En la
+  prueba con React 19.3, `href="javascript:…"` salió sustituido por un `throw` con un aviso de que React
+  lo bloquea; no te apoyes en eso (la guía de OWASP pide validar esquemas) y no asumas lo mismo de otros
+  motores de plantillas.
+- **Cookies `HttpOnly`**: JavaScript no puede leerlas (MDN), lo que limita el daño de un XSS, no lo evita.
+- **CSP** (Content Security Policy): MDN y OWASP la describen como defensa de respaldo, no primaria.
+  Una CSP estricta con *nonce* o *hash* impide que el navegador ejecute scripts inyectados si el escape falló.
+
+<Pregunta id="back-seg-xss-react-sinks" />
+
+---
+
+## CSRF: peticiones en tu nombre
+
+Con la cookie viajando sola, una página de otro sitio puede hacer que el navegador envíe, por ejemplo, un
+formulario `POST` a tu API **con la cookie de la víctima**. Es CSRF (*Cross-Site Request Forgery*).
+OWASP lo defiende en capas:
+
+- **Token de sincronización** (o *double submit* firmado y atado a la sesión) que el atacante no puede conocer.
+- **Verificar `Origin`** (y `Referer`) como defensa en profundidad; la guía avisa de que las cabeceras ausentes
+  o `Origin: null` no son prueba de petición del mismo origen.
+- **Cookies `SameSite`**: "Strict" solo envía la cookie en peticiones del mismo sitio; "Lax" también cuando navegas
+  desde otro sitio (MDN); si no pones atributo, "algunos navegadores" aplican Lax por defecto. OWASP
+  lo considera defensa en profundidad que **no sustituye** una defensa CSRF propia.
+- **No cambiar estado con GET**.
+- Cabeceras personalizadas en peticiones AJAX: provocan preflight, por lo que dependen de una configuración CORS correcta.
+
+Lo que hace Next.js, según su doc: las Server Actions solo aceptan `POST`, y además comparan la cabecera
+`Origin` con `Host` (o `X-Forwarded-Host`), abortando si no coinciden; para proxies hay
+`experimental.serverActions.allowedOrigins`. El middleware `csrf` de Hono hace algo parecido: valida `Origin` y
+`Sec-Fetch-Site` (permite si **una** de las dos pasa), y solo comprueba métodos que cambian estado con cuerpos de
+**formulario** (`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`). Lo medimos con Hono: un
+`POST` de formulario con `Origin` ajeno da 403, el mismo con `Content-Type: application/json` pasa. Moraleja: **conoce qué
+cubre tu defensa**; un endpoint JSON necesita además autenticación bien hecha, `SameSite` o cabeceras personalizadas.
+
+<Pregunta id="back-seg-csrf-get-samesite" />
+
+---
+
+## CORS: una política del navegador, no una defensa del servidor
+
+CORS suele confundirse con un cortafuegos. MDN es claro: es un mecanismo basado en cabeceras por el que un
+servidor indica **qué otros orígenes puede dejar el navegador leer**; es una **relajación** de la política del
+mismo origen, no un sistema de control de acceso del servidor.
+
+- Una petición **simple** (GET/HEAD/POST con cabeceras seguras y `Content-Type` de formulario) se envía
+  igualmente; el servidor tiene que optar por dejar al script leer la respuesta con
+  `Access-Control-Allow-Origin`. MDN lo explica así (paráfrasis): como un `<form>` ya podía enviar peticiones simples a cualquier origen antes de que existieran `fetch` y `XMLHttpRequest`, quien escribe un servidor ya debe protegerse de CSRF.
+- Las **no simples** (por ejemplo `Content-Type: application/json`, o `PUT`/`DELETE`) llevan antes un
+  **preflight** `OPTIONS` con `Access-Control-Request-Method/Headers`; solo si el servidor lo aprueba (con
+  `Allow-Methods`, `Allow-Headers`, y opcionalmente `Max-Age` para cachearlo) se envía la petición real.
+- Con **credenciales** (`credentials: "include"`), el servidor **no puede** usar `*` en Allow-Origin (ni en Allow-Headers/Methods/Expose-Headers):
+  tiene que devolver el origen concreto, y MDN pide `Vary: Origin` cuando el valor varía.
+
+Lo ejecutamos con un servidor Hono: con `cors({ origin: ["https://app.example"], credentials: true, … })`, un
+origen de la lista recibe `Access-Control-Allow-Origin: https://app.example` y `Vary: Origin`; uno ajeno no
+recibe cabecera de permiso **pero el servidor ejecutó el handler igualmente** (en la prueba, el contador de peticiones subió). Y
+con `cors()` sin opciones, Hono responde `Access-Control-Allow-Origin: *`, que es su valor por defecto.
+
+<AntesDeSeguir>
+
+Un POST con `Content-Type: application/json` desde `https://app.example` hacia `https://api.example`
+con la política CORS de arriba. ¿Qué viaja primero por la red?
+
+<Respuesta>
+
+Un `OPTIONS` (preflight) con `Origin`, `Access-Control-Request-Method: POST` y
+`Access-Control-Request-Headers: content-type`: el JSON no es un tipo de contenido "simple". Si la
+respuesta lo aprueba, el navegador envía después el POST. Un POST de formulario clásico se habría
+enviado directamente, sin preflight.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="back-seg-cors-no-bloquea-peticion" />
+
+<Pregunta id="back-seg-cors-credenciales" />
+
+---
+
+## Inyección SQL: los datos no son sintaxis
+
+Si concatenas la entrada en una cadena SQL, la comilla que escribió el usuario cierra tu literal y el resto es
+**sintaxis**. La defensa primaria que recoge OWASP son las **consultas parametrizadas**: la estructura SQL se define aparte, y los
+valores se enlazan por la API de la base de datos. Escapar a mano está "fuertemente desaconsejado".
+
+En un cliente real: `db.query("SELECT … WHERE email = $1", [email])` (Postgres) o `.all(email)` con `?` (SQLite).
+Probamos con Postgres real (PGlite): la misma entrada `x' OR '1'='1` devuelve **las dos filas** concatenada y **cero**
+parametrizada; además, el servidor rechaza varias sentencias en una consulta preparada ("cannot insert multiple commands into a prepared statement").
+
+<Pregunta id="back-seg-sql-parametros" />
+
+**Lo que un parámetro no puede ser**: un identificador. `$1` representa un **valor**, no una columna ni una
+palabra clave. OWASP: para nombres de tabla/columna y dirección de orden usa **opciones fijas de la aplicación**
+(una lista de permitidos) y traduce la dirección a un literal `ASC`/`DESC`.
+
+<AntesDeSeguir>
+
+Con Postgres (PGlite), una tabla `users(email, role)` con `a@x.com` (role `user`) y `admin@x.com` (role `admin`).
+¿Qué orden devuelve `SELECT email FROM users ORDER BY $1` con el parámetro `"role"`?
+
+<Respuesta>
+
+El mismo que sin `ORDER BY` (`a@x.com, admin@x.com`), no ordenado por `role`. El parámetro es **un valor
+constante** (la cadena `role`), no la columna: ordenar por una constante no ordena nada. Con la columna escrita
+(`ORDER BY role`) el resultado fue `admin@x.com, a@x.com`. Por eso la columna se elige de una lista
+permitida y se escribe en la consulta, no se parametriza. El ejercicio de la lección lo modela.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Y el último cierre, el que casi nadie ve: **mínimo privilegio en la base de datos**. OWASP: nada de cuentas
+DBA o administradoras para la aplicación, y usuarios distintos para aplicaciones distintas; un fallo de
+inyección entonces tiene menos alcance.
+
+---
+
+## Secretos: lo que nunca debe llegar al navegador
+
+Un secreto es cualquier credencial (claves de API, `client_secret` de OAuth, contraseñas de BD). Reglas de la guía de OWASP:
+no incrustar secretos en el código, centralizarlos, rotarlos (de inmediato ante sospecha de compromiso), **nunca
+registrarlos**, y dar mínimo privilegio. También advierte de que las variables de entorno **no se recomiendan** si hay
+alternativas mejores, aunque en un despliegue sencillo suelen ser lo disponible.
+
+En Next.js, según su doc: las variables de entorno **solo existen en el servidor**, salvo las que empiezan por
+`NEXT_PUBLIC_`, que se exponen al cliente. Y la guía de datos añade un matiz de arquitectura: que **solo la DAL** lea
+`process.env` mantiene los secretos fuera del resto de la aplicación. Este repositorio lo hace así: `src/lib/auth/server.ts` es
+`server-only` y es el único sitio que lee `GITHUB_CLIENT_SECRET`.
+
+<Callout type="cuidado">
+
+Si un secreto se filtró (al repositorio, a un log, a un bundle público), **cambiarlo de nombre o borrar
+el commit no lo arregla**: hay que revocarlo y rotarlo, y retirarlo del sistema expuesto.
+
+</Callout>
+
+<Pregunta id="back-seg-secreto-next-public" />
+
+---
+
+## El ticket, resuelto
+
+Volvemos al #2107 con las cuatro preguntas:
+
+1. **¿Por qué la sesión no basta?** Porque `deleteBoard(42)` se creyó cualquier `id` de un usuario autenticado: autenticación sin
+   autorización, un IDOR. Y la comprobación estaba en la página, no en la acción.
+2. **¿Dónde se pone?** En la DAL: `deleteBoard` carga el tablero, comprueba que `board.ownerId === user.id` (o la regla del
+   proyecto), responde 403/404 si no, y solo entonces borra. La acción valida con Zod y delega. Denegar por defecto.
+3. **El comentario** era XSS almacenado por `dangerouslySetInnerHTML` con texto de usuario: se vuelve a `{comment.body}` (escape automático) o,
+   si hace falta formato, se sanea con una librería antes de guardarlo o pintarlo. Y revisa también otros sumideros:
+   `href`s con esquema, consultas con parámetros, y las cookies `HttpOnly`/`SameSite` como capas.
+4. **CORS** no habría evitado ni el borrado (la petición llegó con la cookie de una cuenta real y el servidor la ejecutó) ni el comentario;
+   CORS decide qué scripts de otros orígenes pueden **leer** respuestas, y no es una barrera de autorización.
+
+## Práctica: construye las cerraduras
+
+Empieza por la ventanilla del ticket: una DAL que autentica, autoriza por propiedad y devuelve DTOs.
+
+<Ejercicio id="back-authz-dal-posts" />
+
+Ahora la puerta de la base de datos: SQL parametrizado que el compilador obliga a usar, con la excepción de los identificadores.
+
+<Ejercicio id="back-seg-sql-etiquetada" />
+
+Y la puerta del HTML: escapar según el contexto y filtrar el esquema de los enlaces.
+
+<Ejercicio id="back-seg-escape-y-href" />
+
+Cierra con las dos defensas del navegador y el origen: cabeceras CORS correctas y comprobación de origen contra CSRF.
+
+<Ejercicio id="back-seg-cors-y-csrf" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Distingues **autenticación** de **autorización**, sabes por qué una página protegida no protege la acción que contiene y cómo
+una DAL (`server-only`, con comprobación de permisos y DTOs) concentra la decisión en un único sitio con "denegar por defecto".
+Sabes qué puerta cierra cada defensa: el **escape por contexto** y el saneamiento contra XSS, el **token, el `Origin` y `SameSite`**
+contra CSRF, las **consultas parametrizadas** (y listas de permitidos para identificadores) contra la inyección, y la
+**revocación y rotación** cuando un secreto se filtra. Y sabes que CORS es una política del navegador sobre lo que un script puede leer, no un guardián del servidor.
+
+Hasta aquí construiste tú el servidor y las reglas. En la siguiente lección verás el otro extremo: servicios que te
+dan base de datos, autenticación y reglas ya montadas (Supabase y Firebase) y servidores diminutos con Hono. La seguridad
+no desaparece ahí: se traslada a configurar bien las reglas.

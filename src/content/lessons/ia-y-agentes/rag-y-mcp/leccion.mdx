@@ -1,0 +1,542 @@
+## El asistente que cita una política que ya no existe
+
+Un martes llega este ticket, con captura de pantalla:
+
+> **#913 — "El asistente de ayuda de DevBoard inventa cosas".** Un cliente preguntó cuántos días
+> tiene para pedir un reembolso. El asistente respondió con total seguridad "30 días, según
+> nuestra documentación". Hace dos meses la política pasó a 14 días. Soporte no sabe de qué
+> documento sacó ese dato y el asistente no lo dice. Además, el equipo de la app móvil quiere
+> usar la misma búsqueda de documentación desde su propio editor con IA, sin que alguien
+> reescriba la integración para cada herramienta.
+
+Abres el código del asistente. Es una ruta de Next.js que manda la pregunta a un modelo con un
+prompt de sistema que dice "eres el asistente de DevBoard". Nada más. El "30 días" no sale de
+ningún sitio de tu aplicación: sale de lo que el modelo aprendió, o de lo que se inventó.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo le das al modelo **tus** documentos sin reentrenarlo, y cómo lo haces con la versión
+   correcta?
+2. ¿Qué son los embeddings, por qué se compara con el coseno y qué papel tiene Postgres?
+3. ¿Qué pasa al trocear un documento, y cómo consigues que cada afirmación lleve su fuente?
+4. ¿Cómo expones esa búsqueda para que cualquier agente o editor la use sin integración a medida?
+
+---
+
+## Por qué existe RAG
+
+Un modelo de lenguaje solo conoce lo que había en sus datos de entrenamiento y lo que cabe en el
+prompt de esa petición. Tu política de reembolsos de este trimestre no estaba en el primero, y
+meterla "a mano" en el segundo funciona hasta que tienes cientos de documentos y no caben.
+
+**RAG** (*Retrieval-Augmented Generation*, generación aumentada con recuperación) es la salida
+obvia: antes de preguntar al modelo, **buscas** los pocos fragmentos de tus documentos que
+tienen que ver con la pregunta y los **pegas en el prompt**. El modelo responde con eso delante.
+La documentación de Claude sobre *search results* lo describe en esos términos: aplicaciones
+RAG donde Claude necesita atribuir las respuestas a tus documentos.
+
+Antes de montar nada, una advertencia que el propio equipo de Anthropic hace en su artículo
+sobre *Contextual Retrieval*: si tu base de conocimiento es pequeña (menos de 200 000 tokens,
+unas 500 páginas según ese artículo), puedes **saltarte RAG** y meter todo en el prompt, con
+*prompt caching* para que sea rápido y barato. RAG es la herramienta para cuando eso ya no cabe,
+no un paso obligatorio.
+
+<Callout type="nota">
+
+Los precios, los límites de contexto y los modelos concretos cambian rápido. En esta lección
+solo verás cifras que aparecen en la documentación citada, y todas llevan su fuente. Para lo
+demás, la doc oficial vigente manda.
+
+</Callout>
+
+## Una biblioteca con bibliotecario
+
+Para toda la lección usarás una sola imagen: **una biblioteca con bibliotecario**.
+
+- **Preparar la biblioteca** (indexar, se hace antes): cortas cada libro en fichas (los
+  *chunks*), y para cada ficha se calcula una **posición en un mapa** (su *embedding*) de modo
+  que fichas que hablan de lo mismo queden cerca. Las fichas, con su posición, se guardan en un
+  archivador (una base de datos con búsqueda por cercanía).
+- **Atender una pregunta** (consultar, se hace cada vez): colocas la pregunta en **el mismo
+  mapa**, el bibliotecario trae las fichas más cercanas (la recuperación), se las pasa al lector
+  (el modelo) y el lector responde **citando el número de ficha**.
+
+La imagen se amplía con cada capa, pero ya avisa de algo importante: el bibliotecario trae lo
+**más cercano**, no lo **más verdadero**. Si el archivador tiene dos fichas de la política de
+reembolsos, una vieja y otra nueva, las dos están en el mismo rincón del mapa.
+
+### Capa 1: el mapa (embeddings y coseno)
+
+Un **embedding** es una lista de números (un vector) que representa un texto. La documentación de
+Claude lo define como una representación numérica del texto que permite medir similitud
+semántica. Un detalle práctico que esa misma página aclara: **Anthropic no ofrece un modelo de
+embeddings propio**; ofrece como ejemplo a Voyage AI (de MongoDB) y recomienda evaluar varios
+proveedores. Tú eliges el modelo, y con él, cuántas dimensiones tiene cada vector.
+
+No puedes ejecutar un modelo de embeddings en esta página (necesitaría una clave de un
+proveedor), así que para ver el mecanismo construirás **un embedding de juguete** que solo
+entiende palabras compartidas. Es un modelo mínimo con una limitación enorme que verás enseguida.
+
+```js
+const DIM = 1024;
+const VACIAS = new Set(["de", "la", "el", "lo", "que", "es", "se", "en", "por", "y", "un", "una", "para", "desde", "cada", "tengo", "puedo"]);
+
+const sinAcentos = (t) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+function hash(palabra) {
+  let h = 2166136261;
+  for (const c of palabra) {
+    h ^= c.charCodeAt(0);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+// "Embedding" de juguete: cuenta palabras en 1024 casillas y normaliza a longitud 1.
+export function embed(texto) {
+  const v = new Array(DIM).fill(0);
+  for (const p of sinAcentos(texto).split(/[^a-z0-9]+/).filter((p) => p && !VACIAS.has(p))) v[hash(p) % DIM] += 1;
+  const norma = Math.hypot(...v);
+  return v.map((x) => x / norma);
+}
+```
+
+¿Cómo se mide "cerca"? Con la **similitud coseno**: el coseno del ángulo entre los dos vectores.
+Vale 1 si apuntan en la misma dirección, 0 si son perpendiculares y -1 si son opuestos. Fíjate en
+que depende solo de la **dirección**, no de la longitud.
+
+<Pregunta id="rag-coseno-escala" />
+
+Cuando los vectores ya tienen longitud 1 (como los que fabrica `embed`), el coseno se reduce al
+producto escalar. La documentación de embeddings de Anthropic lo dice de los de Voyage AI: están
+normalizados a longitud 1, por eso coseno y producto escalar dan el mismo ranking y el segundo
+se calcula más rápido. Pero si no lo están, no es lo mismo.
+
+<Pregunta id="rag-producto-vs-coseno" />
+
+Ahora el bibliotecario de juguete: el índice son los fragmentos con su vector, y buscar es
+ordenar por similitud.
+
+```js
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0); // con longitud 1, equivale al coseno
+
+export const fragmentos = [
+  { id: "reembolsos-v1", estado: "reemplazado", texto: "El plazo de reembolso es de 30 dias desde la compra." },
+  { id: "reembolsos-v2", estado: "vigente", texto: "El plazo de reembolso es de 14 dias desde la compra." },
+  { id: "facturas", estado: "vigente", texto: "Las facturas se emiten el primer dia de cada mes." },
+  { id: "api", estado: "vigente", texto: "La API admite 1000 peticiones por hora y por clave." },
+].map((f) => ({ ...f, vector: embed(f.texto) }));
+
+export function buscar(pregunta, { k = 3, soloVigentes = false } = {}) {
+  const q = embed(pregunta);
+  return fragmentos
+    .filter((f) => !soloVigentes || f.estado === "vigente")
+    .map((f) => ({ ...f, score: dot(q, f.vector) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, k);
+}
+```
+
+<AntesDeSeguir>
+
+Con ese índice, ¿qué devuelve `buscar("cuantos dias tengo para pedir un reembolso", { k: 2 })`?
+¿Y qué devuelve `buscar("puedo devolver lo que compre")`?
+
+<Respuesta>
+
+Ejecutado de verdad:
+
+```
+cuantos dias tengo para pedir un reembolso -> reembolsos-v1:0.45  reembolsos-v2:0.45  facturas:0.00
+puedo devolver lo que compre -> reembolsos-v1:0.00  reembolsos-v2:0.00  facturas:0.00
+```
+
+Dos lecciones en dos líneas. **La primera es tu ticket**: la ficha vieja (30 días) y la nueva
+(14 días) puntúan **exactamente igual**, porque hablan de lo mismo con las mismas palabras. Si
+tomas "la mejor" sin más, el resultado depende del orden de los datos. El mapa mide *de qué
+habla* un texto, no *cuál es la versión vigente*: eso lo tienes que decidir con **metadatos**
+(aquí, `estado`; con `soloVigentes: true` la ficha vieja ni compite).
+
+**La segunda es la limitación del juguete**: "devolver lo que compré" y "reembolso" son lo mismo
+para una persona, pero comparten cero palabras (ni siquiera "compre" y "compra"), así que todo
+puntúa 0. Un modelo de embeddings entrenado está pensado precisamente para esto: que textos con
+significado parecido queden cerca aunque no compartan palabras. Tu juguete no hace eso, y por
+eso no debes sacar conclusiones de calidad de él: solo del mecanismo.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Capa 2: cortar los libros (chunking)
+
+No se embebe un documento entero: un vector por documento diluiría diez temas en uno, y el
+prompt no puede llevar libros enteros. Se corta en fragmentos. Hay dos ejes de decisión:
+
+- **Tamaño.** Fragmentos demasiado grandes mezclan temas y gastan contexto; demasiado pequeños
+  pierden el contexto que los hacía comprensibles. El artículo de Anthropic habla de fragmentos
+  de como mucho unos cientos de tokens. No hay un número universal: se prueba con tus preguntas.
+- **Solape.** Si cortas "a cuchillo", una frase importante puede quedar partida entre dos
+  fragmentos. Con **solape** (*overlap*) cada fragmento repite el final del anterior.
+
+<Pregunta id="rag-solape" />
+
+El solape arregla frases partidas, pero **no** arregla el problema de fondo que el artículo de
+Anthropic ilustra con una ficha como "El plazo es de 14 días.": suelta, no dice de qué plazo
+habla. La técnica que proponen, *Contextual Retrieval*, es anteponer a cada fragmento una
+explicación corta de dónde sale (la genera un modelo) **antes** de calcular su embedding y de
+construir un índice de palabras clave BM25. El mismo artículo reporta que combinar embeddings con
+BM25 (que acierta con identificadores y términos exactos, donde los embeddings pueden fallar) mejora
+los resultados, y que reordenar con un *reranker* mejora todavía más. Las mejoras que reportan (por ejemplo, un 35 % menos
+de fallos de recuperación en el top 20 solo con embeddings contextuales) están medidas con sus
+datos y sus modelos: tómalas como una indicación, no como una promesa para tu corpus.
+
+<Pregunta id="rag-chunk-sin-contexto" />
+
+### Capa 3: el archivador (pgvector)
+
+Para un puñado de fichas basta un array en memoria. Con miles necesitas una base de datos que
+guarde los vectores y busque por cercanía. Si ya usas Postgres, la extensión **pgvector** añade
+un tipo `vector(n)`, operadores de distancia y los índices aproximados HNSW e IVFFlat.
+(Para ejecutarlo aquí usamos PGlite, un Postgres en WebAssembly que se instala con su extensión
+`@electric-sql/pglite-pgvector`; el SQL es el mismo.)
+
+Los operadores que enumera el README de pgvector:
+
+| Operador | Qué devuelve |
+|---|---|
+| `<->` | distancia euclídea (L2) |
+| `<=>` | distancia coseno |
+| `<#>` | producto interno **negado** (Postgres solo admite índices ordenados en ascendente) |
+| `<+>` | distancia L1 |
+
+Para la similitud coseno, la propia doc dice usar `1 - distancia coseno`. La tabla de tu
+asistente, pensada para el ticket, guarda de dónde sale cada fragmento:
+
+```sql
+CREATE EXTENSION vector;
+
+CREATE TABLE fragmentos (
+  id serial PRIMARY KEY,
+  documento text NOT NULL,
+  version int NOT NULL,
+  posicion int NOT NULL,        -- qué trozo del documento es: para citar y para dar contexto
+  texto text NOT NULL,
+  embedding vector(4) NOT NULL  -- 4 para el ejemplo; el valor real lo fija tu modelo
+);
+
+CREATE INDEX ON fragmentos USING hnsw (embedding vector_cosine_ops);
+```
+
+Y la consulta, con la versión más reciente de cada documento (ejecutada con vectores a mano):
+
+```sql
+SELECT documento, version, texto, 1 - (embedding <=> $1) AS similitud
+FROM fragmentos
+WHERE version = (SELECT max(version) FROM fragmentos f2 WHERE f2.documento = fragmentos.documento)
+ORDER BY embedding <=> $1
+LIMIT 3;
+```
+
+```
+documento    version  similitud
+reembolsos   2        0.9988     "El plazo de reembolso es de 14 días."
+facturas     1        0          "Las facturas se emiten a mes vencido."
+```
+
+<Pregunta id="rag-pgvector-similitud" />
+
+Dos detalles que conviene saber antes de que te sorprendan. Primero, la dimensión es parte del
+tipo: insertar un vector de 2 números en una columna `vector(3)` falla con
+`expected 3 dimensions, not 2`, así que cambiar de modelo de embeddings (que suele cambiar las
+dimensiones) obliga a recalcular el índice entero. Segundo, el **índice aproximado**: por defecto
+pgvector hace búsqueda exacta; cuando añades HNSW o IVFFlat, cambias exactitud por velocidad.
+
+<Pregunta id="rag-indice-aproximado" />
+
+<Profundiza titulo="Límites de pgvector, filtros y ajustes (según su README)">
+
+- Según el README, un `vector` admite hasta 2 000 dimensiones **para indexar** y hasta 16 000 para
+  guardar. Muchos modelos de embeddings permiten elegir una dimensión menor (la página de
+  Anthropic menciona, para los modelos de Voyage, 256, 512, 1024 o 2048).
+- Para que se use un índice, la consulta necesita `ORDER BY` con el operador de distancia y un
+  `LIMIT`. Un `WHERE` por otra columna se combina con la búsqueda; el README explica opciones
+  (índices B-tree, parciales, particiones) y el *iterative scan* para filtros selectivos con HNSW.
+- `hnsw.ef_search` (40 por defecto) sube la calidad de la búsqueda a costa de velocidad.
+  Con IVFFlat se ajusta `ivfflat.probes`.
+- Para medir cuánta calidad pierdes con el índice aproximado, el README sugiere comparar con la
+  búsqueda exacta (desactivando el uso de índices dentro de una transacción).
+
+</Profundiza>
+
+### Capa 4: que el lector cite
+
+El último tramo es el prompt: numeras las fichas que trajo el bibliotecario, pides al modelo que
+cite el número y **compruebas** lo que cita. Con tu propio formato, la comprobación es código:
+
+```js
+const fuentes = ["reembolsos-v2", "facturas"];
+const respuesta = "Tienes 14 días [1]. Se factura a mes vencido [2] y hay un límite de API [3].";
+
+const citadas = [...respuesta.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]));
+const invalidas = citadas.filter((n) => n < 1 || n > fuentes.length);
+// invalidas: [3]
+```
+
+<Pregunta id="rag-citas-inventadas" />
+
+La Messages API de Claude ofrece una forma más estructurada: devuelves tus fragmentos como bloques
+`search_result` (con `source`, `title` y `content`, una lista de bloques de texto) en el
+resultado de una herramienta o directamente en el mensaje del usuario, y, si activas `citations: { enabled: true }` en los bloques (están desactivadas por defecto), la respuesta
+puede traer citas de tipo `search_result_location` con `cited_text` y los índices de resultado y bloque
+citados. El bloque de texto es la unidad mínima citable: si quieres citas más finas, parte el
+contenido en bloques más pequeños.
+
+<Pregunta id="rag-citas-search-result" />
+
+<Callout type="cuidado">
+
+Una cita demuestra **de dónde salió** la respuesta, no que la fuente sea correcta o vigente. El
+ticket #913 habría tenido cita (la ficha de 30 días) y la respuesta seguiría estando mal. Las
+citas sirven para **auditar**: soporte puede abrir la fuente y ver que es la versión vieja. Quien
+decide qué se indexa, qué versión está vigente y a quién se le muestra qué documento eres tú.
+
+</Callout>
+
+---
+
+## MCP: el enchufe estándar
+
+El segundo encargo del ticket: el equipo móvil quiere la misma búsqueda desde su editor con IA.
+Sin un estándar, tendrías que escribir una integración para cada editor, cada agente y cada
+aplicación de chat. El **Model Context Protocol (MCP)** es un estándar abierto para conectar
+aplicaciones de IA con sistemas externos; su documentación lo compara con un puerto USB-C: una
+forma común de conectar cosas distintas.
+
+Los tres participantes, según su documentación de arquitectura:
+
+- **Host**: la aplicación de IA (un editor, un asistente de escritorio, tu propio agente).
+- **Cliente MCP**: el componente del host que mantiene la conexión con **un** servidor. El host
+  crea un cliente por cada servidor al que se conecta.
+- **Servidor MCP**: el programa que ofrece contexto. Puede ser local (se lanza como subproceso y
+  habla por **stdio**) o remoto (habla por **Streamable HTTP**).
+
+<Pregunta id="mcp-un-cliente-por-servidor" />
+
+Un servidor puede ofrecer tres primitivas: **tools** (funciones que la IA puede invocar, como
+`buscar_docs`), **resources** (datos que dan contexto, como el esquema de una base de datos) y
+**prompts** (plantillas reutilizables). Cada una tiene su método de listado (`tools/list`) y su
+método de uso (`tools/call`, `resources/read`, `prompts/get`). Tu búsqueda es una tool: el modelo
+decide cuándo llamarla y con qué argumentos, que es el mismo mecanismo del *tool use* que ya
+conoces, con el cableado estandarizado.
+
+### Un servidor de verdad
+
+Estas piezas se ejecutaron de verdad con el SDK oficial en TypeScript, en su versión 2 (los
+paquetes `@modelcontextprotocol/server` y `@modelcontextprotocol/client`, 2.6.0 al revisar esta
+lección, con la versión de protocolo 2026-07-28). El servidor reutiliza el `buscar` de antes:
+
+```js
+// servidor.mjs
+import { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { z } from "zod";
+import { buscar } from "./rag.mjs";
+
+function createServer() {
+  const server = new McpServer({ name: "devboard-docs", version: "1.0.0" });
+
+  server.registerTool(
+    "buscar_docs",
+    {
+      description: "Busca fragmentos de la documentación vigente de DevBoard. Devuelve [id] texto por línea.",
+      inputSchema: z.object({
+        consulta: z.string().min(3).describe("Pregunta o palabras clave"),
+        limite: z.number().int().min(1).max(5).optional(),
+      }),
+    },
+    async ({ consulta, limite }) => {
+      console.error(`buscar_docs(${JSON.stringify(consulta)})`); // stderr: nunca stdout
+      const hits = buscar(consulta, { k: limite ?? 3, soloVigentes: true }).filter((h) => h.score > 0.2);
+      if (hits.length === 0) {
+        return { content: [{ type: "text", text: "Sin resultados suficientemente parecidos." }], isError: true };
+      }
+      return { content: [{ type: "text", text: hits.map((h) => `[${h.id}] ${h.texto}`).join("\n") }] };
+    },
+  );
+  return server;
+}
+
+serveStdio(createServer, { onerror: (e) => console.error("error:", e) });
+console.error("devboard-docs escuchando por stdio");
+```
+
+Hay tres cosas que mirar. La función `createServer` es una fábrica: la guía oficial de servidores
+explica que `serveStdio` la invoca cuando necesita una instancia, así que debe devolver un
+`McpServer` nuevo cada vez. El esquema de entrada es un objeto Zod que el SDK convierte a JSON
+Schema. Y el `console.error`: en un servidor stdio, **stdout es el canal del protocolo**.
+
+<Pregunta id="mcp-stdout-logs" />
+
+### Un cliente de verdad
+
+El cliente lanza el servidor como subproceso, lista sus herramientas y las llama:
+
+```js
+// cliente.mjs
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [new URL("./servidor.mjs", import.meta.url).pathname],
+  stderr: "pipe",
+});
+transport.stderr?.on("data", (d) => console.log("  [stderr del servidor]", String(d).trim()));
+
+const client = new Client({ name: "demo-cliente", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
+await client.connect(transport);
+
+const { tools } = await client.listTools();
+console.log("herramientas:", tools.map((t) => t.name).join(", "));
+console.log("esquema:", JSON.stringify(tools[0].inputSchema.properties));
+
+for (const consulta of ["cuantos dias tengo para pedir un reembolso", "puedo devolver lo que compre"]) {
+  const r = await client.callTool({ name: "buscar_docs", arguments: { consulta } });
+  console.log(`${consulta} => isError=${r.isError ?? false}`);
+  for (const bloque of r.content) if (bloque.type === "text") console.log("  " + bloque.text);
+}
+
+const mala = await client.callTool({ name: "buscar_docs", arguments: { consulta: "x" } });
+console.log("consulta de 1 letra => isError=" + mala.isError);
+await client.callTool({ name: "borrar_todo", arguments: {} }).catch((e) => console.log(`${e.name}: ${e.message}`));
+
+await client.close();
+```
+
+Salida real de esa ejecución:
+
+```
+  [stderr del servidor] devboard-docs escuchando por stdio
+herramientas: buscar_docs
+esquema: {"consulta":{"type":"string","minLength":3,"description":"Pregunta o palabras clave"},"limite":{"type":"integer","minimum":1,"maximum":5}}
+  [stderr del servidor] buscar_docs("cuantos dias tengo para pedir un reembolso")
+cuantos dias tengo para pedir un reembolso => isError=false
+  [reembolsos-v2] El plazo de reembolso es de 14 dias desde la compra.
+  [stderr del servidor] buscar_docs("puedo devolver lo que compre")
+puedo devolver lo que compre => isError=true
+  Sin resultados suficientemente parecidos.
+consulta de 1 letra => isError=true
+ProtocolError: Tool borrar_todo not found
+```
+
+Mira lo que **no** pasó: la consulta de una letra (argumento inválido) y la búsqueda sin
+resultados **no lanzaron excepciones**; volvieron como resultados con `isError: true`. En cambio,
+pedir una herramienta que no existe sí rechazó la promesa. No es un capricho del SDK: la
+especificación distingue dos mecanismos. Los **errores de protocolo** (herramienta desconocida,
+petición mal formada) son errores JSON-RPC; los **errores de ejecución de la herramienta**
+(validación, fallos de una API, lógica de negocio) viajan en un resultado normal con
+`isError: true`, porque el modelo puede leerlos y corregirse.
+
+<Pregunta id="mcp-iserror-o-excepcion" />
+
+### Lo que viaja por el cable
+
+Si miras por debajo del SDK, stdio es sencillo. La especificación fija que el cliente lanza el
+servidor como subproceso, que cada mensaje JSON-RPC va en **una línea** (los mensajes no pueden
+contener saltos de línea) y que el servidor solo escribe mensajes MCP en stdout. Escribiendo a
+mano en el stdin del servidor, un `server/discover` y después un `tools/call` fueron respondidos
+así (recortado; el servidor anunció `"supportedVersions":["2026-07-28"]` y `tools` entre sus
+capacidades):
+
+```
+>> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"buscar_docs","arguments":{"consulta":"facturas se emiten cada mes"},"_meta":{…}}}
+<< {"result":{"content":[{"type":"text","text":"[facturas] Las facturas se emiten el primer dia de cada mes."}],"resultType":"complete",…},"jsonrpc":"2.0","id":2}
+```
+
+Con una herramienta desconocida, el servidor contestó `{"error":{"code":-32602,"message":"Tool no_existe not found"}}`;
+con un método inexistente, `-32601 Method not found`; una línea que no era JSON no recibió respuesta. Al cerrar el stdin, el servidor terminó
+solo: la especificación indica que el cliente inicia el apagado cerrando la entrada del servidor y
+que el servidor debe salir pronto cuando su stdin se cierra.
+
+<Profundiza titulo="Versiones del SDK y del protocolo">
+
+La documentación actual de MCP (a fecha de la revisión) describe la versión de protocolo
+2026-07-28 y los paquetes `@modelcontextprotocol/server` y `@modelcontextprotocol/client`. La
+guía de servidores advierte de que conectar un servidor "a mano" con
+`server.connect(new StdioServerTransport())` compila, pero sirve solo a clientes de la era
+anterior del protocolo; `serveStdio` es lo que sirve a ambas. El paquete antiguo
+`@modelcontextprotocol/sdk` sigue publicado (1.32.3 al revisar), y encontrarás mucho código y
+tutoriales escritos para él. Antes de copiar un ejemplo, mira para qué versión está escrito.
+
+La misma documentación indica que *sampling*, *roots* y el *logging* del protocolo están
+**deprecados** desde la versión 2026-07-28: para logs en servidores stdio, se escribe en stderr.
+
+</Profundiza>
+
+<Callout type="cuidado">
+
+La especificación de herramientas es clara con la seguridad: debería haber **siempre un humano en
+el bucle** que pueda denegar una invocación, los servidores deben validar todas las entradas y
+sanear sus salidas, y los clientes deben tratar las anotaciones de una herramienta como no
+fiables salvo que vengan de un servidor de confianza. Un servidor MCP no es "solo una
+integración": es código que tu agente puede ejecutar con tu autorización. Instala solo servidores
+que entiendas y expón solo las herramientas que necesitas.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+Vuelve al #913 con lo que ya sabes.
+
+**¿Por qué dijo 30 días y sin fuente?** Porque el asistente respondía de memoria: ninguna de tus
+fichas estaba en su prompt. Con RAG, el prompt lleva los fragmentos recuperados, numerados, y la
+respuesta cita los números; si cita uno que no existe, tu código lo detecta antes de mostrarla.
+
+**¿Por qué 30 y no 14, incluso si lo hubieras indexado?** Porque dos versiones de la misma
+política están en el mismo rincón del mapa y puntúan igual. El arreglo no está en el modelo:
+está en tus datos y en tu consulta (`estado`/`version`, filtrado `soloVigentes`, y quizá
+reindexar cuando cambia un documento). La cita, además, habría dejado a soporte ver en segundos
+que la fuente era `reembolsos-v1`.
+
+**¿Y el equipo móvil?** Les das el servidor `devboard-docs` de arriba. Su editor, que es un host
+MCP, lo lanza por stdio, lista `buscar_docs` y la ofrece a su modelo; tú no escribes nada
+específico para ese editor. Lo mismo vale para el siguiente agente que aparezca.
+
+Pasa a la práctica: son cuatro piezas, y las dos primeras son el núcleo de RAG.
+
+## Práctica
+
+Empieza por el troceado, porque es lo que decide qué ve el bibliotecario.
+
+<Ejercicio id="rag-chunking-con-solape" />
+
+Ahora la recuperación: coseno, los `k` mejores, el contexto numerado para el prompt y la
+comprobación de citas.
+
+<Ejercicio id="rag-busqueda-y-citas" />
+
+Pasa a MCP. Este ejercicio **no** usa el SDK: modela, línea a línea, lo que acabas de ver en el
+cable, para que distingas error de protocolo de error de herramienta.
+
+<Ejercicio id="mcp-servidor-jsonrpc-simulado" />
+
+Y para cerrar, los tipos de los bloques de contenido de un resultado, con el compilador de
+TypeScript comprobándolos.
+
+<Ejercicio id="mcp-tipos-del-resultado" />
+
+## Lo que ahora puedes explicar
+
+Sabes por qué un asistente que responde de memoria inventa, cómo RAG le pone los documentos
+delante (indexar antes, recuperar después), qué es un embedding y por qué se compara con el
+coseno, qué se pierde al trocear y cómo se compensa con solape y contexto, qué añade pgvector
+(y que un índice aproximado cambia resultados), y por qué una cita sirve para auditar pero no
+para garantizar. Sabes también qué son host, cliente y servidor MCP, qué viaja por stdio, por qué
+un servidor nunca escribe logs en stdout y cuándo un fallo es un error de protocolo y cuándo un
+resultado con `isError`.
+
+Todo esto era un bucle de una sola pasada: pregunta, búsqueda, respuesta. En la siguiente lección
+el modelo deja de esperar y **actúa** sobre archivos y herramientas durante muchos pasos: el
+Claude Agent SDK, y cómo trabajar con agentes que programan.

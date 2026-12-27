@@ -1,0 +1,378 @@
+## Una ficha que no se pinta en el móvil
+
+Producto ha decidido que el catálogo también necesita una app. Un compañero, que domina React,
+abre una rama y copia el componente web de la ficha de producto. Este es el ticket que llega
+al día siguiente:
+
+> **#3107 — "La ficha no se ve en la app".** He copiado `Ficha` tal cual y he cambiado el
+> `import`. En el simulador sale una pantalla roja con un error sobre el texto, y cuando lo
+> arreglo a medias, el botón no hace nada y todo queda pegado en la esquina. ¿React Native no
+> es "React"? ¿Por qué no funciona lo que ya funciona?
+
+El componente web era este:
+
+```tsx
+export function Ficha({ producto, comprar }) {
+  return (
+    <div className="ficha">
+      <h1>{producto.nombre}</h1>
+      <p>Precio: {producto.precio} €</p>
+      <button onClick={() => comprar(producto.id)}>Comprar</button>
+    </div>
+  );
+}
+```
+
+Y tendrás que contestar al final cuatro preguntas:
+
+1. ¿Qué cambia de **vocabulario** (componentes) al pasar a React Native, y qué regla nueva hay sobre el texto?
+2. ¿Cómo se **estila**: qué es `StyleSheet`, por qué no hay cascada de CSS y qué trampa tiene combinar estilos?
+3. ¿Qué cambia en el **layout**: la dirección por defecto, `flex` y las unidades?
+4. ¿Qué es un **proyecto Expo** y qué parte de todo esto puedes comprobar sin un dispositivo?
+
+<Callout type="nota">
+
+**Lo que esta lección no ha ejecutado.** No tenemos emulador, simulador ni dispositivo en el
+entorno donde se escribió. Lo que sí se comprobó de verdad: un proyecto creado con
+`create-expo-app` (paquete `expo` 58.1.5, `react-native` 0.88.2, React 19.3.0) pasa `tsc` en
+modo `strict` con los tipos reales; `npx expo export --platform android` empaqueta el
+proyecto con Metro y produce un bundle `.hbc` (bytecode de Hermes); el algoritmo de
+`flattenStyle` y el `StyleSheet.create` se leyeron del código fuente de 0.88.2 y `flattenStyle` se
+ejecutó; y el motor de layout Yoga (el paquete de npm `yoga-layout`) se ejecutó en Node. Lo
+que dependa de **ver una pantalla** (cómo se pinta, cómo se siente un toque, el error exacto en
+pantalla) se afirma por la documentación oficial y se marca como tal.
+
+Las frases entre comillas «así» son traducciones nuestras de la documentación oficial en inglés.
+
+</Callout>
+
+---
+
+## Mismo idioma, otro país
+
+React no es un framework web: la gramática (componentes, props, estado, hooks, efectos) es la
+misma. Lo que cambia es **con qué hablas**. En la web, React le dice a un renderizador del DOM
+que cree elementos HTML. En React Native, según la documentación, en tiempo de ejecución React
+Native «crea las vistas de Android y de iOS que corresponden» a tus componentes, y por eso las
+apps «se ven, se sienten y rinden» como cualquier app nativa: no hay un navegador dentro.
+
+Para esta lección usarás una sola imagen: **el mismo idioma, en otro país**. La gramática viaja
+contigo (en nuestro proyecto de pruebas, `useState` funcionó igual que en la web, con la misma
+versión de React). Pero el vocabulario cambia (`div` se dice `View`), y el país tiene sus
+costumbres: no hay CSS global, la dirección por defecto es otra, el texto vive en un sitio
+concreto y los toques no son clics. Cada sección de esta lección es una de esas costumbres.
+
+### Y Expo, ¿qué pinta?
+
+React Native es la biblioteca de componentes y el motor que los convierte en vistas nativas.
+**Expo** es el conjunto de herramientas y servicios que se pone alrededor. El glosario oficial define
+**Metro** como «el bundler usado para convertir archivos JavaScript y recursos en un formato que
+se ejecuta en un entorno nativo», **Expo Go** como la app «que sirve como sandbox para aprender y
+experimentar» y un **development build** como «una compilación de depuración de tu app que
+contiene el paquete `expo-dev-client`». El motor de JavaScript por defecto es **Hermes**, que
+trae React Native sin configuración adicional; en los builds de release, el JavaScript se
+compila a bytecode de Hermes durante el build.
+
+---
+
+## Un proyecto Expo por dentro
+
+La documentación recomienda empezar con el proyecto por defecto de `npx create-expo-app@latest`.
+Para esta lección creamos uno con la plantilla `blank-typescript`, que es la más pequeña. Estos
+son los archivos que importan:
+
+```tsx
+// App.tsx
+import { StatusBar } from 'expo-status-bar';
+import { StyleSheet, Text, View } from 'react-native';
+
+export default function App() {
+  return (
+    <View style={styles.container}>
+      <Text>Open up App.tsx to start working on your app!</Text>
+      <StatusBar style="auto" />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+```
+
+```ts
+// index.ts
+import { registerRootComponent } from 'expo';
+import App from './App';
+
+registerRootComponent(App);
+```
+
+`index.ts` es el punto de entrada: `registerRootComponent` registra tu componente raíz para que
+funcione igual en Expo Go y en un build nativo (así lo comenta la propia plantilla). El resto:
+`app.json` guarda la configuración de la app (nombre, icono, orientación…) y `tsconfig.json`
+solo extiende `expo/tsconfig.base` con `strict`. El proyecto por defecto, en cambio, usa
+**Expo Router**: las rutas son archivos dentro de `src/app`, el `_layout.tsx` de esa carpeta se
+ejecuta antes que el resto de rutas (y sustituye a lo que pondrías en `App.jsx`) y los
+navegadores (`Stack`, `Tabs`) se configuran desde ahí. Si conoces las rutas por archivos de
+otros frameworks, es la misma idea.
+
+Para ejecutar el proyecto, `npx expo start` arranca el servidor de desarrollo. La
+documentación distingue dónde abrirlo: **Expo Go** es «para estudiantes y personas que aprenden»
+a probar rápido, mientras que el **development build** es la opción pensada para proyectos de
+producción y la que admite módulos nativos propios.
+
+<Pregunta id="fw-rn-expo-go-dev-build" />
+
+Lo que nosotros hicimos sin dispositivo: `npx tsc --noEmit` (sin errores) y
+`npx expo export --platform android`, que lanza Metro y escribe el bundle del proyecto. Es una
+prueba real de que el código **compila y se empaqueta**, no de que se vea bien.
+
+---
+
+## El vocabulario: componentes core
+
+La documentación presenta cinco componentes principales con su análogo web. Es una guía, no una
+traducción exacta:
+
+| React Native | En la web se parece a… | Para qué |
+|---|---|---|
+| `<View>` | un `<div>` que no hace scroll | contenedor con layout flexbox y estilo |
+| `<Text>` | un `<p>` | mostrar, estilar y anidar texto |
+| `<Image>` | un `<img>` | imágenes |
+| `<ScrollView>` | un `<div>` con scroll | contenedor desplazable |
+| `<TextInput>` | un `<input type="text">` | escribir texto |
+
+<Pregunta id="fw-rn-componentes-core" />
+
+### El texto tiene casa propia
+
+Esta es la primera regla del país. En la web, un texto suelto dentro de un `<div>` es normal. En
+React Native, según la documentación, **debes envolver todos los nodos de texto en un
+`<Text>`**: un texto directamente bajo un `<View>` es un error. Es lo que le pasó a nuestro
+compañero con `Precio: {producto.precio} €` pegado al `<View>`.
+
+Dos cosas para no llevarse una sorpresa. Primero, **los tipos no te avisan**: comprobamos que
+`<View>hola</View>` compila con `strict`. Es un error de ejecución (el renderizador de desarrollo
+de 0.88.2 emite `Text strings must be rendered within a <Text> component.`). Segundo, dentro de
+un `<Text>` el layout cambia: lo que hay dentro «ya no usa flexbox sino diseño de texto», así que
+los `<Text>` anidados fluyen en línea y se parten al llegar al final del renglón, y el estilo se
+hereda **solo entre textos** («la herencia de estilos existe, pero limitada a subárboles de
+texto»): un `<Text style={{ fontWeight: "bold" }}>` con otro `<Text style={{ color: "red" }}>`
+dentro da texto en negrita y rojo.
+
+<Pregunta id="fw-rn-texto-en-text" />
+
+### Tocar no es hacer clic
+
+La web tiene `onClick`. React Native tiene, para tocar, **`Pressable`**: un envoltorio que
+detecta las etapas de una pulsación sobre cualquier hijo. Según su documentación, `onPressIn` se
+llama cuando se activa la pulsación, `onPressOut` cuando el gesto se desactiva, y `onPress`
+«después de `onPressOut`»; con el dedo apoyado más de 500 ms se dispara `onLongPress`. Y su
+`style` puede ser una **función** que recibe `{ pressed }`: es la forma de dar retroalimentación
+visual mientras se pulsa, sin `:hover` ni `:active`.
+
+<Pregunta id="fw-rn-pressable-orden" />
+
+### Listas: FlatList
+
+Para listas largas se usa `FlatList`, que envuelve `VirtualizedList`: solo monta lo que está cerca
+de la pantalla. Recibe `data` y `renderItem`, y una clave por elemento: por defecto mira `item.key`,
+luego `item.id` y, si no hay, el índice (como hace React). La consecuencia que más sorprende es
+la de la ventana de renderizado.
+
+<Pregunta id="fw-rn-flatlist-estado" />
+
+<Callout type="clave">
+
+React Native comparte con la web **la gramática de React** (componentes, props, estado, hooks,
+efectos) y cambia **el vocabulario** (`View`, `Text`, `Pressable`, `FlatList`) y **las reglas del
+país**: texto dentro de `Text`, toques en lugar de clics, listas virtualizadas.
+
+</Callout>
+
+---
+
+## Estilos: sin hoja global, sin cascada
+
+En React Native no hay archivos CSS. Los estilos son objetos de JavaScript que se pasan a la
+prop `style`, con los nombres de CSS en `camelCase` (`backgroundColor`). La prop admite un
+objeto, o un **array** de estilos donde «el último tiene precedencia», que es cómo se
+combinan estilos base y estilos condicionales.
+
+`StyleSheet.create` agrupa los estilos de un componente. Su documentación lo describe como
+una **función identidad** cuyo beneficio práctico es la comprobación estática de tipos. En el
+código fuente de 0.88.2 hace exactamente eso: `return obj`, y en desarrollo congela cada estilo
+con `Object.freeze`.
+
+<Pregunta id="fw-rn-stylesheet-create" />
+
+Y los tipos, el beneficio real, funcionan: con TypeScript 5.9.3 y los tipos de 0.88.2, un
+`flexDirection: "columns"` da TS2820 (con la sugerencia `"column"`), un `fontSize: "16px"` da
+TS2322 y un `display: "grid"` en un texto da error.
+
+<Pregunta id="fw-rn-tipos-estilos" />
+
+### La trampa del array
+
+Como el último gana, es tentador escribir `style={[estilo, { padding: valorOpcional }]}`. Pero el
+algoritmo de aplanado, que ejecutamos, **copia todas las claves, incluidas las que valen
+`undefined`**: un `padding: undefined` posterior borra el `padding: 8` anterior. Lo que no es un
+objeto (`false`, `null`, `undefined`) sí se ignora, por eso `cond && estilo` es seguro.
+
+<AntesDeSeguir>
+
+¿Qué devuelve `aplanar([{ a: 1 }, false, [{ a: 2 }, { b: 3 }]])` con el algoritmo de React Native?
+¿Y `aplanar({ a: 1 })`?
+
+<Respuesta>
+
+El primero devuelve `{ a: 2, b: 3 }`: `false` se salta, el array interior se aplana y el último `a`
+gana. El segundo devuelve **el mismo objeto** que recibió (no una copia), porque un objeto que no
+es un array se devuelve tal cual. Un array, en cambio, siempre da un objeto nuevo. Lo
+comprobamos ejecutando el `flattenStyle` real de 0.88.2.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fw-rn-aplanar-estilos" />
+
+### Sin cascada
+
+Tampoco hay cascada ni herencia general. La documentación de estilos propone hacerlo a mano: un
+componente que acepta una prop `style` y la usa en sus hijos. La herencia que sí existe, ya la
+viste: entre `Text` anidados. Y a diferencia de CSS, no puedes fijar una fuente para todo un
+subárbol: la documentación sugiere un componente envoltorio como `MyAppText` que aplique tus
+estilos comunes.
+
+---
+
+## Layout: una columna, números sin unidad
+
+El layout de React Native usa **flexbox**, con el motor Yoga. La documentación avisa de que
+funciona «igual que en CSS en la web, con algunas excepciones», y la más importante es que
+**`flexDirection` vale `column` por defecto** (en CSS, `row`). Además, `alignItems` vale `stretch`
+y `position` vale `relative`.
+
+<Pregunta id="fw-rn-flexdirection-defecto" />
+
+### Unidades y flex
+
+Todas las dimensiones son números sin unidad y representan **píxeles independientes de la
+densidad**; no hay `px`, `rem` ni `em`. Se pueden usar porcentajes, siempre que el padre tenga un
+tamaño definido. Y `flex` es un número, no una cadena: según la documentación, `flex: n`
+equivale a `flexGrow: n, flexShrink: 1, flexBasis: 0`; con `flex: 0`, el componente mide su `width` y
+`height` y es inflexible.
+
+Si lo has leído antes, [el reparto de espacio de flexbox](/modulos/html-css-accesibilidad/flexbox-y-grid)
+es el mismo algoritmo. Ejecutamos Yoga en Node para estos casos, con un contenedor de 700 de alto y
+columna por defecto:
+
+- Hijos `height: 100`, `flex: 1`, `flex: 2` → miden 100, 200 y 400.
+- Un contenedor sin alto con un hijo `flex: 1` → el hijo mide 0.
+
+<Pregunta id="fw-rn-flex-reparto" />
+
+### La trampa del padre sin tamaño
+
+Nuestro compañero tenía además este problema: todo quedaba pegado en la esquina y los hijos con
+`flex: 1` no se veían. La documentación de «Height and Width» lo explica: un componente solo
+puede expandirse si su padre tiene dimensiones mayores que 0, y si el padre no tiene ni tamaño fijo
+ni `flex`, tendrá dimensión 0 y los hijos con `flex` no serán visibles. La cadena de `flex: 1`
+tiene que llegar hasta la raíz.
+
+<Pregunta id="fw-rn-padre-sin-tamano" />
+
+---
+
+## El caso, resuelto
+
+**«Pantalla roja sobre el texto».** El `Precio: …` suelto bajo el `View` es el error: se envuelve
+en un `<Text>`. El `h1` y el `p` desaparecen (`Text` con estilos), el `div` es un `View`.
+
+**«El botón no hace nada».** `onClick` es de la web: para tocar se usa `Pressable` con `onPress`, y el
+estilo de pulsado va en una función de `style`.
+
+**«Todo pegado en la esquina».** Los estilos viven en `StyleSheet.create` y el contenedor raíz
+necesita `flex: 1` para recibir tamaño.
+
+La ficha, ya en React Native (esta versión compila con `strict` y se empaqueta con Metro; no la hemos
+visto en un dispositivo):
+
+```tsx
+import { Pressable, StyleSheet, Text, View } from "react-native";
+
+type Producto = { id: string; nombre: string; precio: number };
+
+export function Ficha({ producto, comprar }: { producto: Producto; comprar: (id: string) => void }) {
+  return (
+    <View style={styles.ficha}>
+      <Text style={styles.titulo}>{producto.nombre}</Text>
+      <Text>Precio: {producto.precio} €</Text>
+      <Pressable
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.boton, pressed && styles.botonPulsado]}
+        onPress={() => comprar(producto.id)}
+      >
+        <Text style={styles.botonTexto}>Comprar</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  ficha: { flex: 1, padding: 16 },
+  titulo: { fontSize: 24, fontWeight: "bold" },
+  boton: { backgroundColor: "#06c", padding: 12, borderRadius: 8 },
+  botonPulsado: { opacity: 0.6 },
+  botonTexto: { color: "#fff", textAlign: "center" },
+});
+```
+
+<Profundiza titulo="Qué dejamos sin comprobar, y cómo comprobarlo tú">
+
+Todo lo que depende de ver pantalla queda para ti: cómo se pinta realmente la ficha, el mensaje
+exacto de error en el dispositivo, cómo se siente el toque, la diferencia entre iOS y Android
+y el rendimiento. Para verlo, `npx expo start` y abrirlo en Expo Go o, si usas librerías con
+código nativo propio, en un development build. La documentación de Expo recomienda un
+dispositivo real, porque ves exactamente lo que verán tus usuarias. Y recuerda que Yoga, al
+ejecutarlo en Node, es el mismo motor de layout pero no la integración completa de React Native.
+
+</Profundiza>
+
+---
+
+## Práctica
+
+Vas a modelar la parte que sí se puede comprobar sin dispositivo: el aplanado y la creación de
+estilos, el reparto de espacio de `flex` y los tipos de los estilos. Son **simplificaciones
+propias**: `react-native` no se importa en el entorno de ejercicios, pero lo que modelas lo hemos
+contrastado con el código fuente de 0.88.2 y con Yoga ejecutándolo.
+
+<Ejercicio id="fw-rn-aplanar-estilos" />
+
+<Ejercicio id="fw-rn-layout-flex" />
+
+<Ejercicio id="fw-rn-tipos-estilos" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes por qué un componente web no se pinta tal cual en móvil: React Native es el mismo React
+pero con vistas nativas, así que `div` se dice `View`, el texto va dentro de `Text`, los toques
+son `onPress` de un `Pressable` y las listas largas son `FlatList`. Sabes que los estilos son
+objetos con `StyleSheet.create` (una identidad que sirve a los tipos), que en un array gana el
+último y que un `undefined` posterior también pisa, que no hay cascada, y que el layout es
+flexbox con la columna por defecto, números sin unidad y un `flex` que solo funciona si el padre
+tiene tamaño. Y sabes dónde está el límite de esta lección: lo que se compila y se calcula se
+comprobó; lo que se ve en pantalla, no.
+
+Con esto se cierra el recorrido por frameworks del módulo: cada uno decide **dónde corre tu código**
+(servidor, navegador o vistas nativas), y esa es la pregunta con la que se elige entre ellos.

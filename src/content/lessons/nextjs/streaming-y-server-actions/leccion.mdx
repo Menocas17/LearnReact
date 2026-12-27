@@ -1,0 +1,332 @@
+## Un ticket con dos caras
+
+Es martes. Entran dos tickets seguidos en el tablero de DevBoard, la versión Next.js del panel de pedidos:
+
+> **#731 — "El panel tarda más de cuatro segundos en mostrar *algo*".** La pantalla se queda en
+> blanco hasta que llegan a la vez los ingresos, los pedidos y las recomendaciones. La sección de
+> ingresos es casi instantánea; las recomendaciones, no.
+
+> **#732 — "Se puede cerrar un pedido ajeno".** En la revisión de seguridad, Marta pegó en el
+> tablero una sola línea de `curl` que invoca la acción `cerrarPedido` con el identificador de un
+> pedido de otro equipo. "Pero si el botón solo aparece en `/admin`", responde alguien. Marta
+> contesta con otra línea de `curl`.
+
+El panel es esto, una página asíncrona de toda la vida:
+
+```tsx
+// app/panel/page.tsx
+export default async function Panel() {
+  const ingresos = await obtenerIngresos();           // 200 ms
+  const pedidos = await obtenerPedidos();             // 1 s
+  const recomendaciones = await obtenerRecomendaciones(); // 3 s
+
+  return (
+    <main>
+      <h1>Panel</h1>
+      <Ingresos datos={ingresos} />
+      <Pedidos datos={pedidos} />
+      <Recomendaciones datos={recomendaciones} />
+    </main>
+  );
+}
+```
+
+Y la acción, que se invoca desde un formulario:
+
+```ts
+// app/panel/acciones.ts
+"use server";
+
+export async function cerrarPedido(formData: FormData) {
+  const id = String(formData.get("id"));
+  await db.pedido.update({ where: { id }, data: { estado: "cerrado" } });
+}
+```
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué la página entera espera a que termine la última sección, y qué cambian `<Suspense>` y `loading.tsx`?
+2. ¿Por qué a veces `next build` se queja de una "ruta bloqueante" aunque haya un `loading.tsx` al lado?
+3. ¿Qué es *realmente* una Server Action, y por qué "solo se ve en `/admin`" no es seguridad?
+4. Tras mutar, ¿cómo vuelve la UI nueva, y por qué importa el orden de `revalidate` y `redirect`?
+
+---
+
+## De dónde viene la espera
+
+En el renderizado en servidor clásico, el servidor produce el documento HTML **completo** antes de enviar el primer byte. Si una consulta tarda tres segundos, la página entera tarda tres segundos: la guía de streaming de Next.js lo describe exactamente así, una sola consulta lenta bloquea toda la página.
+
+El streaming cambia el contrato con una idea de HTTP que es anterior a React: la respuesta no tiene que enviarse de golpe; puede enviarse **por trozos** (*chunked transfer encoding*) y el navegador empieza a pintar mientras el servidor sigue trabajando. React aporta la pieza que decide dónde se corta: su renderizador de servidor produce el HTML en trozos alineados con los límites de `<Suspense>`, y Next.js lo integra en el App Router sin configuración extra.
+
+Las Server Actions tienen un origen todavía más modesto. Un `<form>` HTML siempre ha enviado un POST a una URL; React extiende el elemento para que su `action` acepte, además de una URL, una **función**, y Next.js hace el resto: te permite escribir esa función en el servidor y llamarla desde el cliente como si fuera local. Que parezca una llamada local es la comodidad… y, como verás en la segunda mitad, la trampa.
+
+## La cocina que saca los platos según salen
+
+Para toda la lección usarás una sola imagen: **un restaurante**.
+
+- La **mesa puesta** es el *static shell*: lo que se puede preparar antes de que llegue nadie (cubiertos, el menú, el título de la carta) y los carteles de "su plato está en camino".
+- Cada **plato** es un `<Suspense>`: una parte de la página con su propio tiempo de preparación. El cartel de "en camino" es su `fallback`.
+- La **cocina** es el servidor. Saca cada plato en cuanto está listo, sin esperar a que terminen los demás.
+- La **ventanilla de comandas** (para la segunda mitad) es una Server Action: el sitio donde el camarero deja el papel con el pedido.
+
+La imagen falla en un punto que conviene conocer ya: en el restaurante hay varios camareros, pero aquí **todos los platos viajan por un único pasaplatos**: una sola respuesta HTTP. Los trozos salen por ese canal en el orden en que están listos, y una vez enviadas las cabeceras (incluido el código de estado) ya no se pueden cambiar.
+
+### El shell y los límites
+
+Lo que se renderiza antes de que se resuelva nada asíncrono (layouts, navegación y los `fallback` de tus límites) es el **static shell**. Se envía de inmediato. Cuando el contenido de un `<Suspense>` está listo, React envía su HTML completo junto con un pequeño `<script>` en línea que sustituye el fallback por el contenido, sin esperar al bundle de JavaScript.
+
+<AntesDeSeguir>
+
+La página de ingresos, pedidos y recomendaciones, reescrita con un límite por sección. Cada componente hace su propio `await`. ¿Qué contiene el **primer** trozo de HTML que recibe el navegador?
+
+```tsx
+export default function Panel() {
+  return (
+    <main>
+      <h1>Panel</h1>
+      <Suspense fallback={<p>Cargando ingresos…</p>}><Ingresos /></Suspense>
+      <Suspense fallback={<p>Cargando pedidos…</p>}><Pedidos /></Suspense>
+    </main>
+  );
+}
+```
+
+<Respuesta>
+
+El `<main>`, el `<h1>` y los **dos** textos de "Cargando…". Los componentes con `await` todavía no han terminado, así que su sitio lo ocupa el fallback. Después, cada sección llega en su propio trozo cuando su dato está listo.
+
+Lo comprobé con React real: `renderToReadableStream` con dos componentes que leen una promesa (`use`) de 100 y 400 ms produjo tres trozos: el shell con los dos fallbacks, un `<div hidden>` con la primera sección a los ~100 ms y otro con la segunda a los ~400 ms. Y con `next build` + `next start` en un proyecto mínimo, los fallbacks llegaron a los ~0 ms y las secciones a los ~320 ms y ~1520 ms.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba que los límites hermanos son independientes (y que el orden de llegada no es el de declaración):
+
+<Pregunta id="next-streaming-hermanos" />
+
+### La cascada que no veías
+
+Mira otra vez el panel del ticket. Las tres consultas no dependen unas de otras, pero se esperan **una tras otra**: el tiempo total es la suma (4,2 s en el ejemplo). Es la clásica cascada (*waterfall*). Con un `<Suspense>` por sección, cada componente arranca su propio trabajo a la vez: la última sección llega al máximo de los tiempos, no a la suma, y las demás aparecen sin esperarla.
+
+La pregunta siguiente separa el `await` uno tras otro del trabajo a la vez, con una simulación en JS puro, sin React:
+
+<Pregunta id="next-streaming-serie-o-paralelo" />
+
+Los límites también se anidan. Un `<Suspense>` dentro de otro crea una revelación progresiva: primero el contenedor, y el interior solo se hace visible cuando el contenedor ya ha aparecido (aunque su dato esté listo antes). La guía de streaming lo ilustra con una página de producto: cabecera inmediata, detalles después, reseñas al final.
+
+### Empuja el acceso dinámico hacia abajo
+
+Hay un detalle que decide cuánto cabe en el shell: **dónde** haces el `await`. Si lees `params`, `searchParams`, `cookies()`, `headers()` o haces un `fetch` sin caché en lo alto de una página o un layout, todo lo que cuelga de ese punto pasa a depender de un dato de petición y no puede prerenderizarse.
+
+La solución es pasar la promesa hacia abajo y esperarla dentro del límite:
+
+```tsx
+export default function Tienda({ params }: { params: Promise<{ slug: string }> }) {
+  return (
+    <main>
+      <Cabecera />   {/* entra en el shell */}
+      <Suspense fallback={<p>Cargando productos…</p>}>
+        <Productos paramsPromise={params} />   {/* lee params aquí dentro */}
+      </Suspense>
+    </main>
+  );
+}
+```
+
+<Pregunta id="next-streaming-params-abajo" />
+
+<Callout type="clave">
+
+Cuando el prerenderizador se topa con un acceso dinámico, **sube por el árbol buscando el `<Suspense>` más cercano**. Si no encuentra ninguno, `next build` falla con un error de *blocking route*. Cuanto más cerca del acceso esté el límite, más contenido real cabe en el shell.
+
+</Callout>
+
+(La segunda mitad de ese mecanismo, qué se puede prerenderizar y qué no, es la lección siguiente de este módulo, *Caché y prerender*.)
+
+### `loading.tsx`: un límite que no tienes que escribir
+
+Un archivo `loading.tsx` junto a `page.tsx` hace que Next envuelva la página en un `<Suspense>` usando tu componente como fallback. Es la forma más corta de añadir streaming, y la referencia de `loading.js` precisa **qué envuelve**: la página, `not-found.js` y los layouts anidados de ese segmento, pero **no** el `layout.js`, `template.js` ni `error.js` *del mismo segmento*. Además, su fallback se prefetchea, de modo que la navegación a la ruta es inmediata.
+
+| | `loading.tsx` | `<Suspense>` |
+|---|---|---|
+| Alcance | Toda la página del segmento | Cualquier componente |
+| Cómo se añade | Un archivo | Envolviendo explícitamente |
+| En navegación | Su fallback se prefetchea | No se prefetchea por defecto |
+| Mejor para | Páginas donde no se puede pintar nada sin datos | La mayoría de las páginas, con control fino |
+
+La guía recomienda preferir límites explícitos cerca del acceso dinámico. Un `loading.tsx` alto en el árbol es un límite válido (el prerenderizador lo encuentra y se detiene), pero toda la página cae entonces a un esqueleto en lugar de ir apareciendo por partes.
+
+Que `loading.tsx` no cubra el layout de su propio segmento explica la segunda pregunta del ticket. Esta pregunta pone a prueba justo ese caso:
+
+<Pregunta id="next-streaming-loading-no-cubre-layout" />
+
+Lo reproduje con `next build` (Next 16.4.6, `cacheComponents: true`): con `loading.tsx` y un layout que lee `cookies()` en la misma carpeta, el build falla; con el `loading.tsx` en la carpeta **padre**, el layout del hijo queda cubierto y la ruta se genera como parcialmente prerenderizada.
+
+<Profundiza titulo="Qué no puedes cambiar una vez que empieza el streaming">
+
+Cuando empieza el streaming, el código de estado y las cabeceras ya se enviaron con el primer trozo. La guía de Next.js saca las consecuencias: no se puede pasar de `200` a `4xx` desde dentro de un límite; `redirect()` a mitad del stream se convierte en una redirección del lado del cliente en lugar de una cabecera HTTP, y un error dentro de un límite lo recoge el `error.js` más cercano y sustituye solo esa sección (el resto de la página sigue intacto).
+
+Si necesitas un `404` o una redirección reales, decídelo **antes** de que empiece el streaming: la guía de streaming recomienda hacer la comprobación rápida antes del límite, o usar el `proxy` (que se ejecuta antes de renderizar) para devolver la respuesta. No lo he reproducido en mi proyecto de prueba, así que esta nota es lo que dice la documentación.
+
+</Profundiza>
+
+<Profundiza titulo="Streaming de datos hacia un Client Component">
+
+También puedes iniciar una consulta en un Server Component y pasar la **promesa sin resolver** como prop a un Client Component, que la lee con `use()` dentro de un `<Suspense>`. Cómo funciona `use` y cuándo se suspende un componente lo viste en [Suspense y use](/modulos/react-moderno/suspense-y-use); aquí solo cambia quién crea la promesa.
+
+</Profundiza>
+
+---
+
+## La ventanilla de comandas
+
+Primera mitad resuelta, vamos con el ticket #732. Una **Server Action** es, según la documentación de Next.js, una *Server Function* (una función asíncrona que se ejecuta en el servidor y se puede invocar desde el cliente por red) usada con los mecanismos de acciones de React: un `<form action>`, un `<button formAction>` o una transición en el cliente.
+
+La marcas con `"use server"`, en la cabecera de un archivo (todas sus exportaciones son acciones) o dentro del cuerpo de una función en un Server Component. Desde un Client Component no puedes **definirla**, pero sí **importarla** de un archivo con `"use server"` o recibirla por props.
+
+Las formas de invocarla:
+
+- **Formulario** (`<form action={crearPost}>`): la función recibe un `FormData` automáticamente. React lo ejecuta como una transición.
+- **Botón** (`<button formAction={…}>`): igual, para formularios con más de una acción.
+- **Manejador de eventos o `useEffect`** en un Client Component, envueltos en `startTransition` (o con `useActionState`).
+
+El estado pendiente, los errores devueltos y los valores de vuelta (`useActionState`, `useFormStatus`, `useOptimistic`) los trataron ya [Transiciones y Actions](/modulos/react-moderno/transiciones-y-actions) y [Formularios con Actions y subida de archivos](/modulos/formularios/formularios-con-actions-y-uploads); no los repetimos. Aquí nos quedamos con lo que es **específico de Next**: cómo viaja la petición, qué protege el framework y qué no, y cómo vuelve la UI.
+
+### Funciona sin JavaScript
+
+En un Server Component, un formulario que llama a una Server Action se envía **aunque el JavaScript no haya cargado**; en un Client Component, los envíos se encolan hasta hidratar y esa parte se prioriza. La acción es, a todos los efectos, el destino de un POST de formulario normal: Next añade al `<form>` un campo oculto con el identificador de la acción y envía `multipart/form-data`. Lo comprobé con `curl` contra `next start`: un POST con ese campo ejecutó la acción sin JavaScript alguno.
+
+<Pregunta id="next-actions-sin-js" />
+
+### Todo lo que llega es no confiable
+
+Antes de pasar a la seguridad, un recordatorio de qué recibe tu función. `FormData` no es un objeto tipado: todo son cadenas (o `File`) o `null`.
+
+<Pregunta id="next-actions-form-datos" />
+
+### La puerta lateral
+
+Y ahora, la pregunta de Marta. La documentación es explícita: una Server Action **se ejecuta como una petición POST** contra la página que la invoca. El compilador cambia la implementación en el bundle del cliente por una referencia (un identificador de acción más un despachador) que hace ese POST; la implementación se queda en el servidor, pero **la ruta es alcanzable por cualquiera que pueda enviar el mismo POST**. La guía lo resume: trata cada acción como un punto de entrada no confiable.
+
+En la imagen del restaurante: el menú solo se reparte a clientes sentados, pero la ventanilla de comandas está **en la calle**. Cualquiera que sepa la dirección y el formato del papel puede deslizar uno.
+
+Next añade protecciones de framework, que conviene conocer y no sobrevalorar:
+
+- **Comprobación CSRF.** Compara el `Origin` de la petición con el `Host` (o `X-Forwarded-Host`) y rechaza si no coinciden; según la referencia de `serverActions`, una petición **sin** cabecera `Origin` se deja pasar con una advertencia, así que un `curl` normal no se detiene aquí. Detrás de proxies o CDN se configura `serverActions.allowedOrigins`. En mi prueba, un POST con `Origin` ajeno fue rechazado con `Invalid Server Actions request`.
+- **Límite de cuerpo** de 1 MB por defecto (`serverActions.bodySizeLimit`).
+- **IDs de acción cifrados** y eliminación de acciones no usadas de los bundles del cliente.
+- **Cifrado de las variables capturadas** por una acción en línea (closure). En despliegues con varias instancias se fija una clave estable en `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`.
+
+Pero la propia guía añade: *las protecciones del framework no sustituyen las comprobaciones de la aplicación*. Dentro de **cada** acción:
+
+- **Autentica y autoriza.** Renderizar el formulario solo en una página protegida no es una frontera, porque las peticiones pueden enviarse sin pasar por la interfaz.
+- **Valida las entradas.** `FormData`, parámetros y cabeceras no son confiables.
+- **Acota lo que devuelves.** El retorno se serializa hacia el cliente: devuelve lo que la UI necesita, no la fila de la base de datos.
+
+<Pregunta id="next-actions-puerta-lateral" />
+
+Y hay una trampa más fina, la que la propia guía ilustra con un `completeItem`: el cliente puede decir *sobre qué* elemento actuar y *cuál* es el cambio, pero no debe aportar el contenido ni la propiedad de la fila. Un esquema de validación comprueba la **forma** de la entrada, no que la fila sea suya.
+
+<Pregunta id="next-actions-solo-el-cambio" />
+
+<Callout type="cuidado">
+
+El orden defensivo de una acción es siempre el mismo: **quién eres** (sesión, no un `usuarioId` del formulario), **qué envías** (validación de forma y rangos), **qué puedes hacer sobre eso** (autorización sobre *esa* fila) y solo entonces, mutar. Para operaciones destructivas, la guía sugiere exigir además comprobaciones más fuertes (reautenticación, por ejemplo) y fallar de forma ruidosa cuando no se cumplen.
+
+</Callout>
+
+<Profundiza titulo="Despliegues, IDs de acción y el error «Failed to find Server Action»">
+
+Cada acción se identifica por un ID que forma parte de los artefactos de build. Un despliegue nuevo suele generar IDs nuevos (Next los rota como mucho cada 14 días aunque no cambie el código), de modo que un cliente con la versión anterior abierta puede invocar un ID que ya no existe y ver «Failed to find Server Action». La guía recomienda despliegues progresivos, mantener estable `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` y tratar el error como un camino de reintento en la UI.
+
+</Profundiza>
+
+### Cuando la acción termina: una sola ida y vuelta
+
+Si la acción dispara una revalidación inmediata, Next hace todo dentro de **una sola petición HTTP**: ejecuta la acción y re-renderiza en el servidor la ruta actual. La respuesta trae, en el mismo flujo, el valor devuelto por la acción y un RSC Payload nuevo de la ruta. Tu código no necesita un `fetch` posterior para ver la UI actualizada.
+
+La respuesta incluye ese re-render cuando la acción:
+
+- llama a `updateTag` o `revalidatePath`;
+- llama a `refresh()` (que vuelve a pedir el payload de la ruta actual **sin** invalidar datos cacheados);
+- crea o borra una cookie con `cookies()`;
+- llama a `redirect`.
+
+La excepción es `revalidateTag(tag, "max")`: marca la etiqueta para refrescarla en segundo plano y **no** incluye re-render. Y una acción que no hace nada de lo anterior devuelve solo su valor.
+
+<Pregunta id="next-actions-sin-rerender" />
+
+Dos detalles que muerden:
+
+`redirect()` **lanza** una excepción de control de flujo que el framework recoge: lo que escribas después no se ejecuta. Si el destino necesita datos frescos, revalida *antes* de redirigir.
+
+<Pregunta id="next-actions-redirect-lanza" />
+
+Y el cliente de Next despacha las acciones **de una en una**: si el usuario dispara tres seguidas, la segunda espera a la primera. `Promise.all` no las paraleliza (si necesitas paralelismo, hazlo dentro de una sola acción o con un Route Handler para lo que no sea una mutación).
+
+<Pregunta id="next-actions-orden-secuencial" />
+
+(Qué función elegir para invalidar, `updateTag`, `revalidateTag`, `revalidatePath` o `refresh`, y cómo se etiquetan los datos, es el tema de la lección *Caché y prerender*.)
+
+---
+
+## El caso, resuelto
+
+Volvamos al tablero.
+
+**#731.** El panel tardaba más de cuatro segundos porque tres `await` seguidos formaban una cascada (200 ms + 1 s + 3 s) y porque nada podía enviarse hasta que terminara el último. La solución es el modelo de la mesa puesta: título y estructura en el shell, un `<Suspense>` por sección con un esqueleto que ocupe el mismo espacio que el contenido final (la guía de streaming lo recomienda para no provocar saltos de layout), y cada componente haciendo su `await` dentro. Los ingresos aparecen a los 200 ms, los pedidos al segundo, y las recomendaciones, cuando toque. Si prefieres un único esqueleto de página, un `loading.tsx` basta, pero entonces la página no va apareciendo por partes.
+
+**#732.** El botón solo aparecía en `/admin`, pero eso es *render gating*, no seguridad: la acción es un POST alcanzable sin la interfaz. Marta tenía razón. La acción necesita, en este orden, sesión, validación de forma, autorización sobre *ese* pedido y solo entonces la mutación, y debe devolver solo lo que la UI necesita:
+
+```ts
+"use server";
+
+export async function cerrarPedido(formData: FormData) {
+  const sesion = await auth();
+  if (!sesion?.user) return;                       // quién eres
+
+  const id = String(formData.get("id") ?? "");
+  if (!/^[0-9a-f-]{36}$/.test(id)) return;         // qué envías (forma)
+
+  const pedido = await db.pedido.findFirst({       // qué puedes hacer sobre ESTO
+    where: { id, equipoId: sesion.user.equipoId },
+  });
+  if (!pedido) return;
+
+  await db.pedido.update({ where: { id: pedido.id }, data: { estado: "cerrado" } });
+  updateTag("pedidos");                            // el panel verá el cambio ya
+}
+```
+
+Fíjate en lo que **no** hay: ningún `equipoId` ni `usuarioId` del formulario. La identidad sale de la sesión.
+
+## Práctica
+
+Los ejercicios modelan el comportamiento con código propio, porque el sandbox no ejecuta Next ni Server Components; cada enunciado lo declara.
+
+Empieza por el streaming. Tu primera herramienta decide en qué orden llegan los trozos de una página con límites hermanos y anidados, un modelo de lo que viste con `curl`:
+
+<Ejercicio id="next-streaming-orden-de-llegada" />
+
+El ticket de `loading.tsx` nos enseñó que un límite solo cubre lo que envuelve. Este ejercicio reproduce el análisis que hace `next build` sobre la estructura de archivos:
+
+<Ejercicio id="next-streaming-limite-que-cubre" />
+
+Pasamos a las acciones. Primero los tipos: qué firma admite `<form action>` y cuál admite `useActionState`, con el compilador real de TypeScript como juez:
+
+<Ejercicio id="next-actions-tipos-de-accion" />
+
+Y el esqueleto defensivo de la acción de Marta, con su orden de comprobaciones:
+
+<Ejercicio id="next-actions-accion-endurecida" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes por qué una página lenta no tiene por qué ser una página en blanco: el servidor envía el shell enseguida y cada `<Suspense>` es un punto de streaming independiente, y por qué un `loading.tsx` es cómodo pero no cubre el layout de su propio segmento. Sabes que lo que empuja más contenido al shell es mover el `await` hacia abajo, y que una vez enviada la primera parte, el estado HTTP ya no se puede cambiar.
+
+Y sabes qué es una Server Action de verdad: un POST alcanzable por cualquiera, que funciona incluso sin JavaScript, que recibe cadenas y no tipos, que necesita autenticación, validación y autorización dentro, y cuya respuesta puede traer ya la UI re-renderizada, con `redirect` lanzando y las acciones despachándose una a una.
+
+Queda una pregunta que has rozado en cada sección: la acción llama a `updateTag("pedidos")` y la página "ve" el cambio. ¿Qué es lo que se invalidó, dónde estaba guardado, cuánto vive y qué parte de la página estaba prerenderizada y cuál no? Eso es la siguiente lección: **Caché y prerender**.
