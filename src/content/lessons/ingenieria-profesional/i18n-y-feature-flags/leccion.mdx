@@ -1,0 +1,270 @@
+## Un lanzamiento que salió mal en dos sitios a la vez
+
+El equipo de DevBoard va a abrir el producto en México y Alemania y estrena un checkout nuevo. Lo suben a producción un martes, para todos los usuarios a la vez. Al día siguiente, el tablero tiene este ticket:
+
+> **#1380 — "Checkout nuevo: textos y fechas rotos fuera de España, y no podemos apagarlo".**
+> En México pone «Tienes 1 artículos». En Alemania los textos salen en español y la fecha de entrega, `4/3/2026`, la leen como 4 de marzo unos y como 3 de abril otros. Además, el pago con tarjeta falla para una parte de los usuarios con el flujo nuevo. Para quitarlo hubo que revertir el código y esperar a un despliegue completo.
+
+Abres el componente y encuentras lo que cualquiera habría escrito con prisa:
+
+```tsx
+export function ResumenPedido({ n, entrega }: { n: number; entrega: Date }) {
+  return (
+    <p>
+      Tienes {n} artículos. Entrega: {entrega.toLocaleDateString()}
+    </p>
+  );
+}
+```
+
+Y en la página del checkout, un `if` fijo en el código:
+
+```tsx
+const checkout = process.env.NEXT_PUBLIC_CHECKOUT_NUEVO === "1" ? <CheckoutNuevo /> : <CheckoutViejo />;
+```
+
+Dos problemas distintos, un mismo defecto de fondo: **decisiones que se tomaron al escribir el código y que debían tomarse al ejecutarlo**, según quién mira (su idioma, su región) o a quién se lanza (qué usuarios, cuántos, y si hay que apagarlo ya). Esta lección responde cuatro preguntas:
+
+1. ¿Cómo separas los textos del código sin concatenar frases, y qué pasa con los plurales?
+2. ¿Quién decide cómo se escribe un número, una fecha o una lista en cada idioma, y cómo lo usas desde JavaScript?
+3. ¿Cómo organizas las rutas por idioma en Next 16, y qué se valida?
+4. ¿Cómo se lanza algo de forma gradual, se apaga sin desplegar y se limpia después?
+
+---
+
+## Dos prácticas con un origen común
+
+«Internacionalización» es una palabra larga y se abrevia **i18n**: una `i`, dieciocho letras y una `n`. La guía de Next distingue dos mitades: el contenido traducido (**localización**, `l10n`) y las rutas internacionalizadas. Un **locale** es, en sus palabras, un identificador de un conjunto de preferencias de idioma y formato: `en-US` es el inglés de Estados Unidos, `nl` es neerlandés sin región concreta. Esos identificadores siguen un formato estándar (etiquetas de idioma tipo BCP 47) que JavaScript entiende: `Intl.getCanonicalLocales("ES-mx")` devuelve `["es-MX"]` y un texto mal escrito como `"en_US"` lanza un `RangeError`.
+
+Los **feature flags** (o *feature toggles*) tienen otro origen: no hay un estándar, hay una práctica. Martin Fowler los clasifica en su artículo sobre el tema en cuatro tipos: de lanzamiento (*release*, para mandar a producción código sin terminar), de experimento (A/B), operativos (*ops*, para controlar el sistema en producción, algunos de larga vida como *kill switches*) y de permisos (quién tiene acceso a qué). Lo importante para esta lección es que unos son transitorios y otros pueden durar años, y que eso cambia cómo los cuidas.
+
+Una frase que une las dos prácticas: el código no debería saber a quién se lo está enseñando.
+
+## La centralita
+
+Para las dos mitades usarás una sola imagen: **una centralita telefónica**. Tu código no marca el número de nadie: marca una *extensión* estable (la clave `carrito.titulo`, o el nombre de un flag junto con el usuario). La centralita, que son datos externos al código, decide con quién te conecta: según el idioma, qué diccionario contesta; según el usuario, qué rama de código se activa.
+
+La imagen se amplía en cada capa, y tiene un límite honesto: una centralita no se mantiene sola. Alguien tiene que cablear los diccionarios, mantener las reglas de reparto y, con el tiempo, **desconectar las extensiones que ya nadie usa**.
+
+## Capa 1: el idioma es un dato, no una cadena
+
+El primer paso es dejar de escribir frases en los componentes. Cada texto vive en un **diccionario** por idioma y el código pide una **clave**:
+
+```ts
+const es = { "carrito.titulo": "Tu carrito" };
+const en = { "carrito.titulo": "Your cart" };
+```
+
+La guía de Next hace exactamente esto: diccionarios JSON por idioma, una función `getDictionary` que importa el del idioma pedido y una comprobación de que el idioma existe. Como los componentes de `app/` son Server Components por defecto, los diccionarios no engordan el JavaScript del navegador: solo viaja el HTML resultante.
+
+Un diccionario necesita tres cuidados:
+
+- **Marcadores, no concatenación.** `"Hola, {nombre}"` es una unidad que un traductor puede mover: en otro idioma el nombre puede ir al principio. `"Hola, " + nombre` rompe la frase en trozos que nadie traduce entero.
+- **Respaldo.** Si falta una traducción, se muestra la del idioma de respaldo antes que una clave pelada o un error.
+- **Plurales por categoría, no por `n === 1`.**
+
+### El plural no es singular y plural
+
+`Intl.PluralRules` te dice, para un idioma y un número, a qué **categoría** pertenece: `zero`, `one`, `two`, `few`, `many` u `other`. Cada idioma usa las suyas. El diccionario guarda una frase por categoría y la función de traducción elige la que toca.
+
+<AntesDeSeguir>
+
+Con `new Intl.PluralRules("es")`, ¿qué categoría devuelve `select` para 0, 1, 1.5 y 1000000?
+
+<Respuesta>
+
+Con los datos de Node 22: `other`, `one`, `other` y `many`. Dos sorpresas. El cero no es `zero`: en español es `other` («0 artículos»). Y el millón sí tiene una categoría propia, `many`, que existe para las frases con «de» («un millón de artículos»); por eso una tabla de solo `one` y `other` se queda corta incluso en español. El inglés devuelve `other` para el millón.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La parte difícil es que las categorías cambian entre idiomas. El ruso distingue `one`, `few`, `many` y `other` (1 y 21 son `one`, 2 es `few`, 5 es `many`); el árabe usa las seis. Un `ternario` de dos casos no puede representarlo.
+
+<Pregunta id="i18n-concatenar-frases" />
+
+La siguiente pregunta es una predicción con los datos reales de Node.
+
+<Pregunta id="i18n-plural-categorias-ru" />
+
+## Capa 2: los formatos los pone `Intl`
+
+Traducir las palabras es la mitad. La otra mitad es cómo se escriben los números, las monedas, las fechas y las listas, y eso no se traduce a mano. `Intl` es la API de internacionalización de ECMAScript y ya viene en el motor: `NumberFormat`, `DateTimeFormat`, `PluralRules`, `ListFormat`, `RelativeTimeFormat`, `Collator`...
+
+Algunas muestras ejecutadas con Node 22:
+
+| Entrada | Resultado |
+|---|---|
+| `new Intl.NumberFormat("de-DE").format(1234567.891)` | `1.234.567,891` |
+| `new Intl.NumberFormat("en-US").format(1234567.891)` | `1,234,567.891` |
+| `new Intl.ListFormat("es").format(["a","b","c"])` | `a, b y c` |
+| `new Intl.ListFormat("en").format(["a","b","c"])` | `a, b, and c` |
+| `new Intl.RelativeTimeFormat("es", { numeric: "auto" }).format(-1, "day")` | `ayer` |
+| `new Intl.DateTimeFormat("es-ES", { dateStyle: "long", timeZone: "UTC" }).format(…)` | `4 de marzo de 2026` |
+
+Dos ideas que evitan errores típicos:
+
+**Región y idioma no son lo mismo.** `es-MX` y `es-ES` comparten idioma, pero no el formato de los números: México usa la coma como separador de miles y el punto decimal, como el inglés. El «español» no es un formato; el locale completo sí.
+
+<Pregunta id="i18n-numero-segun-locale" />
+
+**Un instante no es un día.** Una fecha UTC se muestra distinta según la zona horaria:
+
+<AntesDeSeguir>
+
+`const d = new Date("2026-03-04T23:30:00Z")` formateada con `new Intl.DateTimeFormat("en-CA", { timeZone: tz })` (el formato de `en-CA` es año-mes-día). ¿Qué día sale para `"UTC"`, `"Asia/Tokyo"` y `"America/Los_Angeles"`?
+
+<Respuesta>
+
+`2026-03-04`, `2026-03-05` y `2026-03-04`. Tokio va nueve horas por delante de UTC, así que ya es el día 5. Por eso `4/3/2026` del ticket tenía dos fallos: el orden día/mes depende del locale (en `en-US` es mes/día, en `es-ES` día/mes) y el día mismo depende de la zona horaria. La solución es dar un formato explícito (`dateStyle: "long"` escribe el mes con letras) y decidir la zona horaria en vez de heredarla.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Profundiza titulo="Detalles que sorprenden: separadores, datos del motor y ordenación">
+
+Con los datos de Node 22, `new Intl.NumberFormat("es-ES").format(1234)` da `1234` (sin separador) y `format(12345)` da `12.345`: en español de España, los números de cuatro cifras no llevan separador de miles. No es un fallo, es el dato del locale. Si necesitas siempre separador, `useGrouping: "always"`.
+
+Los formatos salen de los datos de internacionalización que trae el motor (ICU y CLDR en Node y en los navegadores), y esos datos se actualizan con las versiones. Un test que compare el texto exacto de una fecha o de una moneda puede cambiar entre versiones de Node y entre navegadores. Fíjate también en que algunas salidas llevan espacios no separables (por ejemplo `1.234,50 €` en `de-DE`): compáralas con cuidado.
+
+Y para ordenar listas de texto, `Array.prototype.sort()` por defecto compara unidades de código, no reglas de idioma: `["z", "ä", "a"].sort()` da `["a", "z", "ä"]`. `Intl.Collator("de")` coloca la `ä` junto a la `a`; con `"sv"` (sueco) la `ä` va detrás de la `z`. Qué orden es correcto depende del idioma.
+
+</Profundiza>
+
+## Capa 3: las rutas por idioma en Next 16
+
+La guía oficial de internacionalización de la versión instalada (`node_modules/next/dist/docs/01-app/02-guides/internationalization.md`) propone un esquema en tres piezas:
+
+1. **Elegir el idioma.** Se recomienda usar las preferencias del navegador, que llegan en la cabecera `Accept-Language`, con una lista de idiomas posibles, un idioma por defecto y una librería que haga la negociación. La guía menciona `@formatjs/intl-localematcher` y `negotiator`.
+2. **Un prefijo en la ruta.** La internacionalización puede ir en un subcamino (`/fr/productos`) o en un dominio (`mi-sitio.fr/productos`). En el esquema de subcamino, el `proxy` comprueba si la ruta ya lleva un locale soportado y, si no, redirige a `/<locale><ruta>`.
+3. **Todo bajo `app/[lang]`.** El segmento dinámico `lang` llega a layouts y páginas, y en Next 16 `params` es una promesa: `const { lang } = await params`.
+
+Para que el idioma no se pase de prop en prop, Next ofrece `next/root-params`: un getter por cada segmento dinámico que está por encima del layout raíz, que se puede llamar desde cualquier Server Component. Con Cache Components, la doc indica que cada parámetro raíz necesita al menos un valor en `generateStaticParams`, o el build falla.
+
+Tres detalles que no se deben olvidar. El primero es que `[lang]` casa con cualquier cosa, así que **hay que validar**:
+
+<Pregunta id="i18n-lang-no-soportado-404" />
+
+El segundo es que el ejemplo de la guía valida con `locale in dictionaries`, y eso tiene una arista:
+
+<Pregunta id="i18n-in-hereda-prototipo" />
+
+Si pasara `"constructor"` por esa comprobación, `getDictionary` devolvería un objeto vacío (`dictionaries["constructor"]()` es `Object()`) y la página acabaría con `TypeError: Cannot read properties of undefined (reading 'cart')`: un 500 en vez de un 404. Es una observación propia, comprobada ejecutándolo, no una afirmación de la guía. El tercero es el `<html lang>`: la guía lo rellena con el `lang` de la ruta, y conviene hacerlo (criterio propio) porque el atributo declara el idioma del documento.
+
+### El navegador y el servidor no formatean igual
+
+Hay una trampa que une esta capa con la anterior. Un Client Component se renderiza en el servidor y luego se hidrata en el navegador. Si formatea con `toLocaleDateString()` sin argumentos, cada entorno usa su idioma y zona horaria:
+
+<Pregunta id="i18n-fecha-servidor-cliente" />
+
+La guía de Next «Preventing flash before hydration» recoge este caso y observa también que `Accept-Language` no incluye la zona horaria. Para tu código, la regla práctica (criterio propio): **pasa siempre el locale y, si el día importa, la zona horaria**.
+
+<Callout type="clave">
+
+El idioma es un dato que viaja con la petición (en la ruta), los textos viven en diccionarios con claves estables y los formatos los pone `Intl` con ese mismo idioma. Nada de esto se decide dentro del componente.
+
+</Callout>
+
+---
+
+## Las mismas ideas, a otra escala: lanzar con interruptores
+
+Hasta aquí la centralita decidía **qué dice** la interfaz. Ahora decide **a quién se le enseña** el checkout nuevo.
+
+### Un flag es una pregunta con contexto
+
+Un feature flag es una condición cuya respuesta no está escrita en el código sino en un dato que puedes cambiar sin desplegar. En su forma más simple: `if (estaActivo("nuevo-checkout", usuario))`. Eso permite separar dos cosas que antes iban juntas: **desplegar** (poner el código en producción) y **lanzar** (que los usuarios lo vean).
+
+### El reparto por porcentaje debe ser determinista
+
+Lanzar «al 10 %» tiene una trampa: ¿cómo decides quién está en el 10 %? Si lanzas un dado en cada petición (`Math.random() < 0.1`), el mismo usuario verá la función aparecer y desaparecer.
+
+<Pregunta id="flags-math-random-por-peticion" />
+
+La solución estándar es derivar el reparto de un **hash**: se calcula `hash(clave del flag + ":" + id del usuario)`, se toma el resto entre 100 (un *bucket* de 0 a 99) y el usuario está dentro si su bucket es menor que el porcentaje. Tiene tres propiedades:
+
+- **Determinista:** el mismo usuario cae siempre en el mismo bucket.
+- **Monótono:** al subir de 10 % a 25 % entran más usuarios, pero nadie sale.
+- **Independiente entre flags:** si el hash no incluyera la clave del flag, los mismos usuarios formarían siempre el primer 10 % de todos los experimentos y siempre serían los conejillos de indias. Con la clave, cada flag reparte distinto.
+
+<AntesDeSeguir>
+
+Con `bucket = id % 100` y los ids 7, 25, 99, 130 y 250: ¿quiénes entran con el 10 %? ¿Y con el 30 %?
+
+<Respuesta>
+
+Los buckets son 7, 25, 99, 30 y 50. Con el 10 % entra solo el 7. Con el 30 % entran el 7 y el 25: el 130 tiene bucket 30, y 30 no es menor que 30. El grupo del 10 % queda contenido en el del 30 %.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="flags-porcentaje-es-monotono" />
+
+<Profundiza titulo="Qué hash usar y qué no esperar de él">
+
+En la práctica de esta lección se usa FNV-1a de 32 bits porque cabe en seis líneas de JavaScript y es determinista en cualquier motor. Lo que hay que pedirle a un hash para esto es que reparta bien los buckets, no que sea criptográfico. Con el hash de la práctica, 20 000 identificadores `u0…u19999` caen en los diez tramos de 10 buckets con entre 1978 y 2015 usuarios cada uno (con la clave `nuevo-checkout`), y con el 10 % de dos flags distintos coinciden en torno al 11 % (si fueran independientes, el 10 %). Son medidas hechas ejecutando el código, no garantías: un hash flojo, como sumar los códigos de los caracteres, reparte mal y da el mismo bucket a «ab» y «ba».
+
+Un reparto por hash tampoco sustituye a un experimento A/B bien diseñado: para medir resultados necesitas, además, registrar qué cohorte vio cada usuario.
+
+</Profundiza>
+
+### El kill switch
+
+El pago falló para parte de los usuarios y para apagar el checkout hubo que desplegar. Un **kill switch** es un flag operativo pensado para eso: se consulta en tiempo de ejecución y apaga la ruta nueva para todos al instante, sin desplegar.
+
+<Pregunta id="flags-kill-switch" />
+
+Hay una regla de diseño (criterio propio): el kill switch es la primera regla que se evalúa. Si la lista de permitidos se miraba antes, apagar el flag no apagaría nada para el equipo que lo estaba probando. Y el valor por defecto, si el servicio de flags no contesta, debe ser el seguro: la ruta antigua.
+
+<Pregunta id="flags-precedencia-reglas" />
+
+<Callout type="cuidado">
+
+En este proyecto, los datos del usuario se leen dentro de `<Suspense>` a través de `getCurrentUser()`. Un flag que depende del usuario es dato por petición y sigue la misma regla: evalúalo en un componente hijo dentro de `<Suspense>`, no en la parte que cacheas con `"use cache"`. Es una convención del proyecto, no una regla de los flags.
+
+</Callout>
+
+### Los flags también se limpian
+
+La centralita acumula extensiones. Fowler lo trata como inventario con coste: cada flag añade caminos de código y de pruebas, y propone crear la tarea de retirada cuando nace el flag, ponerle fecha de caducidad y limitar cuántos hay a la vez. Los de lanzamiento deberían vivir poco; los operativos pueden quedarse, con dueño.
+
+<Pregunta id="flags-limpieza" />
+
+---
+
+## El ticket, resuelto
+
+Vuelve al #1380 y responde a las cuatro preguntas del principio:
+
+1. **¿Cómo se separan los textos sin concatenar?** Con diccionarios por idioma, claves estables y marcadores. «Tienes 1 artículos» desaparece porque la frase es una entrada con una forma por categoría de plural, elegida con `Intl.PluralRules`, y con un respaldo para lo que falte.
+2. **¿Quién decide los formatos?** `Intl`, con el locale de la ruta. La fecha de entrega sale con `dateStyle: "long"`, locale explícito y zona horaria decidida, y el mismo número se escribe `1.234,5` en Alemania y `1,234.5` en México.
+3. **¿Cómo son las rutas?** `app/[lang]`, un `proxy` que negocia con `Accept-Language` y redirige, validación de `lang` con un type guard que no use `in` y `notFound()` para lo que no esté soportado, `await params` y `<html lang>`.
+4. **¿Cómo se lanza y se apaga?** El checkout nuevo se activa con un flag con porcentaje determinista: 1 %, 10 %, 50 %, 100 %; se mira el pago con tarjeta en cada escalón; hay un kill switch que se evalúa primero y que se puede cambiar sin desplegar; y cuando el flag lleva tiempo al 100 % se borra, con el código viejo.
+
+## Práctica
+
+Empieza por el traductor del ticket: plurales con categorías, marcadores de una sola pasada y respaldo.
+
+<Ejercicio id="i18n-traductor-con-plurales" />
+
+Ahora el `proxy` simplificado: negociar el idioma y decidir entre renderizar y redirigir.
+
+<Ejercicio id="i18n-resolver-ruta-por-idioma" />
+
+Y los tipos, para que una clave que falta en español se detecte al compilar y `hasLocale` no deje pasar nombres heredados.
+
+<Ejercicio id="i18n-tipos-del-diccionario" />
+
+Por último, el flag del checkout: reparto determinista, subidas sin expulsar a nadie y kill switch.
+
+<Ejercicio id="flags-evaluar-porcentaje-determinista" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves la centralita: tu código marca extensiones estables (claves, flags) y unos datos externos deciden quién contesta. Sabes por qué un plural no es una cuestión de `n === 1`, por qué `es-MX` no formatea como `es-ES`, por qué una fecha sin locale ni zona horaria da textos distintos en servidor y navegador, cómo se organizan las rutas por idioma en Next 16 y qué hay que validar en ellas. Y sabes lanzar de forma gradual con un hash estable, apagar con un kill switch evaluado primero y limpiar lo que ya no sirve.
+
+Te falta ver cómo se revisa todo esto con otras personas, que es otro tipo de práctica: cuando alguien te da su opinión sobre tu cambio, o te lo toca revisar a ti. Es la siguiente lección, junto con cómo contarlo en una entrevista.

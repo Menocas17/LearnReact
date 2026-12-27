@@ -1,0 +1,385 @@
+## El CSV que se descargaba sin iniciar sesión
+
+Un lunes entra este ticket, marcado como urgente:
+
+> **#3187 — "Cualquiera puede bajarse el CSV de facturas".** QA abre una ventana de incógnito, sin
+> sesión, y pega `https://app.test/api/export/facturas.csv`. Respuesta: `200` y el CSV completo.
+> Se supone que eso lo arreglamos el mes pasado con el `proxy.ts`. Además, el webhook de pagos falla
+> en producción con un error de cuerpo ya consumido.
+
+Abres `proxy.ts` y lo que ves parece razonable:
+
+```ts
+import { NextResponse, type NextRequest } from "next/server";
+
+export function proxy(request: NextRequest) {
+  if (request.cookies.has("sesion")) return NextResponse.next();
+  return NextResponse.redirect(new URL("/login", request.url));
+}
+
+export const config = { matcher: ["/panel/:path*"] };
+```
+
+Y el handler que sirve el CSV, en `app/api/export/facturas.csv/route.ts`, no comprueba nada: confía en que
+"el proxy ya habrá filtrado". Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué es exactamente un Route Handler y qué recibe y devuelve?
+2. ¿Cuándo corre el proxy, y qué puede (y no puede) hacer?
+3. ¿Por qué el CSV se filtró si hay un proxy "que redirige al login"?
+4. ¿Dónde tiene que vivir la comprobación de verdad, y qué papel le queda al proxy?
+
+---
+
+## Trasfondo: dos piezas, dos nombres
+
+Los **Route Handlers** son los endpoints HTTP del App Router. Según el historial de la doc de Next.js, se
+introdujeron en la versión 13.2 y son el equivalente de las "API Routes" del Pages Router (la doc dice que no
+hace falta usar ambos a la vez). Su decisión de diseño más importante es que **no inventan una API propia**:
+usan las clases estándar `Request` y `Response` de la web, las mismas de `fetch` y de los Service Workers.
+Lo que aprendas aquí vale fuera de Next.
+
+El **Proxy** tiene una historia con cambio de nombre. Hasta Next.js 15 esta pieza se llamaba *Middleware*
+(`middleware.ts`). En la versión 16 la doc dice que se renombra a Proxy "para reflejar mejor su propósito"
+(es una capa que corre **antes** de que la petición se complete, y la doc señala que en casos optimizados
+puede desplegarse en el CDN). La funcionalidad se mantiene: se renombra el archivo a
+`proxy.ts` y la función a `proxy` (hay un codemod, `middleware-to-proxy`), y en la 16 el Proxy usa por defecto
+el runtime de Node.js. Si lees tutoriales antiguos, donde pone `middleware` ahora pone `proxy`.
+
+Un último dato de contexto, porque es exactamente nuestro ticket: en marzo de 2025 se publicaron las versiones
+que corrigen CVE-2025-29927, una vulnerabilidad crítica en la que un encabezado interno (`x-middleware-subrequest`) permitía
+saltarse el Middleware en aplicaciones autoalojadas. Se corrigió, entre otras, en la 15.2.3. Lo relevante para
+nosotros es lo que dice el análisis posterior de Vercel: que no recomiendan usar el Middleware como **único**
+método de proteger rutas. Volveremos a esa idea al final.
+
+## Una oficina con recepción y ventanillas
+
+La imagen de esta lección es un **edificio de oficinas**.
+
+- Cada **Route Handler** es una **ventanilla**: una oficina concreta con su dirección (`/api/export/...`)
+  que atiende peticiones y devuelve respuestas.
+- El **Proxy** es la **recepción** del vestíbulo. Cuando alguien entra por una de las puertas que la
+  recepción vigila, el recepcionista puede mandarlo a otra planta (*redirect*), enviarlo a otra ventanilla
+  (*rewrite*), ponerle una pegatina (cabeceras) o atenderlo él mismo.
+- Las **cerraduras** de cada oficina son las comprobaciones dentro del handler: las que de verdad
+  protegen lo que hay dentro.
+
+La imagen hará trabajo por capas: primero la ventanilla, luego la recepción y, al final, la parte donde la
+analogía avisa del peligro: una recepción que solo mira que lleves *algún* pase, y que solo vigila *algunas*
+puertas, no es una cerradura.
+
+---
+
+## Capa 1: la ventanilla
+
+Un Route Handler vive en un archivo `route.ts` dentro de `app/`, en la carpeta que da nombre a la URL. Exporta
+una función por cada método HTTP que atiende:
+
+```ts
+// app/api/items/route.ts
+export async function GET(request: Request) {
+  return Response.json({ ok: true });
+}
+
+export async function POST(request: Request) {
+  const cuerpo = await request.json();
+  return Response.json({ recibido: cuerpo }, { status: 201 });
+}
+```
+
+La doc lista los métodos admitidos: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` y `OPTIONS`. Un método
+no exportado recibe un `405 Method Not Allowed`. Y hay dos regalos: si no defines `OPTIONS`, Next.js lo
+implementa por ti y rellena la cabecera `Allow`; y la cabecera `Allow` incluye también `HEAD`. Lo medí en un build de
+producción de Next.js 16.4.6 con la ruta de arriba: `DELETE` dio 405 y `OPTIONS` dio 204 con
+`allow: GET, HEAD, OPTIONS, POST`.
+
+<Pregunta id="rh-metodos-no-soportados" />
+
+### Una ruta es una ruta: o página o `route`
+
+Un `route.ts` y un `page.tsx` compiten por lo mismo: cada uno **toma todos los verbos HTTP** de su segmento.
+Por eso no puede haber un `route` en el mismo segmento que un `page`. `app/page.tsx` y `app/api/route.ts` sí
+conviven, porque son rutas distintas. Tampoco participa en layouts ni en navegaciones del cliente: un `route`
+es el primitivo de enrutado de más bajo nivel.
+
+<Pregunta id="rh-page-y-route" />
+
+### Lo que recibes: `Request` y un contexto con `params`
+
+El primer argumento es un `Request` estándar (Next.js lo extiende con `NextRequest`, que añade, por ejemplo,
+`request.nextUrl` y `request.cookies`). El segundo es el contexto, y trae `params` **como una promesa**:
+
+```ts
+// app/api/items/[id]/route.ts
+export async function GET(_req: Request, ctx: RouteContext<"/api/items/[id]">) {
+  const { id } = await ctx.params;
+  return Response.json({ id });
+}
+```
+
+`RouteContext` es un helper global de tipos que Next.js genera al ejecutar `next dev`, `next build` o
+`next typegen`. En el ejercicio de tipos escribirás un equivalente mínimo para ver por qué olvidar el `await`
+es un error que el compilador sí detecta. Primero, tu predicción:
+
+<Pregunta id="rh-params-promesa" />
+
+La URL y su query se leen con la API estándar: `new URL(request.url)` o `request.nextUrl.searchParams`.
+Cuidado con una trampa típica al validar números:
+
+<Pregunta id="rh-searchparams" />
+
+### Lo que devuelves: `Response`
+
+Devuelves una `Response`. `Response.json(datos, { status })` es el atajo para JSON, y `new Response(texto,
+{ headers })` sirve para cualquier otro contenido (la doc muestra un `rss.xml` con `Content-Type: text/xml`).
+
+<Pregunta id="rh-response-json" />
+
+<AntesDeSeguir>
+
+Un compañero quiere responder `204 No Content` y, por costumbre, escribe un mensaje para el cliente. ¿Qué
+imprime esto en Node 22?
+
+```js
+try {
+  new Response("hecho", { status: 204 });
+  console.log("ok");
+} catch (error) {
+  console.log(error.name);
+}
+```
+
+<Respuesta>
+
+Imprime `TypeError`. Un `204` (en Node 22 también lo rechazan `205` y `304`) es una respuesta **sin cuerpo** y el constructor
+de `Response` lo rechaza si le das uno. (Lo ejecuté en Node 22; el texto exacto del mensaje depende del motor,
+por eso solo miro el nombre del error.) En un handler la forma correcta es `new Response(null, { status: 204 })`,
+que es también lo que usa la doc de Next.js en su ejemplo de `try/catch`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### El cuerpo se lee una vez
+
+El cuerpo de una petición es un flujo, no un valor. Esto explica la segunda mitad del ticket (el webhook): el
+handler hacía `await request.text()` para comprobar la firma y después `await request.json()` para interpretar
+el evento. La segunda lectura lanzaba. La guía de Backend for Frontend de Next.js enseña la salida: **clonar
+antes de leer**.
+
+<Pregunta id="rh-body-una-vez" />
+
+### ¿Se cachea un Route Handler?
+
+Aquí la doc de Next.js 16 distingue dos mundos, y tu proyecto está en el segundo (usa `cacheComponents`).
+Sin Cache Components, los `GET` no se cachean por defecto y se opta con `export const dynamic = 'force-static'`.
+**Con Cache Components**, un `GET` sigue el mismo modelo que las rutas de UI: se ejecuta en cada petición *salvo*
+que no use datos de petición (`request.url`, `headers()`, `cookies()`...) ni operaciones no deterministas
+(`Math.random()`, fechas actuales...), en cuyo caso se **prerrenderiza** en el build. Si necesita datos no
+cacheados pero quieres que la respuesta sea estática, esos datos van en una función auxiliar con `"use cache"`
+(la doc avisa de que `use cache` no puede estar directamente en el cuerpo del handler) y `cacheLife`.
+
+<Pregunta id="rh-cache-components-get" />
+
+Una consecuencia práctica: un handler que lee la query o las cookies **es dinámico**. Y los demás métodos (`POST`, `PUT`...) no se cachean nunca.
+
+<Callout type="nota">
+
+Un consejo de la propia doc para no abusar de las ventanillas: si un Server Component necesita datos,
+léelos directamente de su origen en lugar de llamar a tu propio Route Handler. Durante el build no hay servidor
+escuchando (la petición fallaría) y en ejecución añade un viaje HTTP innecesario. Los Route Handlers son
+para clientes externos (webhooks, apps móviles, el navegador con `fetch`, ficheros como un RSS) y para lo
+que no encaja en un Server Component.
+
+</Callout>
+
+---
+
+## Capa 2: la recepción
+
+Ahora la otra pieza. El proxy es un único archivo `proxy.ts` en la raíz del proyecto (o dentro de `src`, al
+mismo nivel que `app`). Exporta una función `proxy` (o un `default`) que recibe la petición y puede devolver
+una respuesta o dejarla seguir:
+
+```ts
+import { NextResponse, type NextRequest } from "next/server";
+
+export function proxy(request: NextRequest) {
+  const res = NextResponse.next();
+  res.headers.set("x-visto-por-el-proxy", "1");
+  return res;
+}
+
+export const config = { matcher: ["/panel/:path*"] };
+```
+
+La doc enumera lo que puede hacer: **redirigir**, **reescribir** (mostrar otra ruta sin cambiar la URL),
+**modificar cabeceras** de la petición o de la respuesta, y **responder directamente**. Y lo que *no*:
+no está pensado para datos lentos; las directivas `use cache` y `use server` no tienen efecto en el proxy; y
+las opciones de caché de `fetch` tampoco funcionan.
+
+### Dónde corre: el matcher
+
+Sin `matcher`, el proxy corre en **todas** las peticiones, incluidas las de `_next/static`, las imágenes
+optimizadas y los archivos de `public/`; por eso la doc recomienda un patrón negativo para excluirlos (o tu
+lógica de autenticación acabará bloqueando CSS y JS). Con `matcher`, solo corre en las rutas que coinciden. Los
+valores del matcher tienen que ser **constantes** analizables en el build: lo comprobé, y un matcher construido
+con `.slice(...)` hizo fallar el build con "`matcher` needs to be a static string or array of static strings".
+
+El orden de ejecución importa: primero las `headers` y `redirects` de `next.config`, **después el proxy**, luego
+los `rewrites` `beforeFiles`, las rutas del sistema de archivos... Es decir: el proxy actúa antes de que se
+decida qué ruta renderiza.
+
+<AntesDeSeguir>
+
+Con `matcher: ["/zona", "/otra/:path", "/multi/:path*", "/mas/:path+"]`, ¿en cuáles de estas URLs se ejecuta
+el proxy? `/zona/x`, `/otra/a`, `/otra/a/c`, `/multi`, `/mas`, `/mas/a`.
+
+<Respuesta>
+
+En un build de Next.js 16.4.6 midiendo si llegaba una cabecera que añadía el proxy: se ejecutó en `/otra/a`,
+`/multi` y `/mas/a`; **no** se ejecutó en `/zona/x`, `/otra/a/c` ni `/mas`. Es decir, `:path` casa con un solo
+segmento, `:path*` con cero o más y `:path+` con uno o más. Ojo con el primer caso: la doc afirma que `/about`
+casa también con `/about/team`, pero en mi prueba `/zona` **no** cubrió `/zona/x`. No te apoyes en ese prefijo:
+si quieres cubrir una sección entera escribe `/zona/:path*`, que es lo que hace el proxy del ticket.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="rh-matcher-no-cubre" />
+
+### Pasar información hacia dentro
+
+Para pasar datos del proxy a tu aplicación, la doc ofrece cabeceras, cookies, rewrites, redirects o la URL.
+Las cabeceras de la **petición** se modifican clonándolas y pasándolas con `NextResponse.next({ request: { headers } })`;
+las de la **respuesta**, con `res.headers.set(...)`. La doc advierte de la confusión clásica: `next({ headers })`
+(sin `request`) pone las cabeceras en lo que ve **el cliente**.
+
+<Pregunta id="rh-headers-proxy" />
+
+<AntesDeSeguir>
+
+Un proxy hace esto en `/api/eco`, y el handler de esa ruta devuelve la cabecera `x-req` que recibe. El cliente
+envía `x-req: falso-del-cliente`. ¿Qué lee el handler, y qué cabeceras ve el cliente en la respuesta?
+
+```ts
+export function proxy(request: NextRequest) {
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-req", "desde-proxy");
+  const res = NextResponse.next({ request: { headers: requestHeaders } });
+  res.headers.set("x-res", "para-el-cliente");
+  return res;
+}
+export const config = { matcher: ["/api/eco"] };
+```
+
+<Respuesta>
+
+Lo ejecuté en un build de Next.js 16.4.6: el handler leyó `x-req: desde-proxy` (el valor del proxy **sustituye**
+al del cliente) y el cliente recibió `x-res: para-el-cliente` pero **no** `x-req`. Fíjate en la lección de
+seguridad escondida: una cabecera interna como `x-req` solo es de fiar si el proxy se ejecuta *siempre* en
+esa ruta. Si el matcher no la cubriera, el valor falso del cliente llegaría intacto al handler.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+---
+
+## Capa 3: la recepción no es una cerradura
+
+Volvamos al ticket con las dos piezas en la cabeza. El CSV se filtró por tres razones que se acumulan, y las tres
+salen de la imagen del edificio:
+
+1. **La recepción solo vigila algunas puertas.** El matcher era `/panel/:path*`; `/api/export/...` no está
+   ahí, así que el proxy no se ejecutó. Medí lo mismo en una app de prueba: una ruta fuera del matcher no pasó
+   por el proxy y una ruta dentro sí.
+2. **La recepción solo mira que lleves algún pase.** Aunque el matcher hubiera cubierto la ruta, el proxy
+   solo comprobaba que *existiera* una cookie `sesion`. La doc llama a esto un **chequeo optimista**: es
+   rápido y evita viajes inútiles, pero un valor inventado pasa igual.
+3. **La puerta de la oficina estaba abierta.** El handler daba por hecho que alguien ya había comprobado.
+
+<Pregunta id="rh-cookie-optimista" />
+
+Hay una cuarta trampa que la doc de Proxy subraya: las Server Functions (las Server Actions) no son rutas
+propias; son peticiones `POST` a la ruta donde se usan. Un cambio de matcher o mover una acción a otra ruta
+puede quitarle cobertura sin que nadie se entere. Y una trampa más, con una reescritura: en mi app de prueba, un
+proxy que primero comprobaba la sesión de `/panel` y después reescribía `/viejo` hacia `/panel` entregó el
+contenido de `/panel` a una petición `/viejo` sin cookie, porque el destino de la reescritura no volvió a pasar
+por el proxy. Cuantos más caminos llevan a un dato, menos puedes confiar en una guardia en la puerta.
+
+<Callout type="clave">
+
+El proxy es una **recepción**, no una cerradura. Úsalo para lo que es bueno (redirecciones baratas,
+cabeceras, reescrituras, un primer filtro optimista) y pon la autenticación y la autorización **de verdad**
+dentro de cada Route Handler, Server Action o función de acceso a datos. Es lo que dicen las guías de
+autenticación y seguridad de datos de Next.js, y lo que enseñó CVE-2025-29927: una única barrera en la puerta
+principal es un único punto de fallo.
+
+</Callout>
+
+<Pregunta id="rh-donde-autorizar" />
+
+<Profundiza titulo="¿y si necesito rate limiting o CORS?">
+
+La doc de Backend for Frontend muestra los dos. El **CORS** de un solo handler se pone con cabeceras en su
+`Response`; para varios handlers, la doc propone el proxy o `headers` en `next.config`. Un **límite de peticiones**
+se puede implementar en el handler, pero si el contador está en memoria, cada instancia del servidor lleva su
+propia cuenta y se pierde al reiniciar: con varias instancias necesitas un almacén compartido o el límite de tu
+plataforma. Y si respondes con `Cache-Control: public` y un `max-age`, un CDN puede servir la respuesta sin
+llamar a tu handler, de modo que las comprobaciones del handler no se ejecutan para esas peticiones: cachea solo
+lo que sea seguro enseñar a cualquiera con la URL.
+
+</Profundiza>
+
+---
+
+## El ticket, resuelto
+
+Volvamos a las cuatro preguntas:
+
+1. **¿Qué es un Route Handler?** Una función por método HTTP en un `route.ts`, que recibe un `Request`
+   estándar (y `params` como promesa) y devuelve un `Response` estándar. Con Cache Components, un `GET` sin
+   datos de petición se prerrenderiza; con ellos, se ejecuta por petición.
+2. **¿Cuándo corre el proxy?** Antes de renderizar la ruta, solo en las rutas de su `matcher` (o en todas si
+   no hay), y puede redirigir, reescribir, tocar cabeceras o responder.
+3. **¿Por qué se filtró el CSV?** Porque la ruta no estaba en el matcher, porque el chequeo solo miraba que
+   existiera una cookie, y porque el handler no comprobaba nada por sí mismo.
+4. **¿Dónde va la comprobación?** En el handler (o en la capa de datos que usa): validar el token contra el
+   almacén de sesiones, comprobar la caducidad y el rol, y devolver 401 o 403. El proxy se queda como filtro
+   optimista y para tareas de enrutado.
+
+El arreglo del ticket fue esa comprobación en el handler del CSV, más la corrección del webhook: `request.clone()`
+antes de leer la firma. Ahora te toca a ti reproducirlo.
+
+---
+
+## Práctica
+
+El ticket #3187 queda en tus manos. Cuatro ejercicios: el primero es el Route Handler real de la ventanilla
+(sobre `Request` y `Response`); el segundo, el tipo del contexto con el compilador de TypeScript; el tercero modela
+la recepción (matcher y decisión) y el cuarto es la cerradura que faltaba. En todos, Next.js no se ejecuta en el
+sandbox: se modela con código propio.
+
+<Ejercicio id="rh-handler-pedidos" />
+
+<Ejercicio id="rh-tipos-contexto-ruta" />
+
+<Ejercicio id="rh-proxy-matcher" />
+
+<Ejercicio id="rh-defensa-en-profundidad" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Puedes explicar un Route Handler como lo que es: funciones sobre `Request` y `Response` que cuelgan de una
+ruta, con sus reglas (un método por función, `params` como promesa, un `route` no convive con un `page` en el
+mismo segmento, y un cuerpo que se lee una vez). Sabes cuándo se prerrenderiza un `GET` con Cache Components y
+cuándo se ejecuta por petición. Entiendes el proxy como una capa previa a la ruta, acotada por su matcher, útil
+para redirigir y pasar cabeceras, y sabes por qué no es una frontera de autorización suficiente: no cubre lo
+que su matcher no lista, solo ve la cookie y no la valida, y es una sola barrera.
+
+En la siguiente lección dejas de mirar las peticiones y miras lo que sale en el `<head>` y en los recursos de
+la página: metadata para buscadores y redes sociales, sitemaps, y los componentes `Image`, `Font`, `Script` y
+`Link` que optimizan lo que el navegador descarga.

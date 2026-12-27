@@ -1,0 +1,295 @@
+## Una demo que funcionaba demasiado bien
+
+El equipo de DevBoard prototipa una función de "notas privadas" sobre un BaaS para no montar
+servidor. En la demo del jueves todo va fluido. El viernes llega este ticket:
+
+> **#2230 — "Desde la consola del navegador puedo leer las notas de todo el mundo".** QA abrió las
+> herramientas de desarrollo, copió la clave que usa la app y, con una sola petición a la API de la base de
+> datos, obtuvo las notas de todas las cuentas. Además, para la semana próxima hace falta un endpoint pequeño
+> que reciba webhooks de pagos y que **también** pueda desplegarse en un runtime de borde (*edge*).
+
+Dos decisiones, una que ya se tomó mal y otra por tomar:
+
+1. La clave está en el navegador, a la vista de todo el mundo. ¿Es eso el fallo? ¿Qué protege entonces los datos?
+2. ¿Cuándo conviene un BaaS (Supabase, Firebase) y qué límites tiene, según su documentación?
+3. Para el webhook, ¿qué es Hono y por qué el mismo código corre en Node y en el edge?
+4. ¿Qué le falta a un servidor diminuto para ser de fiar (validación, middleware, orden)?
+
+Esta lección usa **solo lo que dice la documentación oficial** de Supabase, Firebase y Hono, y lo que pudimos ejecutar:
+cuando algo es criterio propio, lo decimos.
+
+---
+
+## Qué es un BaaS y de dónde viene la idea
+
+Un **BaaS** (*Backend as a Service*) es un conjunto de servicios gestionados (base de datos, autenticación,
+almacenamiento de archivos, tiempo real, funciones) que **el cliente llama directamente**. Antes, lo normal era
+que el navegador hablase con **tu** servidor, y tu servidor con la base de datos. Aquí te saltas ese servidor
+intermedio: el navegador habla con la base de datos gestionada, y la seguridad ya no la pone el código de tu servidor,
+sino unas **reglas que configuras en el servicio**.
+
+La imagen de la lección es **un piso amueblado**. Te lo dan listo (cocina, wifi, cerradura, buzón: la base de datos, el login,
+el almacenamiento), y por eso arrancas en un día. Pero:
+
+- **las cerraduras interiores las configuras tú** (las reglas de acceso: RLS en Supabase, Security Rules en Firebase). Un piso amueblado
+  con la puerta de los dormitorios sin llave sigue siendo un piso abierto;
+- **las normas del casero** (precios, límites, funciones disponibles) no las pones tú.
+
+Qué incluye cada uno, según su documentación:
+
+- **Supabase**: "Supabase provides a full Postgres database for every project". Su portada lista Database, Auth,
+  Storage, Realtime y Edge Functions, entre otros. Auth usa JWT y "se integra con las funciones de base de datos de Supabase, lo que facilita
+  usar Row Level Security (RLS) para la autorización": el token de usuario acota el acceso fila a fila cuando se usa con políticas RLS.
+- **Firebase**: Cloud Firestore, Realtime Database y Cloud Storage, protegidos por **Security Rules**. Firebase Authentication
+  aporta servicios de backend, SDKs y librerías de UI para autenticar usuarios. La doc de reglas lo plantea así: las reglas se definen
+  fuera de tu app, así que "los clientes no son responsables de aplicar la seguridad".
+
+Mira lo que tienen en común: **el servidor de tu aplicación deja de ser el guardián**. En el edificio, ya no hay un portero tuyo: hay
+reglas escritas en la puerta de cada tabla.
+
+---
+
+## Supabase: la clave pública no es el problema, la ausencia de reglas sí
+
+La primera pregunta del ticket tiene una respuesta incómoda: **que la clave esté en el navegador es correcto**. La doc de claves
+de API de Supabase distingue:
+
+| Clave | Antes se llamaba | ¿En el navegador? | ¿Se salta RLS? |
+|---|---|---|---|
+| Publishable (`sb_publishable_…`) | `anon` | Sí, está pensada para código que llega al usuario | No: RLS limita lo que alcanza |
+| Secret (`sb_secret_…`) | `service_role` | **No**: solo backend que controlas | **Sí**: "bypasses every Row Level Security policy you have" |
+
+La documentación también avisa de que la clave publishable **no protege** contra ingeniería inversa, inspección de red, XSS,
+CSRF o phishing, y de que Supabase planea retirar `anon` y `service_role` (a fecha de esta lección, la doc habla de principios de
+2027); las claves antiguas siguen activas hasta que las desactivas. Se envían en la cabecera `apikey`.
+
+<Pregunta id="back-baas-claves-navegador" />
+
+Entonces, **¿qué protege las filas?** RLS, que son políticas de Postgres. La doc de Supabase lo explica en dos capas:
+
+- Los **permisos (`GRANT`)** deciden si un rol puede ejecutar una operación sobre una tabla; las **políticas** deciden a qué filas
+  se aplica. Son dos comprobaciones distintas.
+- Una tabla de un esquema expuesto **sin RLS** la puede leer y escribir cualquier rol con permiso: justo lo que vio QA.
+- Con RLS activado **y sin políticas**, no se puede acceder a ningún dato por la API con la clave publishable.
+
+Una política típica, tal como la plantea la documentación (propietario de la fila):
+
+```sql
+alter table notas enable row level security;
+
+create policy "ver mis notas" on notas
+  for select to authenticated
+  using ( (select auth.uid()) = user_id );
+
+create policy "crear mis notas" on notas
+  for insert to authenticated
+  with check ( (select auth.uid()) = user_id );
+```
+
+Cinco trampas que la propia doc señala (y que merece la pena convertir en revisión de código):
+
+- **`auth.uid()` es `null`** en toda petición anónima. Añadir `or auth.uid() is null` "por si acaso" devuelve
+  todas las filas a quien no tiene usuario.
+- **Nombra siempre el rol con `to`**: una política sin `to` se aplica a `public`, que incluye `anon`.
+- **Las vistas se saltan RLS por defecto** (en Postgres 15 o superior, `security_invoker = true`).
+- **Funciones `security definer`**: se ejecutan con los permisos de quien las creó; fija `search_path` y no las pongas en un esquema expuesto.
+- **`raw_user_meta_data` lo puede modificar la propia persona**: no la uses para autorizar; `raw_app_meta_data` es el lugar adecuado.
+  Y un JWT puede estar desactualizado hasta que se refresque.
+
+No pudimos ejecutar Supabase en el sandbox, pero sí **Postgres real con PGlite**, y reprodujimos el mecanismo con un rol sin privilegios:
+con RLS activado y sin políticas, la consulta devolvió **cero filas**; con una política `uid = user_id` y el uid de la sesión,
+**la fila propia**; con uid vacío, **ninguna**; y con una política `… or uid is null` y uid nulo, **todas**. El
+primer ejercicio de la lección modela estas reglas.
+
+<AntesDeSeguir>
+
+Un modelo en JavaScript de lo anterior. Con RLS activo, una política "solo mis filas" y una petición **anónima**
+(`uid` nulo), ¿ve alguna fila? ¿Y el rol de servicio?
+
+<Respuesta>
+
+La anónima no ve nada (`null` no es igual a ningún `user_id`) y el rol de servicio lo ve todo, porque se salta RLS. Es el mismo
+razonamiento que pone a prueba la pregunta de predicción de justo debajo, con más casos.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="back-baas-rls-predecir" />
+
+<Pregunta id="back-baas-rls-sin-politicas" />
+
+<Pregunta id="back-baas-metadata-rol" />
+
+---
+
+## Firebase: las reglas están fuera de tu código
+
+En Firebase el mecanismo equivalente son las **Security Rules**, que cubren Cloud Firestore, Realtime Database y Cloud Storage y se
+escriben por separado para cada producto. La documentación da ejemplos que enseñan más por lo que **no** deberías hacer:
+
+```
+// Cualquier usuario con sesión lee y escribe TODO (no es "solo el dueño")
+match /{document=**} {
+  allow read, write: if request.auth != null;
+}
+
+// Solo el dueño de su documento
+match /users/{userId} {
+  allow read, update, delete: if request.auth != null && request.auth.uid == userId;
+  allow create: if request.auth != null;
+}
+```
+
+La doc avisa de que el conjunto de reglas que permite todo a todos **"NEVER"** debe usarse en producción ("permite a
+cualquiera sobrescribir toda tu base de datos"). Y respecto a cómo se combinan: cuando varias reglas coinciden con una petición,
+**basta con que una permita** el acceso (lógica OR): una regla abierta en un comodín anula la restricción de otra.
+En las reglas de versión 1 el comodín recursivo `{name=**}` cubre "una o más" partes de la ruta; en la versión 2, cero o más.
+
+Y lo que menos se espera: las **bibliotecas de servidor (Admin SDK) se saltan las reglas**; "se protege el acceso del servidor
+con IAM". Un Route Handler con Admin SDK es, otra vez, una puerta que **tú** tienes que cerrar: la lección anterior.
+
+<Pregunta id="back-baas-admin-sdk-reglas" />
+
+Dos datos de comparación que da la propia doc de Firebase, sin interpretación:
+
+- **Firestore** guarda colecciones de documentos; sus consultas están indexadas por defecto y su rendimiento es proporcional al tamaño del
+  resultado, no del conjunto. **Realtime Database** es un árbol JSON; sus consultas ordenan o filtran por una propiedad, pero no por ambas; su escalado
+  requiere sharding. La doc recomienda Firestore a clientes nuevos.
+- **Firestore factura** por operaciones de documento (lecturas, escrituras, borrados), almacenamiento y ancho de banda, con una
+  cuota gratuita diaria (con una sola base gratuita por proyecto). No damos cifras: cámbialas por las de la tabla de precios vigente en el momento de decidir.
+
+<Pregunta id="back-baas-firestore-vs-rtdb" />
+
+### Cuándo conviene (y cuándo no): el criterio
+
+La doc no dice "usa BaaS cuando…": eso es **criterio propio**, apoyado en lo que sí documentan los proveedores:
+
+- **Conviene** cuando necesitas base de datos, login y tiempo real **sin operar un servidor**, tu modelo de acceso se expresa bien como reglas
+  (propietario, miembro, público) y aceptas que **la corrección de las reglas es tu responsabilidad**.
+- **Duele** cuando la lógica de negocio no cabe en reglas (pagos, flujos con varios pasos, secretos de terceros): ahí necesitas código de servidor
+  —que, con el Admin SDK o la clave secret, **se salta las reglas** y debe autorizar por su cuenta—.
+- **Límites documentados**: Realtime público de Supabase con conexiones de 24 horas como máximo salvo autenticación a nivel de usuario; Realtime Database
+  de Firebase con consultas limitadas y sharding; facturación por operación en Firestore. Revisa siempre cuotas y precios en la doc vigente, que cambia.
+- **Criterio propio sobre dependencia**: el esquema y las reglas de acceso son un producto que migrarías algún día; con Supabase, el esquema es Postgres
+  y la salida de datos es más conocida (SQL); con Firestore, tendrías que reescribir consultas y reglas. Es una opinión del autor, no un dato de la doc.
+
+---
+
+## Hono: un servidor diminuto con enchufe estándar
+
+Para el webhook no necesitas un framework grande. **Hono** ("llama" en japonés) se describe como "un framework web pequeño, simple y ultrarrápido
+construido sobre **Web Standards**": usa `Request` y `Response` (las mismas de `fetch`), no depende de ningún runtime concreto, y la
+documentación lista Cloudflare Workers, Fastly Compute, Deno, Bun, Vercel, Netlify, AWS Lambda y Node.js. No tomamos sus cifras de velocidad como medidas;
+nos quedamos con lo comprobable: el modelo es **`(Request) => Response`**.
+
+Esto lo puedes ver sin Hono. Es la pregunta siguiente: un manejador escrito solo con `Request` y `Response` corre tal cual en Node 22.
+
+<Pregunta id="back-hono-fetch-estandar-predecir" />
+
+Hono es esa idea con una API cómoda. Con Hono 5.0.5 ejecutamos todo esto de verdad:
+
+```ts
+import { Hono } from "hono";
+
+const app = new Hono();
+app.get("/users/:id", (c) => c.json({ id: c.req.param("id"), q: c.req.query("q") ?? null }));
+
+const res = await app.request("/users/42?q=a"); // sin red: devuelve una Response
+console.log(res.status, await res.text());      // 200 {"id":"42","q":"a"}
+```
+
+`app.request()` (documentado en la guía de testing) crea la petición y devuelve la `Response`: tu API se prueba sin abrir un puerto.
+`app.fetch(request)` es el mismo manejador estándar que reciben los runtimes.
+
+### Dónde corre: Node y el edge
+
+- **Edge (Cloudflare Workers)**: la doc muestra `export default app`; el runtime llama a `fetch` de tu app. Los *bindings* (KV, R2, secretos…) llegan en `c.env`
+  y se tipan con `new Hono<{ Bindings: … }>()`.
+- **Node**: "Hono no se diseñó primero para Node", y se ejecuta con el **adaptador** `@hono/node-server`: `serve({ fetch: app.fetch, port })`
+  (puerto por defecto 3000; `serve()` devuelve el servidor de `node:http`, así que puedes llamar a `close()` para apagar con elegancia). Lo ejecutamos
+  con `@hono/node-server` 2.2.0 y una petición `fetch` real a un puerto libre: 200 con `application/json`.
+
+<Pregunta id="back-hono-adaptador-node" />
+
+### Middleware: la cebolla
+
+Hono encadena middleware con `await next()`: el código antes de `next()` corre en orden de registro, el de después en orden inverso. Si un
+middleware **devuelve una respuesta sin llamar a `next()`**, la cadena se corta. La documentación lo ilustra con dos middleware y un handler;
+el ejemplo siguiente es una simulación en JavaScript puro de ese mecanismo (la salida coincide con la de Hono real, que registramos con dos middleware y una ruta):
+
+<Pregunta id="back-hono-cebolla-predecir" />
+
+Una ventaja de Hono documentada: `next()` **nunca lanza**: si un handler o middleware lanza, el error va a `app.onError()` o se convierte en 500. Por eso no hace falta
+un `try/catch` alrededor de `next()` (lo comprobamos: sin `onError`, la petición que lanza devolvió 500 con texto `Internal Server Error`, y el error se escribió en la consola del servidor).
+
+<Callout type="cuidado">
+
+**El orden de registro es seguridad.** Probamos en Hono 5.0.5 una app con `app.get("/privado", …)` y **después** `app.use("*", comprobarAuth)`:
+la ruta `/privado` devolvió **200** sin credenciales y otra ruta registrada tras el middleware devolvió **401**. Hono no avisa. Declara los middleware de
+seguridad **antes** de las rutas que deben protegerse, y escribe un test por ruta sensible que pida sin credenciales y exija 401/403.
+
+</Callout>
+
+<Pregunta id="back-hono-orden-middleware" />
+
+Otro detalle medido: añadir una ruta **después** de haber atendido la primera petición lanza un error ("Can not add a route since the matcher is already built");
+las rutas se declaran todas al arrancar.
+
+### Validación en la frontera
+
+La guía de validación de Hono ofrece `validator(target, callback)` (con `hono/validator`) para `form`, `json`, `query`, `param`, `header` y `cookie`,
+y recomienda un validador de terceros como Zod (con `@hono/zod-validator`). El callback devuelve los datos validados o una `Response` de error;
+en el handler los lees con `c.req.valid("json")`. Detalle clave, comprobado: **sin `Content-Type: application/json` no se parsea el cuerpo y el validador recibe `{}`**;
+con nuestra prueba, `{ title: 3 }` o la ausencia de cabecera dieron `400`, y `{ title: "t", extra: 1 }` con cabecera devolvió solo `{ "title": "t" }`.
+
+<Pregunta id="back-hono-validator-content-type" />
+
+### Seguridad en el servidor ligero
+
+Hono incluye middleware para lo de la lección anterior: `cors` (por defecto `origin: "*"`; con una lista de orígenes, el que no está en la lista no recibe
+cabecera de permiso, pero el handler se ejecuta igualmente), `csrf` (solo comprueba cuerpos de formulario), `bearerAuth` (comprobado: 401 sin token y 200 con
+`Authorization: Bearer …`) y otros. Cada uno resuelve **su** puerta: no lo des por completo.
+
+---
+
+## El ticket, resuelto
+
+1. **¿Por qué estaba la clave en el navegador?** Porque es la publishable, hecha para eso. El fallo era una tabla **sin RLS** (o con una política
+   demasiado abierta): lo que protege las filas son las políticas, no ocultar la clave. Se activa RLS, se escribe `for select to authenticated using ((select auth.uid()) = user_id)`,
+   se prueba con casos de permitido y denegado (la doc recomienda pruebas con pgTAP) y se revisa que ninguna política use `raw_user_meta_data` ni `auth.uid() is null`.
+2. **¿Cuándo conviene un BaaS?** Cuando base, login y tiempo real gestionados te bastan y tu acceso cabe en reglas; no cuando necesitas secretos o lógica de varios pasos: eso va a
+   código de servidor, que **sí** se salta las reglas y debe autorizar por su cuenta.
+3. **¿Hono para el webhook?** Sí: un manejador `(Request) => Response` que desplegarías con `export default app` en un runtime de borde o con `@hono/node-server` en Node,
+   sin cambiar la lógica. Para pagos de verdad, además, valida y firma lo que recibes y no registres secretos.
+4. **¿Qué le falta a un servidor diminuto?** Un validador en la frontera, middleware de seguridad **antes** de las rutas y un test por ruta que pruebe sin credenciales.
+
+## Práctica
+
+Empieza con las cerraduras de la base de datos: un modelo de Row Level Security.
+
+<Ejercicio id="back-baas-rls-modelo" />
+
+Ahora el equivalente en Firebase: reglas como datos, comodines y el Admin SDK que las salta.
+
+<Ejercicio id="back-baas-reglas-firestore" />
+
+Pasa al servidor ligero: la cebolla de middleware, con un contexto cuyos tipos impiden claves inventadas.
+
+<Ejercicio id="back-hono-compose-tipado" />
+
+Y cierra con un mini servidor completo sobre `Request` y `Response`, con rutas, middleware, orden de registro y validador.
+
+<Ejercicio id="back-hono-mini-router" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes qué te da un BaaS y qué te quita: la clave publishable es pública a propósito y lo que protege los datos son las **políticas RLS** (o las
+**Security Rules**), que debes escribir y probar tú; la clave secret y el Admin SDK **se saltan** esas reglas, así que viven solo en código de servidor que autoriza por su cuenta. Sabes
+que Firestore y Realtime Database tienen modelos distintos y que los costes y límites se leen en la doc vigente. Y entiendes por qué Hono corre en Node y en el
+edge: su unidad es `(Request) => Response`, sus middleware forman una cebolla con `await next()`, el orden de registro importa y el validador necesita la cabecera adecuada.
+
+Con esto cierras el módulo de backend: ya sabes diseñar la API, guardar datos, identificar usuarios, decidir qué puede hacer cada uno, protegerlo y elegir entre
+montar el servidor o alquilarlo. En el siguiente módulo cambias de ángulo: cómo se estructura el mismo problema en otros frameworks.

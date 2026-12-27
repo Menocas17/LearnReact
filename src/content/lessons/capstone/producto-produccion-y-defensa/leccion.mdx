@@ -1,0 +1,412 @@
+## Un PR de 9.842 líneas y tres preguntas
+
+Llevas tres semanas con el capstone. Es DevBoard Pro: un tablero de tareas con un asistente de IA.
+Tienes 63 commits, once funcionalidades "al 70 %", ninguna desplegada, y en diez días hay una
+revisión y una entrevista de defensa. Abres un único PR, `capstone-todo`, con todo dentro, y
+recibes el comentario de la persona que te hace de mentora:
+
+> **Comentario en el PR #1 (+9.842 −310).** "No sé qué problema resuelve esto ni para quién. No
+> veo qué está terminado y qué está a medias. Y si el día de la defensa te preguntan por qué
+> elegiste X en lugar de Y, no sé qué contestarías. Antes de seguir escribiendo código,
+> contéstame a tres cosas."
+
+Las tres cosas, tal como las lees tú:
+
+1. **¿Qué recorto, y con qué criterio?** Hay tiempo para una parte de lo que has empezado.
+2. **¿Cómo sé que está listo para que lo use otra persona, y qué no puedo afirmar todavía?**
+3. **¿Cómo explico y defiendo lo que decidí**, sin recitar una lista de tecnologías?
+
+Es la última lección del curso y es distinta de las demás: no hay un comportamiento de React que
+predecir. Es una lección de **criterio profesional**, y por eso conviene decir desde ahora cómo se
+lee. Cada vez que se apoye en una fuente (un libro, una guía oficial, la documentación de
+una herramienta), la fuente aparece citada y la leí de verdad para escribirla. Cuando sea criterio de
+esta plataforma, o una regla que yo propongo para el capstone, lo dice así, y no se presenta como un
+estándar. Si en algún momento no distingues una cosa de la otra, es un fallo de la lección.
+
+---
+
+## El modelo mental: preparar un viaje
+
+Imagina que sales de viaje con una **maleta de cabina**. Su tamaño es fijo: no es una opinión, es lo
+que cabe. Eso te obliga a elegir qué entra y qué se queda en casa. Antes de salir pasas una **lista
+de comprobación** (documentos, cargador, billetes), que no te hace buen viajero pero evita el olvido
+que te arruina el viaje. Y cuando llegas, si alguien te pregunta por qué elegiste ese destino y esa
+ruta, no basta con decir "porque sí": enseñas los billetes y los sellos.
+
+Las tres partes de la lección son esas tres:
+
+- **Alcance** = la maleta de tamaño fijo: *qué* entra en el MVP.
+- **Producción** = la lista de comprobación: *cómo sabes* que puedes salir.
+- **Defensa** = los billetes y los sellos: *por qué* lo elegiste, con pruebas.
+
+<Callout type="cuidado">
+La metáfora cojea en un punto: el software no se cierra al salir. Puedes seguir desplegando
+después, mientras que la maleta no se abre en vuelo. Lo que sí conserva es la idea de que **la
+caja es fija y lo que se mueve es el contenido**.
+</Callout>
+
+---
+
+## Parte 1 — Alcance: la maleta tiene un tamaño
+
+### Apetito, no estimación
+
+*Shape Up*, el libro gratuito en línea de Basecamp sobre cómo definir y entregar proyectos, hace una
+distinción que cambia cómo se empieza. Un **apetito** es un presupuesto de tiempo que se fija antes de
+diseñar nada, y el libro lo contrapone a una estimación con una frase que merece memorizarse: las
+estimaciones empiezan con un diseño y terminan en un número; los apetitos empiezan con un número y
+terminan en un diseño.
+
+De ahí sale lo que el libro llama **tiempo fijo, alcance variable** y presenta como clave para definir
+y entregar proyectos: cuando el tiempo es fijo, lo que cede es el alcance. Y la herramienta para
+hacerlo durante la construcción es el *scope hammering*, que su glosario define como cuestionar con
+fuerza un diseño, una implementación o un caso de uso para recortar alcance y terminar dentro del
+tiempo. Shape Up habla de equipos y de ciclos de seis semanas; usarlo en un proyecto personal es una
+**adaptación** (la tuya), no algo que el libro diga.
+
+<Pregunta id="capstone-tiempo-fijo-alcance-variable" />
+
+### Primero el problema
+
+Antes de recortar hay que saber contra qué se recorta. El mismo libro recomienda, junto al apetito,
+"reducir la comprensión del problema": pasar de "¿qué podríamos construir?" a "¿qué es lo que
+realmente va mal?". Su ejemplo es un calendario: la necesidad real era "ver los huecos libres", no
+"hacer todo lo que hace un calendario".
+
+Para el capstone te propongo (criterio mío, no del libro) escribir, antes de tocar código, tres frases
+que tengas que poder decir sin mirar:
+
+1. **Quién**: una persona concreta, no "los equipos" (por ejemplo, "alguien que lleva tareas de dos
+   proyectos y pierde de vista lo que está bloqueado").
+2. **Qué le va mal hoy**, en una situación que se pueda describir.
+3. **Cómo sabrías que se resolvió**: algo observable (por ejemplo, "puede ver en una pantalla qué
+   tareas llevan más de tres días sin moverse").
+
+### Qué entra en el MVP
+
+Shape Up describe el trabajo bien definido con tres adjetivos: tosco (deja espacio al criterio de quien
+lo construye), resuelto (está pensado en lo macro, sus piezas encajan y los riesgos conocidos se han
+retirado) y **acotado**: dice qué no hacer y dónde parar. Esa tercera es la que decide un MVP.
+
+Tu MVP, entonces, no es "la versión pequeña de todo", sino **el flujo completo más pequeño que
+resuelve el problema de punta a punta**, más lo que exige el proyecto (la guía del capstone pide una
+app full-stack desplegada, con tests, CI, accesibilidad, un presupuesto de performance y una feature de
+IA), y **una lista escrita de lo que queda fuera**. Esa lista es tu mejor material de defensa.
+
+<Pregunta id="capstone-que-entra-en-el-mvp" />
+
+### Recortar con un criterio
+
+Un criterio mecánico ayuda a pensar, aunque no decida por ti. Dale a cada funcionalidad un valor y un
+costo en días, ordénalas por valor por día y mete en la maleta lo que cabe, **respetando las
+dependencias**: un "compartir tablero" no entra sin el "login" del que depende. Antes de verlo en
+código, predice:
+
+<AntesDeSeguir>
+
+Dos funcionalidades con costos que parecen sumar poco. ¿Cuántos días hacen falta en realidad para
+incluir `compartir`, y cabe con un apetito de 6 días si `login` aún no está incluido?
+
+```js
+const f = {
+  login: { dias: 3, dependeDe: [] },
+  compartir: { dias: 2, dependeDe: ["login"] },
+};
+
+const coste = (id, ya = new Set()) => {
+  if (ya.has(id)) return 0;
+  ya.add(id);
+  return f[id].dias + f[id].dependeDe.reduce((s, d) => s + coste(d, ya), 0);
+};
+
+console.log(coste("compartir"));
+console.log(coste("compartir") <= 6);
+console.log(coste("compartir") <= 4);
+```
+
+<Respuesta>
+
+```
+5
+true
+false
+```
+
+`compartir` cuesta 2 días **más** los 3 de `login`, que todavía no estaba incluido: 5 en total. Cabe
+en 6, y no cabe en 4 aunque "solo" sean dos días de trabajo propio. El conjunto `ya` evita contar dos
+veces una dependencia compartida. Ese es el "costo de cierre" que usa el ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="capstone-recorte-por-valor-dia" />
+
+El ejercicio convierte el criterio en una función completa, con sus validaciones y con lo
+imprescindible por delante. Cuidado con el papel que juega: es un **modelo didáctico** (valor del 1 al
+5 por día), no una forma de decidir qué construir. El valor real sale de hablar con personas, no de
+una columna de una hoja de cálculo.
+
+<Ejercicio id="capstone-plan-mvp" />
+
+<Profundiza titulo="¿Y si a mitad del plazo no llegas?">
+
+Shape Up propone un "interruptor" (*circuit breaker*): un proyecto que no se entrega dentro de su ciclo
+se cancela por defecto en lugar de prorrogarse automáticamente. La razón que da es que un plazo que se
+puede mover siempre deja de ser un límite. Para un capstone personal te propongo una versión suave
+(criterio propio): fija **antes de empezar** un punto de control a mitad del plazo, y decide ya qué
+saldrá del alcance si ese día no estás en la mitad del camino. Decidirlo con la cabeza fría es más
+fácil que hacerlo con prisa.
+
+</Profundiza>
+
+---
+
+## Parte 2 — Producción: la lista de comprobación
+
+Cuando "funciona en mi máquina" ya no basta, necesitas una lista que no dependa de la memoria ni del
+ánimo. La que sigue está organizada en cinco áreas, que son las que nombra el concepto del capstone:
+tests, accesibilidad, performance, seguridad y observabilidad. Para cada una te doy qué comprobar,
+**de dónde sale** y dónde lo viste en la plataforma.
+
+### Tests
+
+Lo que ya aprendiste (estrategia de tests, Testing Library, MSW y E2E con Playwright) se resume en una
+decisión de capstone: **el flujo principal tiene un test de extremo a extremo** que pasa en CI, y la
+lógica con reglas (cálculos, validaciones, la compuerta de herramientas de la lección anterior) tiene
+tests unitarios. Repasa [estrategia de tests](/modulos/testing/estrategia-y-tests-unitarios),
+[E2E con Playwright](/modulos/testing/msw-y-e2e-con-playwright) y
+[CI con GitHub Actions](/modulos/tooling-profesional/ci-con-github-actions): si los tests solo
+corren cuando te acuerdas, no son una puerta.
+
+### Accesibilidad
+
+El W3C WAI publica unas **comprobaciones preliminares**: título de página, texto alternativo de las
+imágenes, encabezados con sentido, contraste, que el texto se pueda ampliar sin romperse, acceso por
+teclado con foco visible y formularios con etiquetas y errores claros. Su propia página avisa de que
+cubren pocos problemas, que están pensadas para ser rápidas y no definitivas, y de que una página
+puede parecer pasarlas y seguir teniendo barreras significativas. Úsalas, y **escribe qué
+comprobaste, no que "es accesible"**.
+
+Dos cifras concretas del criterio de contraste de WCAG 2.2 (nivel AA): una relación de al menos 4,5:1
+para el texto normal y de 3:1 para el texto grande (18 pt, o 14 pt en negrita). Y una de Next.js: su
+lista de producción recomienda el plugin `eslint-plugin-jsx-a11y`, incluido en su ESLint, para cazar
+problemas pronto. Repasa [accesibilidad avanzada](/modulos/estilos-y-ui/accesibilidad-avanzada) y
+[tests de accesibilidad](/modulos/testing/tests-de-accesibilidad-y-tdd).
+
+<Pregunta id="capstone-controles-rapidos-de-accesibilidad" />
+
+### Performance
+
+web.dev fija los umbrales "buenos" de los Core Web Vitals y dice dónde medirlos: **LCP en 2,5 s o
+menos, INP en 200 ms o menos y CLS en 0,1 o menos, en el percentil 75** de las cargas de página,
+separando móvil y escritorio. También avisa de que la medición de laboratorio no sustituye a la de
+campo, y de que Lighthouse no puede medir INP porque no hay interacción de usuario: usa Total
+Blocking Time como aproximación. La documentación de producción de Next.js coincide: recomienda
+Lighthouse (una prueba simulada) junto con datos de campo, el hook `useReportWebVitals` para enviar los
+Core Web Vitals a tu herramienta de analítica, y `next build` seguido de `next start` para medir en un
+entorno parecido al de producción.
+
+Y recuerda lo que este curso no puede hacer: el entorno donde practicas **no mide rendimiento real del
+navegador**. Lo que sí puedes aprender aquí es a *leer* una medida y a decir qué dice. Repasa
+[Core Web Vitals y recursos](/modulos/performance/core-web-vitals-y-recursos) y
+[bundle y virtualización](/modulos/performance/bundle-y-virtualizacion).
+
+<Pregunta id="capstone-laboratorio-y-campo" />
+
+Con un percentil se entiende por qué la mediana engaña. Predice:
+
+<Pregunta id="capstone-p75-no-es-la-mediana" />
+
+El siguiente ejercicio calcula ese informe: recibe muestras de campo y dice, por métrica, el percentil
+75 y si es bueno, con la regla de que **sin datos no se puede afirmar que pase**.
+
+<Ejercicio id="capstone-vitals-p75" />
+
+### Seguridad
+
+Tienes dos fuentes que ya conoces y una nueva. La **lista de producción de Next.js** (la que trae
+la versión instalada en `node_modules/next/dist/docs`) pide, entre otras cosas: verificar la
+autenticación y la autorización **dentro de cada Server Action**, sin fiarse solo de comprobaciones a
+nivel de proxy, layout o página; llevar el acceso a la base de datos a una capa de acceso a datos solo
+de servidor; considerar un límite de tasa para operaciones costosas; tener los `.env.*` en `.gitignore`
+y prefijar con `NEXT_PUBLIC_` únicamente lo que sea público; y considerar una política de seguridad de
+contenidos (CSP).
+
+La segunda es **OWASP**: su Top 10 de aplicaciones web (edición 2025) abre con control de acceso
+roto y configuración de seguridad incorrecta, y sigue con fallos en la cadena de suministro de
+software, fallos criptográficos, inyección, diseño inseguro, fallos de autenticación, fallos de
+integridad de software o datos, fallos de registro y alertas, y mal manejo de condiciones
+excepcionales. Si tu capstone tiene una feature de IA, súmale la lista de OWASP para aplicaciones con
+LLM de la [lección anterior](/modulos/ia-y-agentes/seguridad-con-llms-y-evals).
+
+La tercera es una prueba muy simple para la configuración, de *The Twelve-Factor App*: la
+configuración se guarda en variables de entorno, y está bien separada del código si podrías publicar el
+repositorio hoy sin comprometer ninguna credencial.
+
+<Pregunta id="capstone-secreto-con-prefijo-publico" />
+
+### Observabilidad
+
+Hay cosas que solo se ven en producción. Next.js documenta cómo instrumentar una app: un archivo
+`instrumentation` con una función `register` que se ejecuta una vez al iniciar una instancia del
+servidor, y una guía de OpenTelemetry, que recomienda para registrar spans y trazas de forma
+independiente del proveedor. Qué mirar con esa instrumentación lo ordena el libro de SRE de Google en
+sus **cuatro señales doradas**: latencia (cuánto tarda en atenderse una petición), tráfico (cuánta
+demanda recibe el sistema), errores (la tasa de peticiones que fallan) y saturación (cuán "lleno" está
+el servicio). El mismo capítulo insiste en separar el **qué** (el síntoma) del **porqué** (la causa), y
+en que cada aviso debe ser accionable.
+
+Si tu capstone llama a un modelo, añade lo que viste en la lección anterior: una traza por llamada con
+modelo, tokens, tiempo y estado, **sin guardar contenido sensible de más**.
+
+<Pregunta id="capstone-alerta-que-merece-una-pagina" />
+
+### Otras comprobaciones de Next.js que cuestan poco
+
+La misma lista de producción incluye cosas baratas que se olvidan: páginas de error y 404 globales y
+accesibles (`global-error.tsx`, `global-not-found.tsx`), la API de metadatos para títulos y
+descripciones, `next/image` y `next/font` para evitar saltos de maquetación, y `<Suspense>` alrededor
+de lo que lee datos del request para que el resto de la ruta pueda prerenderizarse. Son *warnings*
+típicos: mejoran, pero no los trates como bloqueantes sin pensarlo.
+
+### La lista como una puerta
+
+Una lista sirve si dice qué **bloquea** la salida y qué solo se anota. Yo propongo (criterio propio,
+nada oficial) una regla de tres:
+
+- Hay **bloqueantes** (por ejemplo: el E2E del flujo principal, ningún secreto en el bundle, los
+  umbrales de Core Web Vitals en el p75) y **avisos** (OG image, un contraste mejorable).
+- Un bloqueante que falla impide salir.
+- **Algo sin comprobar no cuenta como aprobado.** Es el mismo principio con el que la plataforma
+  evalúa los proyectos: un criterio que no se pudo comprobar se marca "no verificado" y no suma
+  puntos, en lugar de suponerlo.
+
+<Ejercicio id="capstone-puerta-de-produccion" />
+
+---
+
+## Parte 3 — Defensa: billetes y sellos
+
+Una defensa técnica es explicar lo que hiciste y **por qué**, con pruebas, ante alguien que puede
+interrumpirte. No hay una fuente que diga cómo será *tu* entrevista, y esta parte no finge que la haya:
+es criterio de la plataforma, apoyado en dos ideas con fuente.
+
+### Decisiones con forma de registro
+
+En 2011 Michael Nygard propuso, en un artículo, documentar las decisiones de arquitectura en registros
+cortos. Su formato tiene título (una frase nominal corta), contexto (las fuerzas en juego: técnicas,
+políticas, sociales y del proyecto), decisión (la respuesta a esas fuerzas), estado (por ejemplo,
+"propuesta" mientras los implicados no la hayan aceptado) y consecuencias (el contexto resultante
+tras aplicar la decisión). Son los **ADR** (*architecture decision records*).
+
+A esos cinco apartados esta plataforma suma una exigencia propia para la defensa: **las alternativas
+descartadas y por qué**. Una decisión sin alternativas es una costumbre. Y conviene que el estado no
+mienta: una decisión sustituida debe apuntar a la que la sustituye. Eso se puede hacer cumplir con tipos:
+
+<Pregunta id="capstone-justificar-una-decision" />
+
+<Ejercicio id="capstone-adr-tipos" />
+
+### Cada afirmación, con su evidencia
+
+La segunda idea sale del protocolo de evaluación de proyectos de esta plataforma (`docs/proyectos.md`):
+quien evalúa debe citar **evidencia concreta** (archivo y línea, o el resultado de una prueba); sin
+evidencia no hay nivel completo; y lo que no se pudo comprobar se marca como "no verificado" y no suma.
+Aplícalo a ti: antes de la entrevista, escribe tus afirmaciones y, junto a cada una, qué puedes
+*enseñar*. Las que llevan una cifra deberían apuntar a una métrica, no a una sensación. (La regla de la
+métrica la pongo yo.)
+
+<Pregunta id="capstone-auditar-afirmaciones" />
+
+<Ejercicio id="capstone-afirmaciones-con-evidencia" />
+
+### Una entrevista simulada
+
+Léela en voz alta. Son cinco preguntas que podrían hacerte, con una respuesta floja y otra sólida. No
+es un guion para memorizar: es para notar la diferencia.
+
+**1. "¿De qué trata el proyecto?"**
+*Floja:* "Es una app de tareas con Next.js, Postgres y un chatbot."
+*Sólida:* "Es para alguien que lleva tareas de dos proyectos y pierde de vista lo que está bloqueado. Se
+resuelve cuando puede ver en una pantalla las tareas que llevan más de tres días sin moverse. Primero
+el tablero y el panel de bloqueos; la IA es un asistente que resume, no un sustituto del tablero."
+
+**2. "¿Por qué recortaste las notificaciones?"**
+*Floja:* "No me dio tiempo."
+*Sólida:* "Tenía un apetito de tres semanas. Las notificaciones no eran parte del flujo mínimo que
+resuelve el problema, y las dejé escritas en 'fuera de alcance' con el motivo. Si el panel de bloqueos
+no basta para la gente que lo pruebe, son lo primero que añadiría."
+
+**3. "¿Cómo sabes que está listo?"**
+*Floja:* "Lo probé y funciona."
+*Sólida:* "Tengo una lista con bloqueantes y avisos. Los bloqueantes pasan en CI: el E2E del flujo
+principal, el escaneo de secretos y los umbrales de Core Web Vitals que mido en el servidor de
+producción local. Lo que no he comprobado está marcado como no verificado, por ejemplo el rendimiento
+en móviles reales."
+
+**4. "¿Qué pasa si el asistente de IA recibe un texto malicioso en una tarea?"**
+*Floja:* "El prompt le dice que lo ignore."
+*Sólida:* "No me fío del prompt: el asistente solo tiene herramientas de lectura, las llamadas pasan por
+una compuerta con presupuesto y alcance por usuario, y las acciones con efectos piden aprobación.
+Tengo casos de inyección en las evals, y miro las regresiones por categoría."
+
+**5. "¿Qué cambiarías si tuvieras otra semana?"**
+*Floja:* "Haría todo mejor."
+*Sólida:* "Medir en dispositivos reales y registrar los Core Web Vitals de verdad; es lo que más
+reduciría mi incertidumbre sobre el rendimiento."
+
+Fíjate en lo que tienen en común las sólidas: **nombran el contexto, dicen qué descartaron, admiten lo
+que no saben y señalan evidencia**. Esa última frase es la defensa.
+
+<Pregunta id="capstone-lo-que-no-mediste" />
+
+<Profundiza titulo="Cómo ensayar sin engañarte">
+
+Ensaya en voz alta con una persona, o con un asistente de IA al que le pidas que haga de entrevistador
+y que te **pida evidencia** en cada respuesta. Si usas un modelo, contrasta tú sus afirmaciones
+técnicas con la documentación: puede equivocarse o ser demasiado amable, y esta lección no ha medido
+cuánto. Ensaya también el "no lo sé / no lo medí", que es la parte que más cuesta decir.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Vuelve al comentario del PR #1 y contesta las tres cosas.
+
+**1. ¿Qué recorto?** Escribes quién (alguien que lleva tareas de dos proyectos), qué le va mal y cómo
+sabrías que se resolvió. Fijas un apetito de tres semanas y un punto de control a mitad. Dejas dentro el
+flujo completo más pequeño (tablero, panel de bloqueos y el asistente que resume) y lo que exige el
+proyecto (tests, CI, accesibilidad, presupuesto de performance), y escribes lo que queda **fuera**, con el
+motivo. Las once funcionalidades "al 70 %" pasan por el criterio de valor por día y de dependencias: unas
+entran, otras se quedan en la lista.
+
+**2. ¿Cómo sé que está listo?** Con una lista en cinco áreas, con bloqueantes y avisos, donde un
+bloqueante sin comprobar no cuenta como aprobado: E2E del flujo principal en CI, secretos fuera del
+cliente, umbrales de Core Web Vitals en el p75, accesibilidad comprobada y *descrita* (no "es accesible"),
+trazas y alertas accionables. Lo que no puedes afirmar (rendimiento en móviles reales, por ejemplo) se
+escribe como "no verificado".
+
+**3. ¿Cómo lo defiendo?** Con ADR cortos para las decisiones grandes (contexto, decisión, alternativas
+descartadas, consecuencias), con una lista de afirmaciones cuyas pruebas puedes enseñar, y con respuestas
+que nombran lo que no mediste.
+
+---
+
+## Lo que ahora puedes explicar
+
+Puedes explicar qué es un apetito y por qué, con el tiempo fijo, lo que se mueve es el alcance; cómo
+escribir el problema, la persona y el resultado esperado antes de programar; qué entra en un MVP y por
+qué la lista de lo que queda fuera es parte del producto. Sabes organizar la salida a producción en cinco
+áreas, con umbrales que puedes citar (Core Web Vitals en el percentil 75, contraste 4,5:1 y 3:1), con
+fuentes que puedes enseñar (la lista de producción de Next.js, OWASP, el libro de SRE) y con una regla
+honesta: lo que no has comprobado, lo dices. Y sabes defender una decisión con su contexto, sus
+alternativas y sus consecuencias, y admitir el límite de lo que sabes.
+
+Con esto, el recorrido del curso se cierra en el proyecto final: la app full-stack desplegada, con
+tests, CI, accesibilidad, un presupuesto de performance y una feature de IA, que se evalúa con su
+rúbrica pidiendo «evalúa p26-capstone». No es el final del aprendizaje: lo que has practicado aquí
+(medir, comprobar, justificar) es lo que vas a seguir usando cuando el próximo framework o la próxima
+herramienta cambien las respuestas.

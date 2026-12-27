@@ -1,0 +1,301 @@
+## Un enlace que se comparte sin cara
+
+El equipo de marketing lanza una campaña y, a los diez minutos, llega este ticket:
+
+> **#4410 — "Los enlaces del curso se ven fatal".** Pego `https://acme.test/cursos/react-basico` en un
+> chat y sale solo el título "Acme" y una tarjeta gris, sin imagen. En Search Console aparece indexada
+> `/blog/borrador`, que no debería ser pública, y el sitemap lista los borradores. Además, el widget de
+> consentimiento de cookies (un script de terceros) tarda en responder y durante unos segundos los
+> botones de la página no hacen nada. Y en la home, el pie de página enlaza a 40 páginas legales.
+
+Nadie ha tocado "la parte de SEO": el `<head>` es el que salió de la plantilla. Cuatro preguntas que esta
+lección va a responder:
+
+1. ¿Cómo decide Next.js el título y las etiquetas `og:*` de cada ruta, y qué pasa cuando layout y página
+   definen lo mismo?
+2. ¿Qué son un sitemap, un `robots` y una imagen OG, cómo se generan, y qué **no** garantizan?
+3. ¿Qué hace por ti cada uno de `Image`, `Font`, `Script` y `Link`, y dónde sigue siendo tu responsabilidad?
+4. ¿Cómo evitas el bloqueo del widget y los 40 prefetch del pie?
+
+---
+
+## Trasfondo: lo que lee quien no abre tu página
+
+Un navegador abre tu página y la pinta. Pero hay otros lectores que **no la abren como tú**: los rastreadores
+de los buscadores leen el HTML para indexarlo, y las aplicaciones de mensajería leen unas pocas etiquetas del
+`<head>` para dibujar la tarjeta del enlace. Para esas últimas existe el protocolo Open Graph (las etiquetas
+`og:title`, `og:image`...), que Next.js genera por ti. Para los buscadores existen dos convenciones de archivos
+muy sencillas: el **sitemap** (un XML con las URLs que quieres que descubran, definido por el protocolo de
+sitemaps.org) y el **`robots.txt`**.
+
+Next.js junta todo esto en su API de **metadata**: un objeto `metadata` o una función `generateMetadata`
+que exportas desde un `layout` o `page` (solo en Server Components), y que Next.js convierte en las
+etiquetas `<head>`. Siempre añade dos etiquetas por defecto, `charset` y `viewport`, y el resto es cosa tuya.
+
+## Una biblioteca
+
+La imagen de esta lección es una **biblioteca**.
+
+- La **ficha del catálogo** es la metadata: dice quién es el libro (título, descripción, portada) sin que
+  nadie tenga que abrirlo. La leen los buscadores y los chats.
+- El **plano de la biblioteca** es el sitemap: una lista de las estanterías que quieres que visiten.
+- El **cartel de "zona restringida"** es `robots.txt`: pide amablemente a los visitantes educados que no pasen,
+  pero no es una puerta cerrada (y veremos que ni siquiera sirve para lo que la gente cree).
+- El **servicio de préstamo** es lo que ocurre cuando el lector sí pide el libro: `Image`, `Font`, `Script`
+  y `Link` deciden qué se le entrega, en qué formato, en qué orden y qué se le adelanta.
+
+Primero la ficha.
+
+---
+
+## Capa 1: la ficha
+
+### Estática o generada
+
+Si la ficha no depende de datos, exportas un objeto. Si depende (el título del curso viene de la base de
+datos), exportas `generateMetadata`, que recibe `params` (una promesa, como en la lección anterior) y devuelve
+el objeto:
+
+```tsx
+// app/cursos/[slug]/page.tsx
+import type { Metadata } from "next";
+import { getCurso } from "@/lib/cursos";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const curso = await getCurso(slug);
+  return { title: curso.titulo, description: curso.resumen };
+}
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const curso = await getCurso(slug);
+  return <h1>{curso.titulo}</h1>;
+}
+```
+
+Aquí `getCurso` se llama dos veces. La doc recomienda envolverla con `cache` de React para que se ejecute
+una sola vez por petición. Con **Cache Components** (tu caso), `generateMetadata` sigue las mismas reglas que
+cualquier componente: si lee datos de petición (`cookies()`, `headers()`, `params`, `searchParams`) o hace
+fetch no cacheado, se aplaza al momento de la petición. Para páginas dinámicas Next.js puede **transmitir
+la metadata en streaming** después de enviar la interfaz, salvo para bots que esperan la metadata en el `<head>`
+(la doc cita `Twitterbot`, `Slackbot` y `Bingbot`, y la opción `htmlLimitedBots` lo ajusta). Las páginas
+prerrenderizadas no usan streaming: la metadata se resuelve en el build.
+
+### Cuando layout y página dicen lo mismo
+
+El layout raíz suele poner valores base y cada página los afina. La regla de la doc es que la metadata de los
+segmentos se **fusiona de forma superficial**: cada clave de nivel superior de un segmento posterior
+**reemplaza entera** a la del anterior. No se mezclan los objetos anidados.
+
+<Pregunta id="ms-fusion-superficial" />
+
+<AntesDeSeguir>
+
+En un build real, una página `/blog/hola` declara `description` y, en `generateMetadata`, un `openGraph` con
+solo `title`. El layout raíz tiene `openGraph` con `title`, `description` y `siteName`, y la ruta tiene un
+archivo `opengraph-image.tsx`. ¿Qué etiquetas `og:*` salen?
+
+<Respuesta>
+
+Lo medí con Next.js 16.4.6: salieron `og:title` (el de la página), `og:description`, `og:image` (con su
+tipo, ancho y alto) y `twitter:card` como `summary_large_image`, pero **no** `og:site_name`: el `openGraph`
+del layout fue reemplazado entero por el de la página, y se perdió `siteName`. Dos detalles curiosos de esa
+prueba: el `og:description` coincidió con la `description` de la página (no con la del `openGraph` del layout)
+y la imagen vino del archivo, aunque el objeto `openGraph` no la declaraba. La moraleja es la de la doc: si
+quieres conservar parte de un objeto anidado, extráelo a una variable y esparcirlo en cada segmento.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Títulos con plantilla
+
+`title` puede ser una cadena o un objeto con `default`, `template` (con `%s`) y `absolute`. La plantilla se
+define en un layout y se aplica a los títulos de los segmentos **hijos**; no al segmento donde se declara.
+`default` es obligatorio si hay `template`.
+
+<Pregunta id="ms-plantilla-titulo" />
+
+### URLs relativas y `metadataBase`
+
+Los campos que necesitan una URL absoluta (canonical, imágenes OG) aceptan rutas relativas si algún segmento
+ancestro define `metadataBase`. Sin él, usar una ruta relativa provoca un error de build (según la doc). Y la
+composición **no** es la de `new URL`:
+
+<Pregunta id="ms-url-metadatabase" />
+
+### Datos estructurados (JSON-LD)
+
+Para describir tu contenido a buscadores (un curso, un producto) la guía de Next.js recomienda renderizar un
+`<script type="application/ld+json">` en el layout o la página. Y deja un aviso de seguridad claro: `JSON.stringify`
+no sanea cadenas maliciosas, así que sustituye `<` por `\u003c`. Este patrón es **defensivo**: el nombre de un curso
+viene de un formulario, y si no lo escapas, un `</script>` dentro de él cierra la etiqueta.
+
+<Pregunta id="ms-jsonld-escapar" />
+
+---
+
+## Capa 2: el plano y el cartel
+
+### Imágenes OG por ruta
+
+Un archivo `opengraph-image.tsx` junto a una ruta genera su imagen con `ImageResponse` (de `next/og`),
+que convierte JSX y CSS en un PNG. Exporta `size` y `contentType`, y su función recibe `params` (otra promesa).
+La doc avisa de las limitaciones: solo admite un subconjunto de CSS (flexbox sí; `display: grid` no).
+Next.js añade a la ficha las etiquetas `og:image` (más tipo, ancho y alto) y `twitter:image`, con URL absoluta
+basada en `metadataBase`. En una prueba real con una ruta dinámica, la imagen respondió con `content-type: image/png`.
+
+### El sitemap
+
+`app/sitemap.ts` exporta por defecto una función que devuelve la lista de entradas (`url`, `lastModified`,
+`changeFrequency`, `priority`) y Next.js la sirve como `/sitemap.xml`. Es un Route Handler especial: sigue siendo
+estático salvo que use APIs de petición. Tres reglas del protocolo que conviene tener presentes: URLs absolutas
+del mismo host, máximo 50 000 URLs y 50 MB (sin comprimir) por archivo, y valores con entidades XML escapadas.
+Para pasar de ese límite, `generateSitemaps` devuelve una lista de ids y cada trozo se sirve en
+`/.../sitemap/[id].xml`; el reparto lo programas tú.
+
+<Pregunta id="ms-sitemap-limites" />
+
+La tercera regla merece cuidado: en mi prueba con 16.4.6, una URL con `&` salió **sin escapar** en el `<loc>`.
+Si construyes XML a mano, el orden de las sustituciones decide:
+
+<Pregunta id="ms-escapar-xml" />
+
+### `robots.ts` no es una cerradura
+
+`app/robots.ts` genera `/robots.txt` (en mi prueba salió `User-Agent: *`, `Allow: /`, `Disallow: /panel/` y la
+línea `Sitemap:`). Pero igual que el proxy no era una cerradura en la lección anterior, `robots.txt` **no
+es un mecanismo para sacar una página de Google**; es para gestionar el tráfico de rastreo. Para excluir una
+página, la ruta correcta es `noindex` en su metadata, y la página no puede estar bloqueada en `robots.txt`
+(si lo está, el rastreador nunca lee el `noindex`).
+
+<Pregunta id="ms-noindex-vs-robots" />
+
+<Callout type="cuidado">
+
+`noindex` tampoco es seguridad: es una petición a los buscadores. Un borrador que **no** debe ser público
+tiene que requerir autenticación, con las comprobaciones de la lección anterior en el servidor, no solo estar
+"escondido" de los buscadores.
+
+</Callout>
+
+---
+
+## Capa 3: el servicio de préstamo
+
+La lección [Core Web Vitals, imágenes y fuentes](/modulos/performance/core-web-vitals-y-recursos) explica
+**por qué** importan LCP y CLS y cuándo una imagen o una fuente los mueven. Aquí no lo repetimos: miramos
+**qué hace cada componente de Next.js por ti** y dónde se queda corto.
+
+### `Image`: un optimizador detrás de un `<img>`
+
+`next/image` genera, para cada imagen, un `srcset` cuyas URLs apuntan al optimizador
+(`/_next/image?url=...&w=...&q=...`). Los anchos salen de dos listas por defecto (`deviceSizes`: 640, 750, 828,
+1080, 1200, 1920, 2048 y 3840; `imageSizes`: 32 a 384) y, según el algoritmo que lee `get-img-props`, dependen de
+si pasas `sizes`, `fill` o un `width`.
+
+<AntesDeSeguir>
+
+¿Qué `srcset` genera `<Image src="/foto.png" alt="Foto" width={400} height={300} />` en Next.js 16.4.6?
+
+<Respuesta>
+
+Lo medí en un build real: `...&w=640&q=75 1x, ...&w=828&q=75 2x`, con `src` apuntando al de 828. Para `width={400}`,
+Next.js busca el primer ancho disponible mayor o igual que 400 (640) y que 800 (828): 1x y 2x. Sin `sizes`, un
+`<Image>` con ancho fijo genera un `srcset` corto de densidades; con `sizes` (o `fill`) genera uno largo de
+anchos (en la prueba, `fill` con `sizes="(max-width: 768px) 100vw, 33vw"` dio diez anchos, de 256 a 3840). Lo
+modelarás en un ejercicio.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Dos cosas más que la doc exige y que se miden:
+
+- **`width` y `height`** (salvo `fill` o importación estática): sirven para reservar el hueco. Si los olvidas, el
+  aviso es solo de desarrollo.
+- **Hosts remotos y calidades**: una imagen remota debe estar permitida en `remotePatterns`, y en Next.js 16 el valor
+  por defecto de `qualities` es `[75]`. En mi prueba, el optimizador respondió `400` a un host no configurado, a
+  `q=80` ("`q` parameter (quality) of 80 is not allowed") y a un ancho (`w=300`) que no estaba en las listas.
+
+<Pregunta id="ms-image-sin-dimensiones" />
+
+En Next.js 16, la prop `priority` está deprecada en favor de `preload`, y la doc recuerda cuándo usarla (la imagen
+LCP, sobre el pliegue) y cuándo no. La lección de Core Web Vitals la trata con su método de medida.
+
+### `Font`: la fuente sale de tu dominio
+
+`next/font` descarga las fuentes en el build y las sirve como recursos estáticos de tu propio dominio; con
+Google Fonts, el navegador no hace peticiones a Google. La aplicas con `className` (o una variable CSS) en el
+elemento que quieras, y en el layout raíz se extiende a toda la app.
+
+<Pregunta id="ms-font-autoalojada" />
+
+### `Script`: cuándo carga, no solo si carga
+
+`next/script` ofrece estrategias: `beforeInteractive` (antes de cualquier código de Next.js y de la hidratación,
+solo en el layout raíz), `afterInteractive` (por defecto, tras algo de hidratación) y `lazyOnload` (en tiempo
+ocioso del navegador); `worker` es experimental y la doc avisa de que aún no funciona con el App Router.
+Un script en un layout se carga **una sola vez** aunque navegues entre sus rutas. Y `onLoad` solo funciona en
+Client Components. Para el ticket: ¿por qué los botones tardaban en responder?
+
+<Pregunta id="ms-script-estrategia" />
+
+### `Link`: prefetch, y cuándo no
+
+`<Link>` renderiza un `<a>` y, en producción, prefetchea la ruta cuando entra en el viewport; con
+`prefetch={false}` no lo hace nunca (ni en el viewport ni al pasar el ratón); con `true`, la ruta completa; con
+`"auto"` o `null` (por defecto) depende de si la ruta es estática o dinámica. Con `partialPrefetching` activado,
+como en este proyecto, el valor por defecto trae el "App Shell" de la ruta (su contenido estático y en caché) y
+el resto llega en streaming. También hay prefetch manual con `router.prefetch()`.
+
+<Pregunta id="ms-link-prefetch" />
+
+---
+
+## El ticket, resuelto
+
+Volvamos a las cuatro preguntas:
+
+1. **Título y `og:*`**: viene de `metadata` o `generateMetadata`, fusionados de forma superficial (la
+   página reemplaza claves enteras), con plantilla de título para los hijos y `metadataBase` para componer
+   las URLs. El enlace sin cara era un `generateMetadata` ausente en `cursos/[slug]` más un `opengraph-image`
+   que faltaba.
+2. **Sitemap, robots, OG**: el sitemap se genera con `sitemap.ts` (sin borradores, URLs limpias y XML válido); `robots`
+   no saca páginas de Google: para `/blog/borrador` va `noindex` en su metadata, sin bloquearla en `robots.txt`
+   (y, si no debe ser público, con autenticación).
+3. **Los componentes**: `Image` genera el `srcset` y exige dimensiones; `Font` aloja la fuente en tu dominio;
+   `Script` y `Link` deciden cuándo carga qué.
+4. **Widget y prefetch**: el widget no debe ir con `beforeInteractive`; con `afterInteractive` o `lazyOnload` no
+   frena la hidratación. A los enlaces legales del pie, `prefetch={false}`.
+
+---
+
+## Práctica
+
+#4410 es tuyo. Cuatro ejercicios: la metadata (fusión, plantilla, `metadataBase`, robots), el sitemap tipado y
+escapado, el `srcset` de `next/image` y el plan de scripts y enlaces. Next.js no se ejecuta en el sandbox: cada
+uno modela el comportamiento con código propio y lo declara.
+
+<Ejercicio id="ms-resolver-metadata" />
+
+<Ejercicio id="ms-sitemap-tipado" />
+
+<Ejercicio id="ms-srcset-image" />
+
+<Ejercicio id="ms-plan-recursos" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Puedes explicar qué hay detrás de una tarjeta de enlace: una ficha construida a partir de `metadata` o
+`generateMetadata`, con fusión superficial, plantillas de título y URLs compuestas con `metadataBase`; un
+sitemap que tú escribes y escapas, un `robots` que no sustituye a `noindex`, y una imagen OG generada por ruta.
+También puedes decir qué hace cada componente de recursos: `Image` fabrica el `srcset` con tus dimensiones,
+`Font` la aloja en tu dominio, `Script` decide cuándo se ejecuta cada tercero y `Link` prefetchea en producción
+lo que entra en el viewport.
+
+Hasta aquí, todo cuando la petición va bien. Queda lo que ocurre cuando algo falla o una ruta no existe: los
+límites de error y las páginas `not-found` del App Router.

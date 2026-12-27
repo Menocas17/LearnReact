@@ -1,0 +1,367 @@
+## Dos tickets en la misma tarde
+
+Después de arreglar el panel, Marta te pasa dos tickets más del catálogo de DevBoard:
+
+> **#815 — "El precio no cambia".** Cambio el precio de un producto en el admin, le doy a
+> Guardar, vuelvo al catálogo y sigue el precio viejo. A veces tarda una hora entera en cambiar.
+> Otras, a los dos minutos. No hay manera de saberlo.
+
+> **#816 — "El build se rompe al activar Cache Components".** Tras poner `cacheComponents: true`,
+> `next build` falla con `Route "/": Next.js encountered uncached or runtime data during
+> prerendering` en la portada y con `encountered the unstable value Math.random()` en otra ruta.
+> Nadie ha cambiado esas páginas desde hace meses.
+
+Esto es lo que hay en la portada (resumido):
+
+```tsx
+// app/page.tsx
+export default async function Portada() {
+  const tema = (await cookies()).get("tema")?.value ?? "claro";   // para el color de la cabecera
+  const productos = await obtenerProductos();                     // fetch al catálogo
+  return (
+    <main data-tema={tema}>
+      <h1>DevBoard</h1>
+      <ListaDeProductos productos={productos} />
+      <p>Sesión de la visita: {Math.random().toString(36).slice(2, 8)}</p>
+    </main>
+  );
+}
+```
+
+Cuatro preguntas que va a responder esta lección:
+
+1. ¿Qué es lo que quiere `next build` de ti cuando falla con esos mensajes? ¿Qué entra en el *static shell* y qué hay que mover o cachear?
+2. ¿Por qué se ve un precio viejo durante un tiempo incierto, y dónde está guardado ese precio?
+3. ¿Qué dicen `stale`, `revalidate` y `expire`, y por qué el tiempo y la invalidación bajo demanda no son lo mismo?
+4. ¿Qué diferencia hay entre `updateTag`, `revalidateTag`, `revalidatePath` y `refresh`?
+
+<Callout type="nota">
+
+Esta lección usa la documentación de la **versión instalada** (Next 16.4.6, con `cacheComponents: true` y `partialPrefetching: true`, igual que el `next.config.ts` de este proyecto). Está en el propio `node_modules`: `node_modules/next/dist/docs/01-app/01-getting-started/08-caching.md`, `…/03-api-reference/01-directives/use-cache.md` y `…/03-api-reference/04-functions/cacheLife.md`, `cacheTag.md`, `updateTag.md` y `revalidateTag.md`. Todo lo que verás marcado como «lo comprobé» lo ejecuté con `next build` y `next start` en un proyecto mínimo con esa misma versión.
+
+</Callout>
+
+---
+
+## De dónde viene el problema
+
+Hasta hace poco, en el App Router una ruta era, en general, o estática o dinámica **entera**: bastaba con leer `cookies()` en cualquier punto para que toda la ruta se renderizase en cada petición, y los `fetch` tenían una caché propia y opciones por segmento (`revalidate`, `dynamic`…). La guía de la versión anterior sigue en la documentación para quien no active el nuevo modelo.
+
+**Cache Components** (`cacheComponents: true`) cambia la pregunta. En lugar de «¿es esta ruta estática o dinámica?», el framework pregunta, **componente a componente**, «¿qué se puede calcular antes de que llegue nadie?». Lo que sí, se prerenderiza en el build; lo que no, tiene que decir explícitamente qué hace: cachearse, o esperar a la petición detrás de un `<Suspense>`. La documentación lo llama *Partial Prerendering* y es el comportamiento por defecto con Cache Components: la ruta resultante es parte estática y parte dinámica. Y, a diferencia del modelo anterior, **leer `cookies()` ya no vuelve dinámica toda la ruta**: lo que cuelga de ese acceso queda aislado detrás de su límite.
+
+## Una imprenta de formularios
+
+Para esta lección tienes una sola imagen: **una imprenta que prepara formularios**.
+
+- Antes de abrir (el **build**), la imprenta imprime todo lo que sea igual para cualquiera: el membrete, el título, las instrucciones. Es el **static shell**.
+- Algunos textos cambian de vez en cuando pero se pueden imprimir por adelantado, con una **fecha de caducidad** (`use cache` con `cacheLife`): el catálogo, la lista de precios. Entran en el formulario impreso.
+- Otras partes dependen de quién llega (`cookies()`, `searchParams`) o de qué ocurre en ese instante: se dejan **casillas en blanco**, con un letrero de «rellenando…» (el `fallback` de `<Suspense>`). Se rellenan a mano cuando llega la persona.
+- Los **cajones de impresos** llevan **etiquetas de colores** (`cacheTag`): cuando cambia el catálogo, el encargado retira de golpe todos los impresos de la etiqueta «catálogo».
+
+La imagen falla en algo importante: los impresos guardados no están en un almacén común, sino **en la memoria de cada impresora** (cada instancia del servidor), salvo que configures otra cosa. Volverás a esto.
+
+---
+
+## Capa 1: el build clasifica cada componente
+
+En el build, Next renderiza el árbol de componentes de tu ruta y decide qué hacer con cada pieza según lo que usa:
+
+- **`use cache`**: el resultado se cachea y entra en el static shell, siempre que su vida útil no sea demasiado corta.
+- **`<Suspense>`**: su fallback entra en el shell y el contenido llega en la petición.
+- **Valores predecibles** (imports de módulos, `fs.readFileSync`, cálculos puros): se completan durante el prerender y entran solos.
+- **Valores aleatorios o marcas de tiempo** (`Math.random()`, `Date.now()`, `crypto.randomUUID()`): hay que elegir. O `await connection()` y `<Suspense>` (un valor por petición), o `use cache` (un valor compartido hasta que se revalide).
+- **APIs de petición** (`cookies()`, `headers()`, `params`, `searchParams`) y **`fetch` sin caché**: solo pueden ejecutarse al llegar la petición, así que **tienen que estar dentro de un `<Suspense>`**.
+
+El resultado del build es un **static shell**: el HTML de la carga inicial más un RSC Payload serializado para las navegaciones del lado del cliente. Y si algo no cabe en ninguna de esas cuatro casillas, `next build` no lo calla: falla con el aviso `blocking-prerender-dynamic` (acceso dinámico fuera de `<Suspense>`) o `blocking-prerender-random` (valor inestable sin proteger).
+
+<AntesDeSeguir>
+
+En el ejemplo de la tienda de la pregunta siguiente, un compañero saca `Visitante` fuera de su `<Suspense>`, para «simplificar». ¿Qué ocurre en el build?
+
+<Respuesta>
+
+Falla con `blocking-prerender-dynamic`: `cookies()` es un acceso dinámico fuera de `<Suspense>`, y el prerenderizador, al encontrarlo, sube por el árbol buscando un límite, no lo encuentra y no puede producir shell para esa parte. Lo comprobé con `next build`. Las salidas posibles que ofrece el propio mensaje son: envolver en `<Suspense>`, cachear el acceso con `use cache` (no aplica a `connection()`), o declarar la ruta como bloqueante a propósito.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba qué hay en el shell y cómo se llama a esa ruta en el listado del build:
+
+<Pregunta id="next-prerender-que-entra-en-el-shell" />
+
+### Lo que probé
+
+Estas rutas las construí en un proyecto mínimo (Next 16.4.6, `cacheComponents: true`, `partialPrefetching: true`) para no quedarme con lo que dice la teoría:
+
+| Ruta de prueba | Qué contiene | `next build` |
+|---|---|---|
+| `/` | `<h1>`, componente con `use cache` + `cacheLife("hours")` y, en `<Suspense>`, lectura de `cookies()` | ◐ (Revalidate 1h, Expire 1d) |
+| `/blocking` | `cookies()` sin `<Suspense>` | **Error** `blocking-prerender-dynamic` |
+| `/random` | `Math.random()` sin proteger | **Error** `blocking-prerender-random` |
+| `/rs` | `Math.random()` dentro de un `<Suspense>` | **Error** (valor inestable) |
+| `/products` | lista cacheada (`hours`) y un formulario | ○ (1h / 1d) |
+| `/stream`, `/dash` | `connection()` dentro de `<Suspense>` o tras un `loading.tsx` | ◐ |
+
+Los símbolos son los del propio listado: ○ estática, ◐ prerenderizada parcialmente (Partial Prerender: HTML estático con contenido dinámico por streaming) y ƒ dinámica.
+
+<Pregunta id="next-prerender-math-random" />
+
+<Callout type="clave">
+
+`<Suspense>` **no convierte nada en dinámico**: si un componente solo hace trabajo síncrono, se completa durante el prerender aunque esté envuelto. Lo que obliga a esperar a la petición es el acceso dinámico (`cookies()`, `connection()`, un `fetch` sin caché); el `<Suspense>` solo decide **qué se enseña mientras tanto**.
+
+</Callout>
+
+<Profundiza titulo="Datos que leen el disco, bases de datos síncronas y connection()">
+
+Según la guía, las lecturas síncronas de archivos locales, los imports y los cálculos puros producen el mismo resultado siempre y entran en el shell sin hacer nada. Incluso las consultas a bases embebidas con API síncrona (`better-sqlite3`, `node:sqlite`) se completan en el prerender: si necesitas datos por petición de una fuente síncrona, llama a `await connection()` antes de la consulta, que marca el momento «a partir de aquí, solo con una petición real». Si el recurso es igual para todas las peticiones y no cambia (una fuente, un archivo de configuración), léelo una vez en el ámbito del módulo en lugar de dentro del componente.
+
+</Profundiza>
+
+---
+
+## Capa 2: `use cache`
+
+La directiva `use cache` cachea el valor devuelto por una función o un componente **asíncronos**. La puedes poner:
+
+- en una función de datos (`getProductos()`): caché de datos, reutilizable por varios componentes;
+- en un componente (o una página o un layout): caché de interfaz;
+- arriba de un archivo, y entonces todas sus exportaciones se cachean (y todas deben ser `async`).
+
+```tsx
+import { cacheLife, cacheTag } from "next/cache";
+
+export async function obtenerProductos() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("productos");
+  return db.query("SELECT * FROM productos");
+}
+```
+
+### La clave de la entrada
+
+Una entrada se identifica por: el **ID de la build** (cambiar de versión invalida todo), el ID de la función (un hash de su sitio y firma) y los **argumentos serializables** (props, si es un componente). Si la función referencia variables de un ámbito exterior, se capturan automáticamente y también entran en la clave. Con los mismos argumentos obtienes la misma salida, dentro de un render y entre peticiones, hasta que la entrada caduque.
+
+<Pregunta id="next-cache-clave-por-argumentos" />
+
+Lo que no puede cruzar la frontera de la clave: los argumentos tienen que ser serializables (primitivos, objetos planos, arrays, `Date`, `Map`, `Set`…; **no** instancias de clases, funciones —salvo si las pasas sin tocarlas— ni `URL`). Hay un patrón de «paso a través» que sí funciona: una función cacheada que recibe `children` o una Server Action como argumento, **sin leerlos**, puede devolverlos dentro de su resultado. Por eso un componente cacheado puede envolver contenido dinámico.
+
+### Lo que una caché no puede leer
+
+Un ámbito `use cache` se ejecuta aislado: **no puede leer `cookies()`, `headers()` ni `searchParams`**, y la restricción sigue la pila de llamadas (un helper que los lea falla igual). La razón es de fondo: el resultado se comparte entre peticiones, y no puede depender de quien lo pidió. El patrón correcto, el que recomienda la documentación, es leer el valor *fuera* y pasarlo como argumento, que pasa a ser parte de la clave:
+
+```tsx
+async function ContenidoDelPerfil() {                        // sin caché: lee la cookie
+  const sesion = (await cookies()).get("sesion")?.value;
+  return <PerfilCacheado idSesion={sesion} />;
+}
+
+async function PerfilCacheado({ idSesion }: { idSesion?: string }) {
+  "use cache";                                               // el argumento forma parte de la clave
+  cacheLife("hours");
+  return <p>{(await cargarPerfil(idSesion)).nombre}</p>;
+}
+```
+
+<Pregunta id="next-cache-cookies-dentro" />
+
+<Profundiza titulo="React.cache dentro de use cache">
+
+`React.cache` funciona en un ámbito aislado dentro de una frontera `use cache`: los valores guardados fuera no se ven dentro. No puedes usarla para pasar datos hacia una caché; usa argumentos. Y el valor que cacheas es el **resultado**, no un puntero: lo que devuelves se serializa y se reproduce, con la serialización de Client Components para los retornos (por eso puedes devolver JSX, aunque no recibirlo como argumento).
+
+</Profundiza>
+
+### Dónde vive la caché
+
+Las entradas las guarda un *cache handler*, por defecto **en memoria** (una caché LRU). En un servidor propio persisten entre peticiones; en serverless, cada petición puede ser otra instancia y las entradas calculadas en tiempo de ejecución típicamente **no** persisten, aunque lo calculado durante el build sí se reutiliza. Para un almacén compartido y duradero existe `use cache: remote`, con coste de red.
+
+<Pregunta id="next-cache-serverless" />
+
+---
+
+## Capa 3: `cacheLife`, los tres relojes
+
+`cacheLife` fija cuánto vive la entrada, con tres números **en segundos**:
+
+- **`stale`**: cuánto tiempo puede el **cliente** usar el dato sin preguntar al servidor. Controla la caché del router en el navegador (no es una cabecera `Cache-Control`); el router aplica un mínimo de 30 segundos.
+- **`revalidate`**: pasado este tiempo, la siguiente petición recibe lo guardado **y** regenera en segundo plano.
+- **`expire`**: pasado este tiempo sin tráfico, la siguiente petición **espera** a contenido nuevo. Debe ser mayor que `revalidate`.
+
+Los perfiles predefinidos son atajos con nombre. La tabla es la de la referencia:
+
+| Perfil | Pensado para | `stale` | `revalidate` | `expire` |
+|---|---|---|---|---|
+| `default` | Contenido estándar | 5 min | 15 min | nunca |
+| `seconds` | Tiempo real | 30 s | 1 s | 1 min |
+| `minutes` | Frecuente | 5 min | 1 min | 1 hora |
+| `hours` | Varias veces al día | 5 min | 1 hora | 1 día |
+| `days` | A diario | 5 min | 1 día | 1 semana |
+| `weeks` | Semanal | 5 min | 1 semana | 30 días |
+| `max` | Casi inmutable | 5 min | 30 días | 1 año |
+
+Puedes redefinir cualquiera en `next.config.ts` (la guía avisa de que redefinir `days` o `hours` puede sorprender a quien lea el código), declarar perfiles propios (`editorial`, `biweekly`…) y pasar un objeto en línea: `cacheLife({ revalidate: 900 })`. Lo que omitas hereda del perfil `default`. Sin llamar a `cacheLife` se aplica `default`, y la guía recomienda **poner siempre uno explícito**.
+
+<Pregunta id="next-cache-sin-cachelife" />
+
+### Tres tramos de edad
+
+Con `revalidate` y `expire` una entrada pasa por tres tramos: **fresca** (se devuelve), **obsoleta pero servible** (se devuelve lo guardado y se regenera para la siguiente) y **caducada** (la petición espera). En el ejercicio de esta lección implementarás esa lógica; antes, una pausa para comprobarla en una simulación. Y una trampa de unidades que ha roto más de una caché casera:
+
+<Pregunta id="next-cache-obsoleta-mientras-revalida" />
+
+<Pregunta id="next-cache-unidades-de-tiempo" />
+
+### Cuando la vida es demasiado corta
+
+Hay un efecto de `cacheLife` que no se ve en el código: **una caché demasiado corta no entra en el shell**. Según la referencia: un `revalidate` de 0 o un `expire` menor de 5 minutos la excluye del prerender, convirtiéndola en un «hueco dinámico» que se resuelve en la petición; lo mismo con un `stale` menor de 30 segundos. De los predefinidos, solo `seconds` está en ese caso. Esa decisión la toma el build, y por eso necesita un `<Suspense>`.
+
+<Pregunta id="next-cache-seconds-hueco" />
+
+<Profundiza titulo="Cachés anidadas: quién manda en la vida de quién">
+
+Si la caché exterior llama a `cacheLife`, su lifetime manda, sea más largo o más corto que el de las interiores. Si **no** lo llama, usa `default` y las interiores más cortas pueden acortarla (no alargarla). Y hay una protección: una caché interior de vida corta dentro de una exterior sin `cacheLife` explícito hace fallar el prerender, para evitar que la exterior se vuelva corta sin querer; la salida es declarar un `cacheLife` en la exterior (largo si quieres que siga siendo estática, o corto a propósito, con un `<Suspense>`).
+
+</Profundiza>
+
+---
+
+## Capa 4: etiquetas e invalidación bajo demanda
+
+El tiempo (`cacheLife`) y la invalidación (`cacheTag`) **se combinan**, no se sustituyen. Un artículo que solo cambia cuando su autor lo edita puede tener un `cacheLife("max")` y una etiqueta; una lista que cambia durante el día puede apoyarse en `hours` sin invalidar a mano.
+
+`cacheTag` asigna una o varias etiquetas a una entrada. Admite hasta 128 etiquetas por llamada, cada una de hasta 256 caracteres (las demás se descartan con un aviso) y es idempotente.
+
+```tsx
+async function obtenerProducto(id: string) {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("productos", `producto-${id}`);
+  return db.producto.findUnique({ where: { id } });
+}
+```
+
+Para invalidar, cuatro funciones de `next/cache` con matices distintos:
+
+| Función | Qué hace | Dónde se puede llamar |
+|---|---|---|
+| `updateTag(tag)` | Caduca la etiqueta **ya**: la siguiente lectura, incluido el re-render que viaja con la respuesta de la acción, espera datos nuevos (*read-your-own-writes*) | Solo en Server Actions |
+| `revalidateTag(tag, "max")` | Marca como obsoleto (*stale-while-revalidate*): las lecturas siguientes reciben lo antiguo mientras se regenera en segundo plano | Server Actions y Route Handlers |
+| `revalidatePath(ruta)` | Invalida por ruta, cuando solo una ruta se ve afectada y etiquetar sería excesivo | Server Actions y Route Handlers |
+| `refresh()` | Vuelve a pedir el RSC Payload de la ruta actual **sin** invalidar datos cacheados | Solo en Server Actions |
+
+Dos detalles de `revalidateTag`: el segundo argumento (`"max"` es el recomendado) fija cuánto tiempo puede servirse contenido obsoleto, y la forma de un solo argumento está en desuso. Y la revalidación la dispara **una petición**, no la llamada: las páginas que usan la etiqueta se revalidan a medida que se visitan, no todas a la vez. Cuando llamas a cualquiera de estas funciones desde una Server Action, la caché del cliente se limpia entera de inmediato, saltándose el `stale`.
+
+Lo comprobé con `next start` y un `revalidateTag("products", "max")` desde un Route Handler: la primera petición posterior devolvió la versión antigua y la siguiente, la nueva. Y con `updateTag("products")` desde una acción de formulario, la lista salió ya actualizada.
+
+<Pregunta id="next-cache-tags-en-memoria" />
+
+<Pregunta id="next-cache-webhook" />
+
+<Callout type="cuidado">
+
+Una etiqueta de más de 256 caracteres **nunca se asigna**, y `revalidateTag` sobre ella no hace nada: no hay error. Mantén las etiquetas cortas y predecibles (`producto-${id}`), y cuando algo «no se invalida», sospecha primero de un nombre mal escrito (las etiquetas distinguen mayúsculas de minúsculas).
+
+</Callout>
+
+---
+
+## Diseñar para el shell
+
+Todo lo anterior se resume en una pregunta de diseño: **¿cuánto de esta página puedo dejar en el shell?** La guía lo formula como una regla: cuanto más profundo esté el trabajo asíncrono en el árbol, más puede prerenderizarse. Dos consecuencias prácticas:
+
+- **No esperes `params`, `searchParams` ni `cookies()` en el layout o en la página** si solo los necesita una parte: pasa la promesa hacia abajo (o `.then` dentro del `<Suspense>`). Lo viste en la lección de streaming.
+- **Convierte datos de petición en argumentos** de funciones cacheadas, como hiciste con `idSesion`: así la parte pesada se cachea y la parte que depende de quien llega es solo el acceso a la cookie.
+
+Y una advertencia sobre los robots: los bots que solo entienden HTML estático necesitan los metadatos en el `<head>` inicial; Next detecta su user agent, se salta el shell prerenderizado y renderiza la página dinámicamente. Por eso los datos que el shell usa en el build deben estar disponibles también en la petición: si no, la página puede cargar para una persona y fallar para un bot.
+
+<Profundiza titulo="Qué hace el router del cliente con todo esto">
+
+`stale` no solo vive en el servidor: Next lo envía en la cabecera `x-nextjs-stale-time` y el router lo usa para decidir cuándo volver a pedir datos. Con `partialPrefetching` activado, el router prefetchea por defecto el *App Shell* de cada ruta (contenido estático y datos de sesión derivados de `cookies()` y `headers()`); con `prefetch={true}` en un `<Link>` se prefetchea también el contenido cacheado que depende de la URL (`params`, `searchParams`). Eso es parte de por qué un `cacheLife` demasiado corto saca el contenido del prefetch: caducaría antes de que el usuario pudiera hacer clic.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+**#816.** El build tenía razón. En la portada había tres accesos que no pueden prerenderizarse tal cual: `cookies()` (para el tema), un `fetch` sin caché (el catálogo) y un `Math.random()`. Cada uno tiene su salida:
+
+```tsx
+export default function Portada() {
+  return (
+    <main>
+      <h1>DevBoard</h1>                                   {/* shell */}
+      <ListaDeProductos />                                 {/* con use cache: shell */}
+      <Suspense fallback={<p>…</p>}>
+        <SesionDeLaVisita />                               {/* connection() + Math.random(): petición */}
+      </Suspense>
+    </main>
+  );
+}
+
+async function ListaDeProductos() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("productos");
+  return <ul>{(await obtenerProductos()).map((p) => <li key={p.id}>{p.nombre}</li>)}</ul>;
+}
+
+async function SesionDeLaVisita() {
+  await connection();                                      // a partir de aquí, solo con una petición
+  return <p>Sesión de la visita: {Math.random().toString(36).slice(2, 8)}</p>;
+}
+```
+
+El tema de la cabecera, que dependía de `cookies()`, deja de leerse en la raíz: o se mueve a un componente detrás de su `<Suspense>`, o se resuelve en el cliente. La portada pasa a ◐: cabecera, lista y fallbacks se sirven al instante, y solo el trozo por petición llega después.
+
+**#815.** El precio viejo estaba guardado en una entrada de caché de la función `obtenerProductos`, con vida de una hora. Nadie la había invalidado: el tiempo hacía todo el trabajo, y por eso «a veces una hora, a veces dos minutos» (según cuándo se regeneró por última vez y qué instancia atendió la petición). La solución es **etiquetar** y, en la acción que guarda el precio, **invalidar con `updateTag`**, porque el usuario tiene que ver el cambio de inmediato:
+
+```ts
+"use server";
+
+export async function guardarPrecio(formData: FormData) {
+  const sesion = await auth();
+  if (!sesion?.user) return;
+  const id = String(formData.get("id") ?? "");
+  const precio = Number(formData.get("precio"));
+  if (!Number.isFinite(precio) || precio < 0) return;
+
+  await db.producto.update({ where: { id }, data: { precio } });
+  updateTag(`producto-${id}`);   // el re-render que vuelve en la respuesta ya trae el precio nuevo
+  updateTag("productos");        // y la lista del catálogo
+}
+```
+
+Si el cambio llegase desde un sistema externo (un webhook del ERP), la función sería otra: `revalidateTag("productos", "max")` desde un Route Handler, con semántica stale-while-revalidate.
+
+## Práctica
+
+Como en la lección anterior, los ejercicios modelan el comportamiento con código propio, porque el sandbox no ejecuta Next ni Server Components; cada enunciado lo declara.
+
+Primero, la vida de una entrada: los tres tramos de edad, la regeneración en segundo plano y la validación de `expire`.
+
+<Ejercicio id="next-cache-vida-del-cache" />
+
+Después, las etiquetas: `updateTag` frente a `revalidateTag`, con una entrada que puede tener varias etiquetas y regeneraciones que no pueden resucitar lo que se borró.
+
+<Ejercicio id="next-cache-etiquetas" />
+
+Ahora, el trabajo del build: clasificar una ruta como estática, parcial o rota, con las reglas que has visto y comprobado.
+
+<Ejercicio id="next-prerender-clasificar-ruta" />
+
+Y para terminar, un ejercicio de tipos con el compilador real de TypeScript como juez: tipar `cacheLife` para que solo acepte perfiles que existen.
+
+<Ejercicio id="next-cache-perfiles-tipados" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes qué le pide `next build` a cada componente: que sea predecible (entra en el shell), que esté cacheado (también), o que esté detrás de un `<Suspense>` (su fallback entra y el resto llega en la petición). Sabes por qué `Math.random()` y `cookies()` rompían la portada, qué tres números tiene `cacheLife` y por qué una caché demasiado corta deja de ser parte del shell. Sabes que una entrada se identifica por sus argumentos y por la build, que no puede leer datos de petición, y que por defecto vive en la memoria de una instancia.
+
+Y sabes invalidar con criterio: `updateTag` cuando el usuario debe ver su cambio ya, `revalidateTag(…, "max")` cuando vale con stale-while-revalidate o hablas desde un Route Handler, `revalidatePath` cuando solo importa una ruta y `refresh` cuando lo que cambió no está en la caché.
+
+En esta lección y la anterior has visto cómo viaja una página (streaming) y cómo se guarda (caché). Falta la otra mitad de las aplicaciones reales: los **endpoints** que no devuelven UI, los *Route Handlers* y el `proxy` que se ejecuta antes de la petición. Son lo siguiente en el módulo.

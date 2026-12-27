@@ -1,0 +1,370 @@
+## El viernes que nadie vio fallar
+
+Un viernes por la tarde, alguien con prisa por una corrección urgente despliega desde su portátil
+con la CLI, directamente a producción. Funcionaba en su máquina y el despliegue fue bien. El lunes
+llega esto:
+
+> **#733 — "Desde el viernes, /informes dice 'Algo salió mal'".** Lo ha reportado un cliente por correo.
+> En el panel de errores no hay nada (nadie lo había configurado). El cliente nos pasó una captura:
+> la pantalla de error enseña un código, `digest 2672540128`.
+
+Tres cosas fallaron a la vez, y ninguna es "el bug":
+
+- Un cambio llegó a producción **sin pasar por las comprobaciones** que tiene el repositorio.
+- Nadie lo vio hasta que escribió un cliente: **no había observabilidad**.
+- Cuando por fin alguien lo miró, el código que hay en pantalla no dice nada por sí mismo, y los
+  números de línea de las trazas apuntan a archivos minificados.
+
+Al terminar la lección podrás responder:
+
+1. ¿Qué debería haber parado ese despliegue, y cómo se organiza para que el camino correcto sea también
+   el más fácil?
+2. ¿Cómo se revisa un cambio funcionando de verdad antes de fusionarlo?
+3. ¿Qué es ese `digest` y cómo lo usas para llegar al error real, sin filtrar datos al usuario?
+4. ¿Qué necesitas para enterarte tú primero (errores del servidor y del navegador, logs que se puedan
+   buscar y trazas que apunten a tu código)?
+
+---
+
+## Un vuelo con checklist y caja negra
+
+Una imagen para toda la lección: **un vuelo**.
+
+- La **checklist previa** es la integración continua (CI): una lista de comprobaciones que se ejecuta
+  siempre, igual, antes de que nadie se suba al avión.
+- Una **prueba en tierra** es una *preview*: el cambio funcionando de verdad, sin pasajeros.
+- El **despegue** es el despliegue a producción.
+- Los **instrumentos de cabina y la caja negra** son la observabilidad: te dicen qué pasa durante el vuelo y
+  permiten reconstruir qué pasó cuando algo sale mal.
+
+La imagen tiene un límite honesto: un avión en el aire no puede "volver a la versión anterior", y una web
+sí puede redesplegar otra versión. No tomes la analogía por una promesa de que todo despliegue
+sea reversible: cada plataforma tiene sus propias reglas. Lo que sí traslada bien es la idea de que **la
+checklist, la prueba en tierra y los instrumentos se preparan antes de despegar, no después del accidente**.
+
+### Qué quiere decir CI/CD
+
+La documentación de GitHub define la **integración continua** como la práctica de confirmar código
+con frecuencia en un repositorio compartido, y muestra los resultados de cada comprobación
+en el propio pull request. Define el **despliegue continuo** como la práctica de usar automatización para
+publicar y desplegar actualizaciones de software, con flujos que se ejecutan cuando ocurre un evento, como un push a la rama principal. Son las
+dos mitades del mismo carril: CI dice "este cambio es aceptable", CD lo lleva donde tiene que estar.
+
+Cómo escribir un workflow de GitHub Actions (jobs, `needs`, matrices, permisos, protección de rama) ya lo
+viste en [CI con GitHub Actions](/modulos/tooling-profesional/ci-con-github-actions). Aquí no lo repetimos:
+miramos qué hace falta **alrededor** de ese workflow para que el cambio del viernes no hubiera llegado.
+
+---
+
+## La checklist de este repositorio
+
+Este es el flujo real de CI de esta plataforma (`.github/workflows/ci.yml`), resumido:
+
+```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    steps:
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm validate:content
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+  videos:
+    continue-on-error: true   # depende de YouTube: avisa, no bloquea
+```
+
+Fíjate en lo que **sí** tiene y en lo que **no**:
+
+- Se ejecuta en cada pull request y en cada push a `main`, con permisos mínimos (`contents: read`).
+- La tarea `check` va de lo barato a lo caro: instalación con el lockfile congelado, lint, tipos, tests, la
+  validación de contenido, el `build` y, al final, los tests de extremo a extremo.
+- El job `videos` es el único que se marca como no bloqueante.
+- **No tiene ningún paso de despliegue.** En el repositorio hay un solo archivo de workflow, `ci.yml`. Cómo se
+  publica esta aplicación es una decisión que el repositorio no declara: podría hacerlo una plataforma con integración con Git o un
+  workflow propio. Lo importante para el caso del viernes es lo contrario: **nada obliga a que un
+  despliegue pase por estas comprobaciones**. Que existan solo sirve si el camino al despliegue pasa por ellas.
+
+Dos mecanismos cierran ese hueco, y ambos son configuración de la plataforma, no código:
+
+1. **Checks obligatorios**: una regla de protección de la rama principal que exige que el job `check` esté
+   en verde para fusionar (lo explica la lección de CI).
+2. **Que producción se despliegue desde la rama principal**, no desde un portátil. La plataforma de despliegue
+   decide qué permite: por ejemplo, la documentación de Vercel dice que se puede desplegar a producción
+   con la CLI y `--prod`, así que impedir ese camino es una decisión de permisos de equipo, no algo
+   que ocurra solo.
+
+<Pregunta id="cicd-destino-del-despliegue" />
+
+---
+
+## Previews: ver el cambio antes de fusionarlo
+
+Una **preview** es un despliegue completo de una rama o de un pull request, con su propia URL. Según la
+documentación de Vercel, por defecto se crea una cuando:
+
+- haces push a una rama que **no** es la de producción,
+- abres un pull request, o
+- despliegas con la CLI sin `--prod`.
+
+Cada despliegue recibe una URL generada y hay dos tipos: la de la **rama** (siempre apunta a lo último de esa rama) y la
+del **commit** (apunta a ese despliegue exacto). Los enlaces suelen aparecer en los comentarios del pull request.
+Y hay tres detalles que se aprenden a golpes:
+
+- **Las previews usan variables de entorno del entorno Preview**, no las de producción (salvo en el primer
+  despliegue de un proyecto, que siempre es de producción y se construye con las variables de Production).
+- **Por defecto no son públicas.** La doc dice que los proyectos nuevos empiezan con *Standard Protection*
+  y *Vercel Authentication* (salvo que el equipo haya cambiado el valor por defecto): quien abre una preview tiene que iniciar sesión con una cuenta con acceso al
+  proyecto (los dominios de producción siguen siendo públicos).
+- **Promover una preview a producción reconstruye.** La FAQ dice que "Promote to Production" reconstruye el
+  despliegue con las variables de Production y luego asigna los dominios. Si se quiere promover sin
+  reconstruir, existe el despliegue de producción *staged*.
+
+<Pregunta id="cicd-promover-una-preview" />
+
+<Callout type="nota">
+
+Estas reglas son de una plataforma concreta (Vercel). Otras plataformas tienen su propio nombre para lo mismo
+(entornos, ramas de despliegue, deploy previews), y la doc de Next.js lista varias formas de desplegar: un servidor
+Node.js, un contenedor Docker, una exportación estática o un adaptador de plataforma. Lo que se mantiene es la idea:
+**cada cambio se puede ver funcionando antes de fusionarse.**
+
+</Callout>
+
+---
+
+## Despliegues con puertas: entornos de GitHub
+
+Si el despliegue lo hace un job de GitHub Actions, un **entorno** (*environment*) añade puertas. Según la doc de
+GitHub, cuando un job referencia un entorno, GitHub crea un objeto de despliegue para seguirlo y el job no
+empieza hasta que pasan todas las reglas de protección del entorno: revisores obligatorios, un tiempo de
+espera, o restricciones de qué ramas pueden desplegar. Los entornos también guardan secretos propios y pueden limitar qué ramas despliegan: juntas, esas dos cosas permiten que un job de
+una rama cualquiera no tenga acceso a las credenciales de producción.
+
+```yaml
+deploy:
+  needs: check
+  runs-on: ubuntu-latest
+  environment: production          # revisores y secretos del entorno
+  concurrency: production-deploy   # un despliegue a la vez en este grupo
+  steps:
+    - run: ./scripts/deploy.sh     # ejemplo: lo que despliegue tu plataforma
+```
+
+<AntesDeSeguir>
+
+El entorno `production` tiene un revisor obligatorio. El job `check` termina en verde y se evalúa `deploy`.
+¿Qué hace `deploy`?
+
+<Respuesta>
+
+**Espera.** No arranca hasta que el revisor lo aprueba: no falla, no se salta ni empieza "con aviso". Es la
+puerta humana que habría detenido el despliegue del viernes si hubiera ocurrido por este camino. La clave
+es **que ese sea el único camino**.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="cicd-entorno-con-revisores" />
+
+Una nota de la documentación de Next.js sobre CI que ahorra tiempo: Next guarda una caché de build en
+`.next/cache`, y para aprovecharla en CI hay que conservarla entre ejecuciones (con `actions/cache`, por ejemplo).
+Si no se persiste, Next puede mostrar el aviso *No Cache Detected*.
+
+Y una trampa de despliegue, que afecta a quien quiere "construir una vez y promover": las variables
+`NEXT_PUBLIC_` **se incrustan en el JavaScript del cliente al hacer `next build`**.
+
+<Pregunta id="cicd-public-env-y-artefacto" />
+
+---
+
+## Observabilidad: lo que pasa cuando no estás mirando
+
+La observabilidad (según la guía introductoria *Observability primer* de OpenTelemetry) permite entender un sistema desde fuera haciéndole preguntas. Se
+alimenta de **telemetría**: los datos que el sistema emite sobre su comportamiento. OpenTelemetry distingue tres señales:
+
+- **logs**: mensajes con marca de tiempo emitidos por servicios y componentes;
+- **métricas**: agregaciones numéricas en un periodo de tiempo;
+- **trazas**: el recorrido de una sola petición por el sistema, hecho de *spans* (unidades de trabajo).
+
+La doc de Next.js recomienda OpenTelemetry para instrumentar las apps, y es agnóstica del proveedor: se
+puede cambiar de herramienta sin reescribir el código. Esta lección es práctica y se queda con el
+punto de partida: **cómo salen los errores del servidor y del navegador, y cómo se hacen legibles**.
+
+### Errores del servidor: `instrumentation.ts`
+
+Next tiene un archivo especial, `instrumentation.ts`, en la raíz (o en `src`). Exporta `register`, que se llama
+**una vez** al arrancar una instancia del servidor, y opcionalmente `onRequestError`, que Next llama cuando captura
+un error **del servidor** y al que puedes enganchar el servicio que quieras. Recibe el error, la información de la petición
+y un contexto (tipo de router, ruta, si fue al renderizar, en un route handler, una action o el proxy).
+
+Se probó en un proyecto de prueba con Next 16.4.6: una página que lanza en el servidor
+`new Error("fallo secreto de servidor: db password=hunter2")`. Tras `next build` y `next start`, el hook
+recibió esto (guardado como una línea JSON):
+
+```json
+{"message":"fallo secreto de servidor: db password=hunter2","digest":"2672540128","path":"/boom","routeType":"render"}
+```
+
+Y el HTML que recibió el navegador (código 500) contenía el `digest` `2672540128` pero **no** el texto de la
+contraseña. Es lo que cuenta la doc de `error.js`: los errores que vienen de Server Components llegan al cliente con un mensaje
+genérico y un identificador, `error.digest`, "to match the corresponding server-side logs". Con ese número, el equipo del caso #733
+habría encontrado el error original en el log del servidor.
+
+<Pregunta id="obs-digest-y-logs-del-servidor" />
+
+Un detalle práctico. `instrumentation.ts` se carga en todos los runtimes y la doc pide importar el código
+específico de Node de forma condicional con `process.env.NEXT_RUNTIME`. En la prueba, poner `node:fs` en el mismo
+archivo hizo que Next avisara de un módulo de Node en el runtime Edge (aunque el import estuviera dentro de un `if`);
+el patrón de la doc, con el código de Node en otro archivo importado solo si `NEXT_RUNTIME === "nodejs"`, no dio ningún aviso.
+
+### Errores del navegador
+
+Hay varios sitios por los que un error del cliente puede pasar, y cada uno ve cosas distintas:
+
+- **`error.tsx`** (y `global-error.tsx` para el layout raíz) son *error boundaries* de Next: muestran una interfaz
+  alternativa y son el sitio donde puedes avisar a tu servicio con un `useEffect`.
+- **`instrumentation-client.ts`** se ejecuta tras cargar el HTML y **antes** de la hidratación de React, así que
+  sirve para arrancar un servicio de errores y registrar `window.addEventListener("error", …)`. Solo lo síncrono
+  está garantizado antes de hidratar: lo asíncrono (una promesa, un `import()`) puede resolverse después.
+- **Los eventos del navegador**: `error` en `window` solo se dispara para errores de script lanzados de forma
+  síncrona (carga inicial, handlers de eventos). Un rechazo de promesa sin manejador, incluido un `throw` dentro de una
+  función `async`, dispara `unhandledrejection`, no `error` (MDN).
+
+<Pregunta id="obs-error-o-unhandledrejection" />
+
+Y si tienes una app de React sin framework, `createRoot` acepta tres callbacks: `onCaughtError` (errores que
+atrapa un Error Boundary), `onUncaughtError` (los que no atrapó ninguno) y `onRecoverableError` (errores de los que
+React se recupera por sí solo).
+
+<Pregunta id="obs-callbacks-de-createroot" />
+
+---
+
+## Source maps: leer una traza minificada
+
+En la prueba, el error del servidor dejó en la terminal una traza así:
+
+```
+⨯ Error: fallo secreto de servidor: db password=hunter2
+    at c (.next/server/chunks/ssr/_201yfunkbwhow._.js:1:107) {
+  digest: '2672540128'
+}
+```
+
+`c`, `1:107`, un chunk con nombre de hash: nada de eso es tu código. Y el error del cliente, igual:
+`at http://localhost:3917/_next/static/chunks/0ix6wukh-p3tb.js:1:233`. El código que llega a producción está
+compilado, empaquetado y minificado. Para volver al original existen los **source maps**, un estándar (ECMA-426):
+un JSON con la versión 3, la lista de archivos `sources`, los nombres `names` y un campo
+`mappings` con las posiciones codificadas. El JavaScript generado enlaza su mapa con un comentario
+`//# sourceMappingURL=…`.
+
+Lo que dice la doc de Next.js: los mapas están activos en desarrollo, pero **en producción están desactivados
+para no filtrar tu código fuente**. Con `productionBrowserSourceMaps: true` se escriben junto a los archivos JS y
+Next los sirve cuando se piden. Cuesta tiempo y memoria de build. En el proyecto de prueba: 0 archivos `.map`
+sin la opción y 10 con ella, y 9 de los 10 chunks JS acababan con su comentario `sourceMappingURL`.
+
+<Pregunta id="obs-source-maps-en-produccion" />
+
+Eso deja dos decisiones que son **tuyas**, no del framework: si los mapas se sirven en público (cualquiera
+podría leer tu código fuente original) o se suben solo a tu herramienta de errores, y cómo lo hace tu proveedor
+concreto. No describimos aquí ningún proveedor porque no leímos su documentación para esta lección: consulta la
+del tuyo.
+
+Lo que sí puedes hacer es entender qué hay dentro de un mapa. El campo `mappings` va por líneas del archivo generado (separadas por `;`),
+y cada línea tiene segmentos (separados por `,`) escritos en **VLQ base64**: números con signo, de longitud
+variable, como **diferencias** respecto al segmento anterior. Decodificar el segmento de un error es
+exactamente lo que hace una herramienta de errores o el depurador del navegador.
+
+<Pregunta id="obs-vlq-columnas" />
+
+---
+
+## Logs que se pueden buscar
+
+Un `console.log("falló el pago " + id)` es un texto libre: para buscar "todos los fallos de pago del usuario 7
+en la última hora" tendrías que escribir una expresión regular. Un **log estructurado** es una línea de texto
+con un objeto JSON (nivel, mensaje, hora y campos), que una herramienta puede filtrar por campo. Esa idea es un
+criterio de práctica profesional, no algo que Next.js u OpenTelemetry exijan.
+
+Con tres reglas se consigue lo esencial:
+
+1. **Una línea por evento, en JSON**, con `time`, `level` y `msg` y campos propios (`requestId`, `route`,
+   `digest`). Un logger *hijo* (`child`) aporta el contexto común sin repetirlo.
+2. **Serializa los errores a propósito.** Prueba: `JSON.stringify(new Error("x"))` devuelve `{}`, porque `message` y
+   `stack` no son propiedades enumerables propias.
+3. **Redacta secretos, y no te fíes solo del nombre de la clave.** Un redactor por claves cubre `password`, pero
+   no la contraseña que alguien interpoló dentro de un mensaje.
+
+<Pregunta id="obs-redaccion-por-clave" />
+
+<Pregunta id="obs-secretos-en-mensajes" />
+
+### Analítica de rendimiento
+
+Para medir lo que viven los usuarios reales, Next.js ofrece el hook `useReportWebVitals` (en un Client
+Component), que entrega métricas como TTFB, FCP, LCP, CLS e INP para que las envíes a tu sistema; también hay
+un servicio gestionado de Vercel. En el sandbox de esta plataforma no se miden esas cifras (no hay
+navegador real con red real), así que aquí no damos valores de referencia: usa la documentación de web.dev
+para los umbrales. Y, como con los logs, **no mandes datos personales a una herramienta de analítica sin haber
+decidido antes qué recoges y con qué permiso**.
+
+---
+
+## El caso #733, resuelto
+
+1. **¿Qué debería haber parado el despliegue?** La checklist: lint, tipos, tests, build y e2e en el workflow
+   `check`, con protección de rama que obligue a que esté en verde, y producción desplegándose desde
+   la rama principal (con un entorno con revisores si el despliegue es un job de GitHub), no desde un portátil.
+2. **¿Cómo se revisa antes de fusionar?** Con la preview del pull request: una URL de rama y otra de commit, con
+   variables del entorno Preview. Y sabiendo que promover una preview reconstruye con las variables de Production.
+3. **¿Qué era el `digest`?** El identificador que Next entrega al cliente en lugar del mensaje del error del servidor;
+   buscado en los logs (o en lo que recibe `onRequestError`) lleva al mensaje y a la traza.
+4. **¿Cómo te enteras primero?** `instrumentation.ts` con `onRequestError` para el servidor,
+   `instrumentation-client.ts` y `error.tsx` para el navegador (escuchando `error` y `unhandledrejection`), logs en
+   JSON con contexto y sin secretos, y source maps generados (y subidos donde decida tu equipo) para que
+   `1:107` se convierta en un archivo y una línea de tu código.
+
+---
+
+## Práctica: tu turno
+
+Empieza por el camino del cambio hasta producción, con las reglas que acabas de leer.
+
+<Ejercicio id="cicd-plan-de-despliegue" />
+
+Después, un pipeline cuyos errores de dependencia se descubren al compilar, no cuando GitHub rechaza el archivo.
+
+<Ejercicio id="cicd-flujo-tipado" />
+
+Ahora, los instrumentos de cabina: un logger de líneas JSON que no filtra secretos.
+
+<Ejercicio id="obs-logger-estructurado" />
+
+Y la caja negra: decodifica un source map real para convertir `1:107` en una posición de tu código.
+
+<Ejercicio id="obs-decodificador-de-source-maps" />
+
+---
+
+## Lo que ahora puedes explicar
+
+CI es la checklist que se ejecuta siempre y CD es el camino automático que lleva el cambio a su destino; las
+previews dejan ver ese cambio funcionando antes de fusionarlo, y los entornos de despliegue le ponen puertas. Un
+despliegue sin esas piezas depende de la memoria de una persona un viernes por la tarde. Y una vez en producción,
+la observabilidad te permite enterarte tú primero: errores del servidor con su `digest`, errores del navegador por todos
+los caminos por los que pueden salir, logs estructurados y sin secretos, y mapas para que las trazas minificadas
+apunten a tu código.
+
+Con esto ya puedes plantear algo más ambicioso: lanzar cambios de forma gradual y segura, con *feature flags*.

@@ -1,0 +1,412 @@
+## Un ticket que cambió un nombre
+
+El martes alguien del equipo del carrito limpia su código y renombra una variable:
+
+```ts
+// src/features/cart/internal/store.ts
+export const rawItems = items;   // antes
+export const lines = items;      // ahora
+```
+
+El PR pasa la revisión: es un renombrado inocente y dentro de la carpeta del carrito todo compila. El miércoles llega este ticket:
+
+> **#611 — "Se rompió el catálogo y no tocamos nada".** `src/features/catalog/products.ts`
+> falla al compilar: *Module has no exported member 'rawItems'*.
+
+Resulta que el catálogo importaba esa variable directamente desde el interior del carrito:
+
+```ts
+import { rawItems } from "@/features/cart/internal/store";
+```
+
+Dos días después, otro ticket de un tipo distinto:
+
+> **#612 — "El botón del sitio de marketing ya no se parece al de la app".** Hace meses alguien copió
+> `Button.tsx` de `apps/web` a `apps/marketing`. Desde entonces se han corregido tres bugs de accesibilidad
+> en uno y ninguno en el otro.
+
+Los dos tickets son el mismo problema visto a dos escalas: **no hay fronteras claras sobre quién
+puede depender de qué**. Al terminar la lección podrás responder:
+
+1. ¿Qué es la "API pública" de una carpeta de código y cómo se evita que otros dependan de su interior?
+2. ¿Cómo se **comprueba** un límite entre módulos, para que no dependa de la memoria de quien revisa?
+3. ¿Cómo se comparte código entre dos aplicaciones sin copiarlo ni publicarlo en npm, y qué hace un
+   workspace de pnpm que una carpeta compartida no hace?
+4. ¿Cómo evitas reconstruir todo el repositorio en cada cambio?
+
+---
+
+## Por tipo o por funcionalidad: no hay una regla oficial
+
+La organización que más se ve en un proyecto nuevo es **por tipo de archivo**: una carpeta `components/`,
+una `hooks/`, una `utils/`. Funciona mientras el proyecto es pequeño. A medida que crece, cada
+cambio de producto ("añade cupones al carrito") toca un archivo en cada carpeta, y esos archivos no
+tienen nada en común salvo que cambian juntos.
+
+La alternativa es **por funcionalidad** (*feature*): una carpeta `cart/` con sus componentes, sus
+hooks y su estado, aunque sean de tipos distintos. El criterio que hay detrás es sencillo: **lo que cambia
+junto debería vivir junto**.
+
+Conviene ser honesto con la procedencia de esta idea. No es una norma de React ni de Next.js. La documentación
+de Next.js dice expresamente que *es unopinionated* sobre cómo organizas y colocas los archivos de tu
+proyecto, y describe varias estrategias, entre ellas guardar los archivos fuera de `app`, o dividirlos por
+funcionalidad o ruta. Lo que sigue en esta lección es un **criterio de ingeniería** que muchos equipos
+adoptan, y que aquí pondremos a prueba con herramientas reales, no una regla que debas aceptar por autoridad.
+
+---
+
+## Un barrio de edificios con portero
+
+Para esta lección usaremos una sola imagen: **un barrio**.
+
+- Cada **feature** es un **edificio**. Dentro tiene de todo (oficinas, cuarto de máquinas, almacén), pero
+  desde la calle solo se entra por la **portería**: el archivo `index.ts` de la feature. Lo que el portero
+  deja pasar es la **API pública**.
+- **`shared`** son los servicios de la calle: agua, luz, alumbrado. Cualquier edificio puede usarlos y la
+  calle no sabe en qué edificios hay quién.
+- **`app`** es el plano del barrio, quien decide qué edificios se conectan entre sí.
+
+La regla de convivencia tiene **dirección**: `app` conoce a las features, las features conocen a
+`shared`, y `shared` no conoce a nadie. Así, el barrio se puede entender (y cambiar) de abajo arriba.
+
+```
+src/
+  app/                  rutas de Next.js: arma las pantallas con features
+  features/
+    cart/
+      index.ts          portería: lo único que otros pueden importar
+      internal/store.ts cuarto de máquinas
+    catalog/
+      index.ts
+      products.ts
+  shared/               utilidades sin conocimiento de features
+```
+
+La metáfora tiene un límite que importa: un edificio real tiene un portero que trabaja solo, pero en el
+código **nadie vigila la puerta de servicio**. Si un archivo importa `@/features/cart/internal/store`, el
+compilador no se queja, porque el archivo existe y exporta lo que se pide. La frontera solo existe
+si la **compruebas**. Esa es la parte práctica de la lección.
+
+El archivo `index.ts` de la feature usa lo que ya conoces de módulos de JavaScript: reexportar.
+
+```ts
+// src/features/cart/index.ts
+export { addToCart, cartCount } from "./internal/store";
+```
+
+Eso decide, de forma deliberada, qué es público: `addToCart` y `cartCount`, y no `rawItems`.
+
+<Pregunta id="arq-api-publica" />
+
+<Callout type="cuidado">
+
+Un `export * from "./internal/store"` convertiría en público **todo** lo que exporte ese archivo, incluso
+lo que no querías. Reexportar con nombres cuesta una línea más y deja claro qué prometes mantener.
+
+</Callout>
+
+---
+
+## Comprobar el límite con ESLint
+
+ESLint trae una regla, `no-restricted-imports`, que puede prohibir imports según su texto. Su opción
+`patterns` acepta patrones de estilo *gitignore*. Con el alias `@/` (que en este proyecto apunta a `src/`
+en `tsconfig.json`), se puede prohibir el acceso a cualquier cosa que esté **dentro** de una feature:
+
+```js
+// eslint.config.mjs
+export default [
+  {
+    files: ["src/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [
+          { group: ["@/features/*/*"], message: "Importa solo la API pública: @/features/<feature>." },
+        ],
+      }],
+    },
+  },
+];
+```
+
+<AntesDeSeguir>
+
+Con esa regla activa, en `src/app/page.ts` aparecen estos tres imports. ¿Cuáles marca ESLint?
+
+```ts
+import { listProducts } from "@/features/catalog";
+import { cartCount } from "@/features/cart";
+import { rawItems } from "@/features/cart/internal/store";
+```
+
+<Respuesta>
+
+Solo el tercero. `@/features/*/*` casa con "feature + algo dentro"; los dos primeros solo tienen el
+nombre de la feature. Es lo que se obtuvo al ejecutar ESLint 9.39 con `typescript-eslint` sobre un
+proyecto de prueba:
+
+```
+src/app/page.ts
+  3:1  error  '@/features/cart/internal/store' import is restricted from being used by a pattern.
+              Importa solo la API pública: @/features/<feature>  no-restricted-imports
+```
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="arq-patron-eslint" />
+
+Hasta aquí es un patrón de texto, y los patrones de texto tienen dos puntos ciegos. Ambos salieron al
+ejecutar el ejemplo de esta lección.
+
+**Primero, el import relativo.** El catálogo también podría importar `../cart/internal/store`. El patrón
+`@/features/*/*` no lo ve, porque no empieza por `@/`. Se puede añadir un grupo `"../*"` para los archivos
+que están en la raíz de una feature, con otro objeto de configuración:
+
+```js
+{
+  files: ["src/features/*/*.ts"],
+  rules: {
+    "no-restricted-imports": ["error", {
+      patterns: [
+        { group: ["../*"], message: "Una feature no sale de su carpeta con ../" },
+      ],
+    }],
+  },
+},
+```
+
+**Segundo, y es una trampa clásica**: al probar esta configuración, el import profundo con alias dentro de
+`src/features/catalog/products.ts` **dejó de marcarse**. No hay ningún error en la regla: es cómo se
+combina la configuración plana. Cuando varios objetos de configuración se aplican a un mismo archivo,
+los posteriores sobrescriben a los anteriores en caso de conflicto, y la regla `no-restricted-imports`
+con las opciones del segundo objeto **sustituye** a la del primero. Hay que repetir el grupo del alias
+en el segundo objeto. Comprobado ejecutando ESLint de las dos formas.
+
+<Pregunta id="arq-regla-sobrescrita" />
+
+Tampoco la regla ve qué hay detrás de la puerta: se añadió `export * from "./internal/store"` al `index.ts` de
+la feature y ESLint siguió dando los mismos tres errores, porque no analiza qué se reexporta. ESLint
+vigila **por dónde entras**, no **qué has dejado en la puerta**. Eso lo decide la revisión y tu criterio.
+
+---
+
+## Cuando el texto no basta: resolver la ruta
+
+Un `../` desde `src/features/catalog/ui/Card.tsx` no significa lo mismo que desde
+`src/features/catalog/products.ts`. Para saber a qué feature apunta de verdad un import hay que
+**resolver la ruta** a partir del archivo que importa, igual que lo haría Node.
+
+<Pregunta id="arq-resolver-relativo" />
+
+Con eso, un script de pocas líneas puede comprobar a la vez las dos reglas del barrio: la **capa** (hacia
+dónde va la dependencia) y la **API pública** (si entra por la portería). Es lo que implementarás en el
+primer ejercicio. Esa forma de comprobación (a mano o con una herramienta específica de límites) no es
+mejor ni peor que la regla de ESLint: es otra cobertura. La regla es inmediata en el editor y el script
+entiende rutas.
+
+Una última pieza de la dirección de dependencias es evitar que `shared` importe de una feature:
+
+<Pregunta id="arq-violacion-de-capas" />
+
+Y la dirección también se puede **expresar con tipos**. Si cada capa es un literal, qué capas puede
+importar cada una es un tipo, y llamar a `importDe("shared", "features")` da un error TS2345 en el editor. Es
+una forma pequeña de ver que la regla es una relación, no un listado de carpetas.
+
+---
+
+## Del barrio a la manzana: un monorepo
+
+Los tickets #611 y #612 son parientes. En el segundo, `apps/web` y `apps/marketing` no comparten código
+de forma explícita, así que el código común se **copia**. Las dos formas de
+no copiar son: publicar un paquete en npm (versionado, proceso de publicación) o poner las dos apps y el
+paquete compartido **en el mismo repositorio**, como paquetes de un **workspace**. A esto se le llama
+**monorepo**: un repositorio con varios paquetes.
+
+Siguiendo con el barrio: un monorepo es **la manzana** donde conviven varios edificios. Dos cosas son de
+toda la manzana (y son justo las dos herramientas de esta lección):
+
+- **un solo contrato de suministros**: pnpm se encarga de instalar y de enlazar los edificios entre sí
+  (un único lockfile), y
+- **una cuadrilla de obras con memoria**: Turborepo se encarga de decidir qué obras hay que repetir y cuáles
+  ya están hechas.
+
+### pnpm workspaces
+
+Un workspace se declara con un archivo `pnpm-workspace.yaml` en la raíz:
+
+```yaml
+packages:
+  - "apps/*"
+  - "packages/*"
+```
+
+Cada carpeta que casa con esos patrones y tiene su `package.json` es un paquete del workspace. Un
+paquete usa a otro declarando una dependencia con el protocolo `workspace:`:
+
+```json
+{
+  "name": "web",
+  "dependencies": { "@acme/ui": "workspace:*" }
+}
+```
+
+Según la documentación de pnpm, `workspace:` obliga a resolver a un paquete **local**: si no existe,
+pnpm no va al registro, falla. Se comprobó con un nombre inexistente: `ERR_PNPM_WORKSPACE_PKG_NOT_FOUND`.
+Al **empaquetar o publicar**, pnpm reescribe ese rango a uno semver normal, porque quien consume el
+paquete desde npm no tiene tu workspace.
+
+<Pregunta id="mono-protocolo-workspace" />
+
+Todo el workspace comparte **un único `pnpm-lock.yaml`** en la raíz (opción por defecto,
+`sharedWorkspaceLockfile`). Pero **compartir el lockfile no significa compartir la visibilidad**: pnpm solo
+enlaza en el `node_modules` de cada paquete lo que ese paquete declara. En la prueba, un paquete que
+importaba `@acme/ui` sin declararlo falló con `ERR_MODULE_NOT_FOUND`, y lo mismo pasó con una
+dependencia **transitiva** (web usa ui y ui usa tokens, pero web no puede importar tokens).
+
+<Pregunta id="mono-dependencia-no-declarada" />
+
+<Pregunta id="mono-resolucion-estricta" />
+
+Esto, que parece un fastidio, es un regalo: evita las *dependencias fantasma* (código que funciona
+"de casualidad" porque otro paquete trajo la dependencia) y hace que el grafo de `package.json` sea el
+grafo real.
+
+### Turborepo
+
+Con tres paquetes, `pnpm -r build` los construye todos. Con cincuenta, reconstruirlos todo el tiempo es
+inviable. Turborepo es un orquestador de tareas con dos ideas:
+
+1. **Orden por grafo.** En `turbo.json` declaras qué tareas existen y cómo se relacionan. Un nombre con
+   `^` en `dependsOn` significa "esa tarea en los paquetes de los que dependo".
+2. **Caché por huella.** Turborepo calcula una huella de cada tarea (los archivos del paquete, las huellas
+   de sus dependencias y otras entradas, como la propia configuración) y, si ya la ha ejecutado, restaura
+   las salidas y repite los logs.
+
+```json
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+    "test": { "dependsOn": ["build"] }
+  }
+}
+```
+
+<Pregunta id="mono-depends-on-circunflejo" />
+
+La primera ejecución de `turbo run test` (monorepo de prueba con `@acme/ui` y `web`) dio:
+
+```
+@acme/ui:build: cache miss, executing 4a65a7a090e9f304
+web:build: cache miss, executing 7eecba72e13ec8fc
+web:test: cache miss, executing 64e8e96310b55fea
+ Tasks:    3 successful, 3 total
+Cached:    0 cached, 3 total
+```
+
+Y la segunda, sin cambios, repitió los logs y tardó apenas unos milisegundos, porque no ejecutó nada:
+
+```
+web:test: cache hit, replaying logs 64e8e96310b55fea
+ Tasks:    3 successful, 3 total
+Cached:    3 cached, 3 total
+  Time:    10ms >>> FULL TURBO
+```
+
+<AntesDeSeguir>
+
+Ahora editas **solo un archivo de `apps/web`**. ¿Qué tareas de la siguiente ejecución serán *hit* y cuáles
+*miss*?
+
+<Respuesta>
+
+`@acme/ui:build` es *hit* (nada de ui ha cambiado), y `web:build` y `web:test` son *miss*. En la ejecución
+real salió exactamente así (`Cached: 1 cached, 3 total`). La huella de una tarea incluye los archivos de su
+paquete y las huellas de **sus dependencias**, nunca las de quien depende de ella. En cambio, si editas
+`packages/ui`, cambian la huella de ui y la de web (que depende de ui): las tres tareas son *miss*.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="mono-cambio-solo-en-web" />
+
+Hay un detalle de `turbo.json` que no perdona. La caché guarda los **logs** siempre, pero los **archivos
+de salida** solo si los declaras en `outputs`. En la prueba se quitó `outputs`, se ejecutó `build`, se borró `dist` y se volvió a
+ejecutar: *cache hit*, el log repetido y **ninguna carpeta `dist`**. Para quien la espera (el siguiente
+paso de CI que despliega `dist`), el resultado es un fallo que se ve lejos de la causa.
+
+<Pregunta id="mono-outputs-sin-declarar" />
+
+Una última nota práctica, de la doc de Turborepo: los comandos `turbo` se escriben en los scripts del
+`package.json` de la **raíz**; ponerlos en los de cada paquete puede provocar llamadas recursivas.
+
+<Profundiza titulo="¿Este proyecto es un monorepo?">
+
+No lo es. El `pnpm-workspace.yaml` de este repositorio declara un único paquete, `"."`, y usa el archivo
+para otras opciones de pnpm (qué dependencias pueden ejecutar scripts de instalación, `overrides`). Un
+workspace de un solo paquete es válido, y es el punto de partida habitual: se convierte en monorepo
+añadiendo carpetas con su `package.json` cuando hay algo que compartir. No hay una frontera
+entre "lo que merece un monorepo" y "lo que no": es un criterio de coste. Un monorepo da un
+solo lugar para versionar y refactorizar código compartido, y exige más disciplina de fronteras y herramientas para que construir y probar todo no se vuelva lento
+(para eso está Turborepo).
+
+</Profundiza>
+
+---
+
+## Los dos tickets, resueltos
+
+**#611.** El fallo no era el renombrado, sino que el carrito nunca decidió qué prometía. La solución es
+un `index.ts` con las exportaciones públicas, una regla de ESLint con `no-restricted-imports` para el alias
+y para los relativos de la raíz de la feature (repitiendo los grupos en cada objeto de configuración que
+mencione la regla), y un script que resuelva rutas y compruebe capas y APIs públicas. Todo eso se ejecuta con `pnpm lint` en cada PR (la lección [CI con GitHub Actions](/modulos/tooling-profesional/ci-con-github-actions)
+explica cómo convertirlo en un check obligatorio). Con la regla activa,
+el catálogo habría fallado en el editor el día que importó `internal/store`, no el miércoles después de un
+renombrado.
+
+**#612.** El `Button` pasa a `packages/ui`, un paquete del workspace. `apps/web` y `apps/marketing`
+lo declaran como `"@acme/ui": "workspace:*"` (y solo así lo ven). Turborepo se encarga de construir
+`ui` antes de las apps con `dependsOn: ["^build"]` y de no repetir el trabajo cuando solo cambia una app,
+siempre que `outputs` esté declarado.
+
+---
+
+## Práctica: tu turno en el barrio
+
+Para cerrar el ticket #611 empieza por el comprobador de límites, que es el que detectaría a la vez el
+alias profundo, el relativo y una importación de `shared` hacia una feature.
+
+<Ejercicio id="arq-comprobador-de-limites" />
+
+Después, expresa la dirección de dependencias en tipos. Esto es TypeScript y se comprueba con el compilador
+real.
+
+<Ejercicio id="arq-capas-con-tipos" />
+
+Para el ticket #612, modela el grafo de un workspace: en qué orden se construye, qué se ve afectado por un
+cambio y qué escribe pnpm al empaquetar. Es un modelo simplificado de lo que hacen las herramientas.
+
+<Ejercicio id="mono-orden-de-construccion" />
+
+Y, por último, la huella de la caché: cuándo una tarea es *hit* y cuándo *miss*.
+
+<Ejercicio id="mono-huella-de-tareas" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Una feature es un edificio con una portería: lo que otros pueden usar es lo que reexporta su
+`index.ts`, y el resto es un detalle que puedes cambiar libremente. Esa frontera no la
+impone el lenguaje, así que se comprueba con herramientas: una regla de ESLint para lo que el texto del
+import deja ver (con su letra pequeña de configuración plana) y un script que resuelve rutas para lo que
+no. Un monorepo es una manzana de edificios: pnpm los enlaza con `workspace:` y los obliga a declarar lo
+que usan, y Turborepo ejecuta las tareas en el orden del grafo y no repite lo que ya hizo, si le dices qué
+archivos produce cada tarea.
+
+Falta lo que ocurre cuando el código sale de tu ordenador: cómo se comprueba automáticamente cada cambio,
+cómo se despliega y cómo te enteras de que algo falla en producción. Esa es la siguiente lección:
+`cicd-y-observabilidad`.

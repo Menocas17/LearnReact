@@ -1,0 +1,288 @@
+## "¿Next para todo o Vite para todo?"
+
+La reunión de planificación de DevBoard acaba con una discusión que ya has visto en otros equipos.
+Hay dos productos nuevos: un **panel interno de administración** (detrás de login, sin necesidad
+de aparecer en buscadores, con una API REST que ya existe) y una **web pública** con blog y página
+de precios. Y llega este ticket:
+
+> **#1187 — "Decidir la base técnica del panel y de la web".** Una persona del equipo propone
+> Next.js para los dos: "es lo que recomienda todo el mundo". Otra propone Vite para los dos: "el panel
+> no necesita servidor y no queremos operar uno". Una tercera opina: "usemos el framework que ya
+> conocemos". Necesitamos una decisión **con argumentos**, no con bandos.
+
+Fíjate en que cada propuesta tiene una parte de razón. El trabajo de esta lección es sustituir la
+intuición por una lista de preguntas. Cuatro, concretamente:
+
+1. ¿Qué te da exactamente una SPA hecha con Vite, y qué te deja por resolver?
+2. ¿Qué cambia entre desarrollo y producción (variables de entorno, rutas, HTML inicial)?
+3. ¿Qué dice cada documentación oficial (Next.js, React Router, TanStack Start) sobre su propio enfoque?
+4. ¿Qué criterios deciden, y en qué orden se miran?
+
+---
+
+## De dónde viene la duda
+
+Durante años, muchos proyectos de React nacieron como una SPA creada con una herramienta de arranque y
+se resolvía todo en el navegador. Hoy react.dev recomienda, para apps nuevas, empezar con un framework, y
+las guías de Next.js incluyen secciones para **migrar desde Create React App o desde Vite**. Pero la
+misma documentación de React tiene una página para construir una aplicación desde cero, admite esa
+opción y explica cuándo tiene sentido. La conversación real no es "SPA contra framework" sino
+**cuánto quieres decidir y operar tú**.
+
+## Banco de trabajo o línea de montaje
+
+Una imagen para toda la lección. Una SPA con Vite es un **banco de trabajo con buenas herramientas**: tú
+decides qué construyes, con qué piezas y en qué orden. Un framework full-stack es una **línea de montaje
+con piezas ya decididas**: el enrutado, la carga de datos y el servidor vienen acordados, y a cambio
+tienes menos libertad de elección.
+
+La imagen sirve para recordar una cosa y no sugiere ninguna más: **no dice cuál es mejor**. Una línea de
+montaje compensa si fabricas muchas piezas parecidas; un banco, si cada pieza es distinta o fabricas
+pocas. Con esa advertencia, a trabajar.
+
+## Qué es una SPA y qué te da Vite
+
+La documentación de Next.js define una *SPA estricta* con dos rasgos: se sirve **un único archivo HTML**
+y **cada transición de ruta y carga de datos la gestiona JavaScript en el navegador**, sin recargas
+completas de página. Observa lo que implica: el servidor entrega siempre lo mismo y el cliente construye
+el resto.
+
+Vite es una herramienta de construcción. Según su guía, te da un **servidor de desarrollo** con
+recarga en caliente (HMR) sobre módulos ES nativos y un **comando de build** que empaqueta tu código con
+Rolldown. La versión instalada en este curso es la 8.4.6 y, según su guía, requiere Node 20.19+ o 22.12+.
+No decide por ti cómo enrutar ni cómo cargar datos.
+
+<AntesDeSeguir>
+
+Ejecutas `vite build` en una app mínima de una sola página. ¿Qué carpeta se genera y qué hay en el
+`<body>` de su `index.html`?
+
+<Respuesta>
+
+Por defecto el resultado va a `dist`. Lo comprobamos con Vite 8.4.6: contiene `index.html` (0,14 kB) y
+`assets/index-….js`. El `<body>` del `index.html` solo trae `<div id="root"></div>`: **nada de contenido**,
+solo el contenedor y la referencia al script. Todo lo que ves en pantalla lo pinta ese JavaScript.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fw-vite-html-inicial" />
+
+<Pregunta id="fw-vite-que-incluye" />
+
+### Lo que te toca decidir
+
+La página "Build a React app from scratch" de react.dev lista los problemas que aparecen al partir de
+una herramienta de build: **enrutado** (mapear URLs a partes de la app), **carga de datos** (estados de
+carga y de error y caché, "que puede ser complejo"), **división de código** (paquetes que se cargan bajo
+demanda) y, si los necesitas, **patrones de renderizado** como SSR, SSG o Server Components. Concluye con
+una frase honesta: ir por ahí "suele ser lo mismo que construir tu propio framework ad hoc", así que solo
+conviene si te sientes cómodo resolviéndolo o estás seguro de que nunca necesitarás esas funciones.
+
+Esto no es una advertencia contra Vite: es un recordatorio de que **elegir "SPA con Vite" no termina la
+decisión, la empieza**. En el curso ya has elegido router en otros módulos (React Router, TanStack Router)
+y librería de datos (TanStack Query).
+
+## Variables de entorno en una SPA
+
+Aquí hay una diferencia que muerde. En Vite, solo las variables con prefijo `VITE_` se exponen al código
+del cliente, y se **reemplazan estáticamente en el build** (por eso funciona el tree-shaking). La propia
+documentación avisa de que las `VITE_*` **no deben contener información sensible** como claves de API,
+porque quedan en el código empaquetado, y recomienda un servidor o funciones serverless para los secretos.
+
+Lo comprobamos: con `VITE_API_URL=https://api.build-A.example` y `DB_PASSWORD=no-deberia-salir`, el
+bundle de `dist/assets` contenía la URL y no la contraseña (la variable sin prefijo valía `undefined`).
+
+El orden de carga: `.env`, `.env.local`, `.env.[modo]` y `.env.[modo].local` (cada uno pisa al anterior) y,
+por encima de todos, lo que ya existe en el entorno del proceso cuando arranca Vite. Los archivos de otro
+modo no se cargan. Lo verificamos ejecutando `vite build` con esos cuatro archivos, un modo `staging` y
+variables del proceso. Compáralo con el orden de Next.js que viste en
+[dependencias y variables de entorno](/modulos/tooling-profesional/dependencias-y-variables-de-entorno).
+
+<Pregunta id="fw-vite-orden-env" />
+
+<Pregunta id="fw-vite-secretos-vite" />
+
+## Rutas en producción: el problema de F5
+
+Con React Router, pasar de `/` a `/clientes/42` cambia la URL con la API de historial **sin pedir nada al
+servidor**. Pero si recargas en esa URL, el navegador sí hace una petición real de `/clientes/42`. En un
+host de ficheros estáticos no existe ese archivo, así que responde 404.
+
+La solución es configurar el host para que sirva `index.html` en las rutas de la app. La documentación de
+React Router para SPAs lo dice así: si recibes 404 en rutas válidas, "probablemente tengas que configurar
+tu host", y da como ejemplo, para hosts con un archivo `_redirects`, la regla `/*    /index.html   200`. La
+guía de despliegue estático de Vite muestra un rewrite equivalente en su ejemplo de Firebase Hosting.
+
+Un matiz que observamos: `vite preview` (el servidor local para probar el build) respondió `index.html`
+con estado 200 **a cualquier ruta**, incluso a un `/assets/no-existe.js` que no existe. Es cómodo, pero
+puede esconder un problema que en producción sí aparece, y conviene recordar lo que dice la guía: `vite
+preview` está pensado para previsualizar en local, no como servidor de producción. Por eso uno de los
+ejercicios distingue las navegaciones (sin extensión) de los archivos que faltan.
+
+<AntesDeSeguir>
+
+Una SPA desplegada en un host estático sin ninguna regla de reescritura. Entras por la home y navegas a
+`/clientes/42`: funciona. Copias esa URL y la abres en una pestaña nueva. ¿Funciona?
+
+<Respuesta>
+
+Con un host de ficheros estáticos sin fallback, no: la primera petición pide `/clientes/42`, no hay
+archivo con ese nombre y responde 404 antes de que React Router llegue a cargarse. Navegar desde la home
+funcionó porque nunca hubo una petición de documento. Es la diferencia entre una transición del cliente
+y una carga del documento. (Algunos hosts ya traen un fallback propio: mira la documentación del tuyo.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fw-vite-fallback-spa" />
+
+---
+
+## La otra orilla: lo que ofrecen los frameworks
+
+Cuatro documentaciones oficiales, resumidas **con sus propias ideas** (consúltalas: estas páginas
+cambian):
+
+- **react.dev** recomienda, para apps nuevas, frameworks como Next.js (App Router), React Router v7 en
+  modo framework y Expo (para apps nativas), por traer soluciones integradas para enrutado y datos.
+  Precisa que todos admiten renderizado en cliente, SPA y generación estática, y que se pueden desplegar en
+  una CDN sin servidor. Eso permite empezar con una app solo de cliente y activar funciones de servidor
+  por ruta si las necesidades cambian. También menciona otros frameworks emergentes, entre ellos TanStack Start.
+- **Next.js** explica en su guía de SPAs que puede ser una SPA estricta o un sitio estático y que, si el
+  proyecto crece, puedes añadir funciones de servidor. Su exportación estática (`output: "export"`) no
+  admite las funciones que necesitan servidor (Server Actions, `proxy`, cookies, ISR...).
+- **React Router** ofrece tres modos aditivos: declarativo (`BrowserRouter`), de datos (`loader`, `action`) y
+  framework (plugin de Vite con tipos, división de código y estrategias SPA, SSR o estática). Resume la
+  elección así: todos los modos admiten cualquier arquitectura y destino de despliegue, y la cuestión es
+  cuánto quieres hacer tú mismo. En modo SPA (`ssr: false`) genera un `index.html` prerrenderizando solo
+  la ruta raíz, y solo la raíz puede tener `loader`.
+- **TanStack Start** se presenta como "un framework full-stack de React impulsado por TanStack Router" que
+  ofrece SSR de documento completo, streaming y funciones de servidor tipadas, sobre Vite.
+
+Fíjate en el patrón que se repite: **ninguna de las documentaciones presenta la SPA como incompatible con su
+framework**. La diferencia está en dónde ocurre el renderizado y en cuánto del servidor te toca operar.
+
+<Pregunta id="fw-spa-modo-rr" />
+
+<Pregunta id="fw-elegir-react-dev" />
+
+<Pregunta id="fw-elegir-modos-rr" />
+
+<Pregunta id="fw-elegir-tanstack-start" />
+
+<Callout type="cuidado">
+El estado de madurez de un proyecto (estable, candidata a versión, beta) cambia rápido: react.dev y la
+documentación de TanStack Start no coinciden en cómo describen el de Start, porque se actualizan en
+momentos distintos. Antes de decidir, mira la documentación vigente del propio proyecto y su registro de
+cambios, no esta lección.
+</Callout>
+
+---
+
+## Cuatro criterios, en este orden
+
+La lista siguiente es una forma de **organizar la conversación** (no un estándar oficial): cada criterio
+es una pregunta con una respuesta concreta y comprobable.
+
+**1. Renderizado: ¿dónde se produce el HTML y cuándo?** Hay tres lugares: en el navegador (SPA), en el
+build (prerender o SSG) y en el servidor por petición (SSR). Pregunta por ruta: ¿necesita ser indexable?
+¿Depende del usuario? ¿Cambia mucho? Si no se indexa (un panel tras login), un HTML inicial vacío no es un
+problema. Si es público y cambia poco, el prerender lo resuelve sin servidor. Si el HTML depende de la
+petición (cookies, sesión), hace falta servidor.
+
+**2. Datos: ¿dónde viven y quién los pide?** Una API ya existente, una base de datos propia, tiempo real. Una
+SPA estricta carga los datos tras descargar y ejecutar el JavaScript, y la documentación de Next.js
+reconoce que en las SPA estrictas las cascadas de datos del cliente pueden ser difíciles de gestionar;
+los frameworks ofrecen cargar datos por ruta o en el servidor (con loaders o Server Components), lo que
+ayuda con parte de esas cascadas. A cambio, aprendes sus convenciones.
+
+**3. Despliegue: ¿qué puedes (y quieres) operar?** Ficheros estáticos en una CDN, un servidor Node.js, un
+contenedor, una plataforma con adaptador. Un host estático limita a SPA y prerender. Operar un servidor
+da acceso a todas las funciones, con el trabajo de operarlo (lo viste en la lección anterior del módulo
+de Next.js).
+
+**4. Equipo: ¿quién lo va a mantener?** Experiencia previa, convenciones que reducen debate y ecosistema
+(librerías, tutoriales, plataformas que lo soportan) pesan tanto como la técnica. También el **coste de
+migrar**: las documentaciones de Next.js y React Router mencionan expresamente a quien migra desde Vite,
+Create React App o Next.js, lo que sugiere que equivocarse no es irreversible, pero sí cuesta trabajo.
+
+<AntesDeSeguir>
+
+Un requisito dice: "la home debe llegar ya pintada con el nombre de la persona que ha iniciado sesión".
+¿Qué criterio decide aquí y qué implica?
+
+<Respuesta>
+
+Es de **renderizado** y arrastra el de **despliegue**: un HTML que depende de la cookie de sesión solo
+puede producirse en un servidor por petición. Un host solo de ficheros estáticos no lo permite. Una
+alternativa es mostrar un esqueleto y pedir el nombre en el cliente, a costa de que el nombre aparezca
+tras cargar el JavaScript.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fw-elegir-requiere-servidor" />
+
+<Pregunta id="fw-elegir-hosting-estatico" />
+
+---
+
+## El caso del ticket #1187, resuelto
+
+Aplica los criterios a cada producto en lugar de a "la empresa":
+
+- **Panel interno**: no indexable (renderizado: una SPA vale), API REST existente (datos: se piden desde el
+  cliente con una librería de caché), host estático barato (despliegue) y un equipo que ya conoce React
+  Router (equipo). **Una SPA con Vite es una opción defendible**, con rewrite a `index.html` y sin secretos
+  en `VITE_*`. Un framework con modo SPA (React Router con `ssr: false`, Next.js exportado como estático)
+  también lo es, y te deja crecer hacia el servidor.
+- **Web pública con blog y precios**: indexable y de cambio lento (renderizado: prerender), así que
+  **puede ser estática**. Solo si aparece contenido personalizado o muy cambiante (por ejemplo, la home
+  según sesión) pasas a necesitar servidor.
+
+La decisión no tiene por qué ser una sola herramienta para ambos productos: dos productos con requisitos
+distintos pueden tener bases distintas, a costa de mantener dos convenciones. Y la respuesta "usemos lo que
+ya conocemos" no es un argumento menor: es el criterio de equipo, que cuenta.
+
+Lo importante es que cada postura queda con **su pregunta** y no con su bando. La ficha que el equipo
+debería rellenar tiene una fila por criterio y una columna por opción; el último ejercicio la convierte en
+tipos para que no se pueda olvidar ninguna fila.
+
+---
+
+## Práctica: de vuelta en el ticket
+
+Cuatro piezas pequeñas para la decisión. Son modelos simplificados (no ejecutan Vite ni ningún framework).
+
+Primero, qué variables llegan al navegador. Pondrás a prueba el orden de carga y el filtro `VITE_`.
+
+<Ejercicio id="fw-vite-cargar-env" />
+
+Segundo, el host que no sabe de rutas de React. Pondrás a prueba el fallback a `index.html` y por qué no
+debe aplicarse a archivos con extensión.
+
+<Ejercicio id="fw-vite-servir-spa" />
+
+Tercero, de las rutas al hosting. Pondrás a prueba los criterios de renderizado y despliegue.
+
+<Ejercicio id="fw-elegir-estrategia-renderizado" />
+
+Cuarto, la matriz de comparación, tipada. Pondrás a prueba que el compilador no deje olvidar un criterio.
+
+<Ejercicio id="fw-elegir-matriz-criterios" />
+
+## Lo que ahora puedes explicar
+
+Puedes decir qué te da Vite (servidor de desarrollo, build) y qué decide siempre el equipo (enrutado, datos,
+división de código y, si hace falta, renderizado), por qué una SPA estricta llega con un HTML vacío, por qué
+una `VITE_*` nunca es un secreto y por qué recargar una ruta del cliente en un host estático da 404 si no
+hay fallback. Y puedes comparar Next.js, React Router y TanStack Start con las ideas de sus propias
+documentaciones y con cuatro preguntas (renderizado, datos, despliegue, equipo), sin convertir la elección
+en un bando.
+
+El resto del módulo entra en detalle con React Router en modo framework y con TanStack Start: ahora sabes
+qué pregunta resuelve cada uno y cómo comprobarlo antes de empezar a escribir código.

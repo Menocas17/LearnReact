@@ -1,0 +1,362 @@
+## Un asistente lento, un botón que no detiene nada y un JSON roto
+
+El asistente de DevBoard ya vive detrás de una ruta de servidor segura. Una semana después de lanzarlo, llega esto:
+
+> **#1240 — "El chat parece colgado, 'Detener' no detiene y crear tareas con IA falla a veces".**
+> (1) Cuando el asistente responde algo largo, la pantalla se queda en blanco hasta que aparece todo el texto de golpe.
+> (2) El botón «Detener» cambia de aspecto, pero el texto sigue apareciendo.
+> (3) En desarrollo, el texto sale duplicado: «HoHolala».
+> (4) La función «crear tarea desde texto» pide al modelo un JSON. A veces falla con `Unexpected token` y otras veces crea tareas con prioridad `"urgentísima"`.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo viaja una respuesta por partes y cómo se lee en el navegador sin perder trozos?
+2. ¿Qué significa cancelar «de verdad», en el navegador **y** en el servidor?
+3. ¿Por qué el texto se duplica solo en desarrollo?
+4. ¿Cómo consigues datos en lugar de prosa y por qué hay que validarlos **siempre**?
+
+---
+
+## El consultor dicta mientras piensa
+
+Seguimos con la imagen de la lección anterior: el modelo es un consultor al otro lado del teléfono, y tu servidor es la centralita que tiene la tarjeta de la empresa. Hasta ahora esperabas a que el consultor terminara toda la respuesta. Con **streaming**, el consultor **dicta mientras piensa** y tú vas apuntando lo que oyes.
+
+La línea tiene **dos tramos**: del navegador a tu centralita, y de tu centralita al consultor. Casi todos los problemas de esta lección salen de olvidar que son dos tramos: colgar en uno no cuelga el otro, a menos que lo hagas tú.
+
+## Cómo viaja: server-sent events
+
+Cuando pones `stream: true` en una petición a la Messages API, la respuesta no es un JSON: es un flujo de **eventos enviados por el servidor** (SSE, *server-sent events*), un formato estándar definido en la especificación HTML. La doc de MDN lo resume: el servidor responde con `Content-Type: text/event-stream`, el cuerpo es texto UTF-8 y:
+
+- Los mensajes se separan por una **línea en blanco**.
+- Cada línea es `campo: valor`; los campos son `event`, `data`, `id` y `retry`. Varias líneas `data` se unen con saltos de línea.
+- Las líneas que empiezan por `:` son comentarios (los servidores los usan como latidos).
+- Los campos desconocidos se ignoran.
+
+Un trozo real de la documentación de Claude (abreviado) muestra cómo la API aplica ese formato:
+
+```text
+event: message_start
+data: {"type": "message_start", "message": {"id": "msg_...", "role": "assistant", "content": [], "stop_reason": null, ...}}
+
+event: content_block_start
+data: {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}
+
+event: ping
+data: {"type": "ping"}
+
+event: content_block_delta
+data: {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hello"}}
+
+event: content_block_stop
+data: {"type": "content_block_stop", "index": 0}
+
+event: message_delta
+data: {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 15}}
+
+event: message_stop
+data: {"type": "message_stop"}
+```
+
+La doc describe el orden: un `message_start`, una serie de bloques de contenido (cada uno con `content_block_start`, varios `content_block_delta` y un `content_block_stop`), uno o más `message_delta` con los cambios del mensaje final y un `message_stop`. Pueden aparecer `ping` en cualquier punto. Dos detalles que importan: el **texto** llega en los `content_block_delta` con `delta.type` igual a `text_delta`, y el motivo de parada (`stop_reason`) llega en un `message_delta`; los recuentos de `usage` en `message_delta` son **acumulativos**.
+
+<Pregunta id="ai-stream-eventos-messages" />
+
+Con el SDK de TypeScript no tienes que parsear nada: `client.messages.stream(...)` te da un evento `text` por cada trozo y `await stream.finalMessage()` te devuelve el mensaje completo. Contra un servidor falso, el SDK recibió los mismos eventos y entregó los trozos `"Hola"`, `", "` y `"mundo"` por separado.
+
+### Por qué no `EventSource`
+
+El navegador tiene una API específica para SSE, `EventSource`. Su constructor, según la especificación, recibe una URL y un objeto opcional con `withCredentials`; no hay forma de indicar el método, un cuerpo ni cabeceras. Un chat necesita enviar el historial en un `POST` (y quizá cabeceras), así que se lee la respuesta con `fetch` y su cuerpo como flujo (`ReadableStream`). Eso significa que **el parseo del formato SSE lo haces tú**, y ahí viven los dos primeros errores del ticket.
+
+## El tramo del servidor: reenviar los trozos
+
+Tu ruta no devuelve un JSON: devuelve una `Response` cuyo cuerpo es un `ReadableStream`, y va escribiendo en él a medida que llegan trozos del modelo. Esta ruta (Next.js 16) usa el formato SSE para hablar con **tu** navegador, con tres eventos propios (`texto`, `fin`, `error`) y el dato siempre en JSON para que un salto de línea dentro del texto no rompa el formato:
+
+```ts
+// app/api/chat-stream/route.ts
+import Anthropic from "@anthropic-ai/sdk";
+
+const client = new Anthropic();
+const enc = new TextEncoder();
+
+// Cada evento SSE: "event: <nombre>\ndata: <JSON>\n\n"
+const evento = (nombre: string, datos: unknown) =>
+  enc.encode(`event: ${nombre}\ndata: ${JSON.stringify(datos)}\n\n`);
+
+export async function POST(request: Request) {
+  // (aquí irían la sesión, el límite y la validación de la lección anterior)
+  const { mensaje } = (await request.json()) as { mensaje: string };
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        const upstream = client.messages.stream(
+          { model: process.env.AI_MODEL!, max_tokens: 1024, messages: [{ role: "user", content: mensaje }] },
+          { signal: request.signal },
+        );
+        for await (const e of upstream) {
+          if (e.type === "content_block_delta" && e.delta.type === "text_delta") {
+            controller.enqueue(evento("texto", e.delta.text));
+          }
+        }
+        const final = await upstream.finalMessage();
+        controller.enqueue(evento("fin", { stop_reason: final.stop_reason }));
+      } catch {
+        // Si el cliente cortó, nadie escucha: no hay nada que enviar.
+        if (!request.signal.aborted) controller.enqueue(evento("error", { mensaje: "el asistente ha fallado" }));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+```
+
+Se ejecutó esta ruta con `next start` (Next.js 16.4.6) contra un servidor HTTP falso que emitía un evento cada 150 ms. El cliente recibió, en este orden, `event: texto` con `"Tienes "`, `"tres "`, `"tareas "`… y al final `event: fin` con `{"stop_reason":"end_turn"}`, con el tipo de contenido `text/event-stream`. El tiempo de Next.js estaba incluido en esas medidas, pero el punto que importa es cualitativo: llegaron **por separado y con el tiempo entre medias**, no de golpe.
+
+Hay una decisión en el `catch` que conviene explicar. La doc de errores de la API avisa de que **un error puede llegar después de un 200**: el estado HTTP ya se envió, así que el fallo viaja como un evento `error` dentro del stream (por ejemplo, `overloaded_error` en periodos de mucho uso) y el SDK no reintenta un error dentro de un stream. Con el SDK, tu código no recibe el evento: el stream termina y la lectura lanza una excepción. Contra el servidor falso se comprobó: el cliente vio un 200 y, después de `"Hola"`, un `event: error`. Por eso la ruta convierte la excepción en un evento `error` propio, y por eso el cliente no puede conformarse con `res.ok`.
+
+<Pregunta id="ai-stream-error-tras-200" />
+
+## El tramo del navegador: leer sin perder trozos
+
+El cliente lee el cuerpo con el patrón de MDN: `response.body.getReader()` y un bucle con `read()` que devuelve `{ done, value }`. Pero `value` son **bytes**, y los trozos que entrega la red no respetan ni los límites de los eventos ni los de los caracteres. Dos trampas, dos pausas.
+
+<AntesDeSeguir>
+
+El servidor envía dos eventos, pero la red los trocea en tres paquetes y el primero corta un dato por la mitad. Un parser trata cada paquete por separado; otro acumula en un búfer y solo procesa lo que ya tiene su línea en blanco. ¿Qué texto recupera cada uno?
+
+```js
+const paquetes = [
+  'event: texto\ndata: {"t":"Ho',
+  'la"}\n\nevent: texto\ndata: {"t":" mundo"}\n',
+  "\n",
+];
+```
+
+<Respuesta>
+
+El parser ingenuo intenta `JSON.parse` de `{"t":"Ho`, que está cortado, y falla; el resto del evento (`la"}`) llega en el paquete siguiente sin su `data:`, así que se pierde, y solo el segundo evento sale entero: `¡JSON roto!| mundo`. El que acumula espera a ver `\n\n` antes de procesar un evento y recupera `Hola| mundo`. Regla: **un parser SSE debe guardar lo que no está terminado**. La especificación define el final de un evento por la línea vacía, y si la conexión acaba con un evento sin cerrar, ese evento se descarta.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ai-stream-trozos-cortados" />
+
+La segunda trampa es la de los bytes. Un carácter como «ñ» ocupa dos bytes en UTF-8 y un emoji, cuatro, y un paquete puede acabar en mitad de uno. `TextDecoder.decode(bytes, { stream: true })` indica que seguirán más datos y retiene los bytes incompletos hasta la siguiente llamada; sin esa opción, cada llamada trata su trozo como el final y los bytes sueltos se convierten en el carácter de reemplazo U+FFFD.
+
+<Pregunta id="ai-stream-utf8-partido" />
+
+Con ambas cosas, el bucle de lectura queda así (el parser es el primer ejercicio de la práctica). Se probó contra un servidor SSE local que partía la respuesta en paquetes de 7 bytes, también por mitad de «ñ» y de un emoji, y el texto salió entero:
+
+```ts
+async function* fuenteSse(mensaje: string, signal: AbortSignal): AsyncGenerator<string> {
+  const res = await fetch("/api/chat-stream", { method: "POST", body: JSON.stringify({ mensaje }), signal });
+  if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+
+  const lector = res.body.getReader();
+  const decodificador = new TextDecoder();
+  const parser = crearParserSse(); // tu ejercicio
+  try {
+    while (true) {
+      const { done, value } = await lector.read();
+      if (done) return;
+      for (const evento of parser.push(decodificador.decode(value, { stream: true }))) {
+        if (evento.event === "texto") yield JSON.parse(evento.data) as string;
+        else if (evento.event === "error") throw new Error("el asistente ha fallado");
+        else if (evento.event === "fin") return;
+      }
+    }
+  } finally {
+    lector.cancel().catch(() => {});
+  }
+}
+```
+
+---
+
+## Cancelar de verdad
+
+Segunda pregunta del ticket: el botón «Detener» no detiene nada. Cancelar una operación asíncrona en la web tiene una pieza estándar, `AbortController`: tiene una `signal` que le pasas a la operación (`fetch(url, { signal })`) y un método `abort()`. Según MDN, `abort()` puede abortar peticiones `fetch`, el consumo de cuerpos de respuesta y flujos. Cuando se aborta una petición, `fetch` rechaza con una `DOMException` de nombre **`AbortError`**; `signal.reason` guarda el motivo; `signal.throwIfAborted()` lanza ese motivo si ya está abortada, y `AbortSignal.timeout(ms)` crea una señal que se aborta sola con un `TimeoutError`, lo que permite distinguir un tiempo agotado de una cancelación del usuario.
+
+<AntesDeSeguir>
+
+Un generador comprueba la señal en cada vuelta. El consumidor cancela cuando ya tiene al menos 3 caracteres. ¿Qué pasa con el texto que ya había llegado, y qué error ve el `catch`?
+
+```js
+async function* flujo(signal) {
+  for (const trozo of ["Ho", "la", " mun", "do"]) {
+    signal.throwIfAborted();
+    await new Promise((r) => setTimeout(r, 10));
+    yield trozo;
+  }
+}
+```
+
+<Respuesta>
+
+Tras `"Ho"` y `"la"` el texto vale `"Hola"` (4 caracteres) y se llama a `abort()`. En la siguiente vuelta, `throwIfAborted()` lanza una `DOMException` de nombre `AbortError`; el `catch` la recibe, **el texto parcial se conserva** y `signal.aborted` es `true`. Cancelar no es un fallo: es una decisión del usuario, y la UI debe tratarla distinto de un error.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ai-stream-abort-parcial" />
+
+### El componente, y el ciclo de vida de la señal
+
+En React, el `AbortController` de una petición en curso es un valor que **no debe provocar renders**: va en un `useRef`. Un componente correcto hace cuatro cosas: crea un controlador **nuevo** por envío; comprueba **su** señal antes de escribir cada trozo (la fuente podría no mirarla); distingue `AbortError` de un error real y conserva el texto parcial; y aborta al desmontar. Ese es el segundo ejercicio de la práctica.
+
+Tercera pregunta del ticket: ¿por qué el texto sale duplicado? Si arrancas el stream en un `useEffect`, entra en juego `StrictMode`. La doc de React lo explica: en desarrollo, con StrictMode activado, React ejecuta **un ciclo extra de setup+cleanup** por cada efecto (setup, cleanup, setup) para revelar efectos sin limpieza; las comprobaciones solo existen en desarrollo. Sin limpieza, el primer stream sigue vivo y los dos escriben en el mismo estado. Se ejecutó React 19.3.0 con una fuente que emitía «Ho» y «la»: sin limpieza y en StrictMode salieron **dos fuentes** y el texto acabó como `HoHolala`; con `return () => controlador.abort()` (y comprobando `signal.aborted` antes de escribir), una fuente quedó abortada, la otra completó y el texto fue `Hola`; sin StrictMode solo hubo una fuente.
+
+<Pregunta id="ai-stream-strictmode-efecto" />
+
+### Cancelar el segundo tramo
+
+Cancelar en el navegador corta la conexión con **tu** servidor. Para que también se corte la del servidor con el proveedor hay que propagarlo: en un Route Handler, la `Request` tiene `request.signal`, y se le pasa al SDK en las opciones de la petición (`{ signal: request.signal }`). Se comprobó con Next.js 16.4.6: al cortar el cliente, `request.signal` se disparó y el stream recibió `cancel()`; y con la ruta de arriba, el servidor falso que hacía de proveedor vio **cortarse su conexión** antes de acabar la respuesta, cosa que no ocurrió en la petición que se dejó terminar.
+
+<Callout type="cuidado">
+
+Lo que **no** se comprobó, porque no hay acceso a un modelo: qué hace el proveedor con una generación cuya conexión se cortó, o si el uso hasta ese punto se factura. La documentación leída para esta lección no lo detalla, así que no lo damos por hecho: consulta la documentación de facturación y de uso antes de diseñar el presupuesto de tu app alrededor de ello.
+
+</Callout>
+
+### Lo que tarda cada pieza
+
+Con streaming tienes dos tiempos: el del **primer trozo** (el TTFT de la lección anterior) y el del último. La doc de latencia presenta el streaming como una forma de mejorar la capacidad de respuesta *percibida*. Una nota práctica de la doc de salidas estructuradas: durante una pausa larga la API envía eventos `ping`, que pueden estar separados 30 segundos, así que los tiempos de espera por inactividad deben ser mayores que eso.
+
+---
+
+## Structured outputs: datos, no prosa
+
+Cuarta pregunta del ticket: la función «crear tarea desde texto» necesita **datos**: título, prioridad, fecha. Si pides al modelo «responde con JSON» en el prompt, a veces obtendrás JSON con vallas de Markdown, con una explicación delante o cortado. La API tiene una función para eso: las **salidas estructuradas** (*structured outputs*). Describes la estructura como un esquema JSON y la mandas en `output_config.format` con `type: "json_schema"`; el JSON llega en el bloque de texto de la respuesta.
+
+Con el SDK de TypeScript, el esquema se escribe en **Zod** y el SDK lo transforma:
+
+```ts
+import { z } from "zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+
+const TareaNueva = z.object({
+  titulo: z.string().min(1).max(80),
+  prioridad: z.enum(["baja", "media", "alta"]),
+  puntos: z.int().min(1),
+});
+
+const respuesta = await client.messages.parse({
+  model: process.env.AI_MODEL!,
+  max_tokens: 512,
+  messages: [{ role: "user", content: textoDelUsuario }],
+  output_config: { format: zodOutputFormat(TareaNueva) },
+});
+// respuesta.parsed_output: tipado según el esquema
+```
+
+Contra un servidor falso que registraba lo que recibía, esto es lo que el SDK 1.25.0 envía en `output_config.format` para un esquema parecido: un `json_schema` con `additionalProperties: false`, todas las propiedades como `required`, el `enum` como tal y un entero como `"type": "integer"`. Fíjate en un detalle: las restricciones que la API no impone (aquí, `maxLength` de una cadena, y los mínimos y máximos de un entero) **se mueven a la `description`** del campo, como texto (`"{maxLength: 10}"`). La doc lo explica: la API no impone longitudes de cadena ni algunas palabras clave no estándar, y hay que comprobarlas en tu código. El SDK lo hace después, con Zod, al parsear.
+
+### Validar siempre: por qué «tiene esquema» no significa «es válido»
+
+La doc de salidas estructuradas es honesta sobre sus límites, y conviene leerla literalmente:
+
+- «En casos raros, una respuesta puede no coincidir con tu esquema»; en modelos posteriores a Claude 5.5, un `stop_reason` lo indica (`schema_enforcement_failed`: descarta la respuesta y no ejecutes sus llamadas a herramientas).
+- «Comprueba el `stop_reason` antes de parsear»: una negativa (`refusal`, que llega como una respuesta HTTP 200 normal, no como un error) o el límite de tokens (`max_tokens`) pueden terminar la respuesta antes de tiempo, y el JSON queda cortado.
+- La API no impone las longitudes de cadena ni algunas palabras clave: «compruébalas en tu código».
+- La restricción solo vale para la salida directa del modelo, no para llamadas a herramientas ni para su razonamiento.
+
+Y hay una razón que no depende de la API: los tipos de TypeScript **no existen en tiempo de ejecución**. `JSON.parse` devuelve `any`; solo una comprobación en tiempo de ejecución convierte un valor desconocido en un `Plan` de verdad. Piensa en la salida del modelo como en el cuerpo de una petición HTTP de un usuario desconocido: se valida antes de entrar en tu aplicación, sin excepciones.
+
+<Pregunta id="ai-struct-validar-siempre" />
+
+### Tres fallos distintos y solo uno lo ve `JSON.parse`
+
+Hay tres tipos de fallo, y se detectan en pasos distintos: **el texto no es JSON** (una valla de Markdown, una explicación delante, una respuesta cortada), **es JSON de otra forma** (un número como cadena, un valor fuera del `enum`) y **cumple la forma pero no tus reglas** (una cadena demasiado larga, un entero fuera de rango). Los dos primeros se comprueban parseando y validando; el tercero lo hace tu esquema Zod.
+
+<Pregunta id="ai-struct-json-fallos" />
+
+### Zod: qué valida y qué te devuelve
+
+`z.object` **descarta** las claves desconocidas por defecto (la doc de Zod lo muestra: `parse({ name: "Yeller", extraKey: true })` devuelve `{ name: "Yeller" }`); si quieres que sean un error, `z.strictObject`. `safeParse` no lanza por datos inválidos: devuelve un resultado con `success`; `parse` es el que lanza `ZodError`. Con Zod 4.6.7 se comprobó: una clave extra se descarta, con `.strict()` falla con `unrecognized_keys`, una cadena de 21 caracteres con `.max(10)` falla con `too_big` en el camino `nombre`, y `"3"` en lugar de `3` falla con `invalid_type`.
+
+<Pregunta id="ai-struct-zod-clave-extra" />
+
+Y `z.infer<typeof Esquema>` te da el tipo de TypeScript **desde el mismo esquema**: una sola fuente de verdad. Con TypeScript 5.9.3 y Zod 4.6.7, `safeParse(JSON.parse(texto))` compila (la entrada es `unknown`) y devuelve un resultado cuyo `data` es `T | undefined` hasta que se estrecha con `r.success`.
+
+<Pregunta id="ai-struct-tipo-inferido" />
+
+### Qué hace el SDK cuando la salida no sirve
+
+`messages.parse` valida con el esquema Zod. Se probó el SDK 1.25.0 contra un servidor falso con cuatro respuestas: una válida devolvió `parsed_output` tipado; con un `plan` fuera del `enum`, con un texto que no es JSON y con un JSON cortado por `max_tokens`, **lanzó un `AnthropicError`** («Failed to parse structured output»). Tu ruta debe capturarlo, y mirar el `stop_reason` antes de confiar en nada.
+
+<Pregunta id="ai-struct-parse-sdk-truncado" />
+
+La salida validada se traduce a una respuesta controlada, igual que los errores del proveedor en la lección anterior:
+
+```ts
+try {
+  const r = await client.messages.parse({ /* … */ });
+  if (r.stop_reason !== "end_turn" || r.parsed_output === null) {
+    return Response.json({ error: "no se pudo crear la tarea" }, { status: 502 });
+  }
+  return Response.json(r.parsed_output); // ya validado
+} catch (error) {
+  // AnthropicError por salida inválida, o APIError del proveedor
+  return Response.json({ error: "no se pudo crear la tarea" }, { status: 502 });
+}
+```
+
+<Profundiza titulo="Lo que cuestan las salidas estructuradas (según la doc)">
+
+La doc de salidas estructuradas lista varias consideraciones: la API **compila** el esquema JSON antes de que Claude ejecute, lo que puede añadir latencia en esquemas grandes; Claude recibe un system prompt adicional que explica el formato, así que sube un poco el recuento de tokens de entrada; cambiar `output_config.format` **invalida la caché de prompts** de esa conversación; y los esquemas se guardan en caché hasta 24 horas desde el último uso. Es incompatible con las citas (devuelve un 400 si se activan con `output_config.format`) y no admite relleno previo de la respuesta (*prefilling*). En streaming, el JSON llega «una clave y un valor cada vez», y la doc recomienda comprobar el `stop_reason` en el evento `message_delta` antes de usar la salida. No hay números de rendimiento aquí a propósito: el sandbox de la lección no mide latencia real.
+
+</Profundiza>
+
+### Cuando falla: reintentar con presupuesto
+
+Una técnica extendida cuando la validación falla es **volver a pedirlo** con el error como contexto. No es una garantía de la API, sino un patrón de aplicación, con un coste y un límite: cada intento gasta tokens (y se factura), así que necesita un **tope de intentos** y no debe reintentar errores del proveedor (un 429 o un 529 ya los gestionan el SDK y tu ruta). El último ejercicio de la práctica lo modela.
+
+<Callout type="clave">
+
+El modelo propone; **tu código dispone**. Todo lo que sale de un modelo (texto, JSON, argumentos de una herramienta) es una entrada sin confiar: se valida en el servidor con un esquema, se comprueba el `stop_reason` y se traduce a una respuesta controlada. Esa disciplina es la base de las herramientas y los agentes de las próximas lecciones.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+1. **Pantalla en blanco.** Responder con un stream `text/event-stream`: la ruta reenvía los trozos y el cliente los pinta a medida que llegan, con un lector con búfer y un único `TextDecoder` con `stream: true`.
+2. **«Detener» no detiene.** El componente crea un `AbortController` por envío, lo guarda en un `useRef`, comprueba su señal antes de escribir, trata `AbortError` como cancelación y conserva el texto; y la ruta pasa `request.signal` al SDK para cortar también el segundo tramo.
+3. **Texto duplicado en desarrollo.** StrictMode ejecuta setup, cleanup y setup: el efecto necesitaba limpieza que aborte su controlador.
+4. **JSON roto y prioridades inventadas.** `output_config.format` con un esquema Zod, `stop_reason` comprobado antes de parsear, validación siempre en el servidor y, si falla, un error controlado o un reintento acotado.
+
+---
+
+## Práctica: del trozo de red a la salida validada
+
+Como el runner no tiene red ni modelos, **modelas** cada pieza con código propio y lo declaras en el enunciado. Empieza por el parser SSE que aguanta paquetes cortados.
+
+<Ejercicio id="ai-stream-parser-sse" />
+
+Ahora el componente que muestra el stream y se puede cancelar, con una fuente falsa que controlas desde los tests.
+
+<Ejercicio id="ai-stream-respuesta-cancelable" />
+
+Para las salidas estructuradas: un contrato con tipos reales y validación en tiempo de ejecución (el equivalente a mano de un `safeParse`).
+
+<Ejercicio id="ai-struct-resultado-tipado" />
+
+Y el bucle de reintento con presupuesto, sin bucles infinitos.
+
+<Ejercicio id="ai-struct-generar-validado" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves la línea con dos tramos: sabes cómo viaja una respuesta en SSE (líneas en blanco entre eventos, `text_delta` para el texto y `message_delta` para el motivo de parada), por qué un lector necesita un búfer y un `TextDecoder` con `stream: true`, por qué un error puede llegar después de un 200 y cómo se cancela de punta a punta (`AbortController` en el cliente, `request.signal` en el servidor, `AbortError` tratado como decisión del usuario, y limpieza de efectos que sobrevive a StrictMode). Y del lado de los datos, sabes que un esquema en `output_config.format` mejora mucho la forma de la salida pero **no te exime de validar**: miras el `stop_reason`, parseas, validas con Zod, tipas con `z.infer` y traduces cualquier fallo a una respuesta controlada.
+
+Ya tienes un modelo que habla con tu app por un canal seguro, en streaming y con datos validados. Falta que **haga cosas**: que decida llamar a una función de tu aplicación —consultar tareas, crear una— con argumentos que sigan un esquema. Es el siguiente concepto del módulo: **tool use**, que reutiliza todo lo que acabas de validar.

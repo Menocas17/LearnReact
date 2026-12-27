@@ -113,6 +113,32 @@ import { medirYEvitarRenders } from "./performance/medir-y-evitar-renders/leccio
 import { coreWebVitalsYRecursos } from "./performance/core-web-vitals-y-recursos/leccion";
 import { bundleYVirtualizacion } from "./performance/bundle-y-virtualizacion/leccion";
 import { tablasComplejasYResponsividad } from "./performance/tablas-complejas-y-responsividad/leccion";
+import { appRouterYServerClient } from "./nextjs/app-router-y-server-client/leccion";
+import { serializacionYDatosEnElServidor } from "./nextjs/serializacion-y-datos-en-el-servidor/leccion";
+import { streamingYServerActions } from "./nextjs/streaming-y-server-actions/leccion";
+import { cacheYPrerender } from "./nextjs/cache-y-prerender/leccion";
+import { routeHandlersYProxy } from "./nextjs/route-handlers-y-proxy/leccion";
+import { metadataSeoYOptimizaciones } from "./nextjs/metadata-seo-y-optimizaciones/leccion";
+import { erroresYDeploy } from "./nextjs/errores-y-deploy/leccion";
+import { apisYBasesDeDatosRelacionales } from "./backend-esencial/apis-y-bases-de-datos-relacionales/leccion";
+import { ormsYAutenticacion } from "./backend-esencial/orms-y-autenticacion/leccion";
+import { autorizacionYSeguridadWeb } from "./backend-esencial/autorizacion-y-seguridad-web/leccion";
+import { baasYServidoresLigerosConHono } from "./backend-esencial/baas-y-servidores-ligeros-con-hono/leccion";
+import { reactRouterFrameworkYTanstackStart } from "./otros-frameworks/react-router-framework-y-tanstack-start/leccion";
+import { spaConViteYElegirFramework } from "./otros-frameworks/spa-con-vite-y-elegir-framework/leccion";
+import { reactNativeConExpo } from "./otros-frameworks/react-native-con-expo/leccion";
+import { arquitecturaYMonorepos } from "./ingenieria-profesional/arquitectura-y-monorepos/leccion";
+import { cicdYObservabilidad } from "./ingenieria-profesional/cicd-y-observabilidad/leccion";
+import { i18nYFeatureFlags } from "./ingenieria-profesional/i18n-y-feature-flags/leccion";
+import { codeReviewYEntrevistasTecnicas } from "./ingenieria-profesional/code-review-y-entrevistas-tecnicas/leccion";
+import { llmsYLlamarlosDesdeElServidor } from "./ia-y-agentes/llms-y-llamarlos-desde-el-servidor/leccion";
+import { streamingEnLaUiYStructuredOutputs } from "./ia-y-agentes/streaming-en-la-ui-y-structured-outputs/leccion";
+import { toolUseYGenerativeUi } from "./ia-y-agentes/tool-use-y-generative-ui/leccion";
+import { agentesYAprobacionesHumanas } from "./ia-y-agentes/agentes-y-aprobaciones-humanas/leccion";
+import { ragYMcp } from "./ia-y-agentes/rag-y-mcp/leccion";
+import { seguridadConLlmsYEvals } from "./ia-y-agentes/seguridad-con-llms-y-evals/leccion";
+import { claudeAgentSdkYProgramarConAgentes } from "./ia-y-agentes/claude-agent-sdk-y-programar-con-agentes/leccion";
+import { productoProduccionYDefensa } from "./capstone/producto-produccion-y-defensa/leccion";
 
 export const lessons: readonly LessonDef[] = [
   tiposYCoercion,
@@ -225,6 +251,32 @@ export const lessons: readonly LessonDef[] = [
   coreWebVitalsYRecursos,
   bundleYVirtualizacion,
   tablasComplejasYResponsividad,
+  appRouterYServerClient,
+  serializacionYDatosEnElServidor,
+  streamingYServerActions,
+  cacheYPrerender,
+  routeHandlersYProxy,
+  metadataSeoYOptimizaciones,
+  erroresYDeploy,
+  apisYBasesDeDatosRelacionales,
+  ormsYAutenticacion,
+  autorizacionYSeguridadWeb,
+  baasYServidoresLigerosConHono,
+  reactRouterFrameworkYTanstackStart,
+  spaConViteYElegirFramework,
+  reactNativeConExpo,
+  arquitecturaYMonorepos,
+  cicdYObservabilidad,
+  i18nYFeatureFlags,
+  codeReviewYEntrevistasTecnicas,
+  llmsYLlamarlosDesdeElServidor,
+  streamingEnLaUiYStructuredOutputs,
+  toolUseYGenerativeUi,
+  agentesYAprobacionesHumanas,
+  ragYMcp,
+  seguridadConLlmsYEvals,
+  claudeAgentSdkYProgramarConAgentes,
+  productoProduccionYDefensa,
 ];
 
 /**
@@ -232,7 +284,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "m18", "m19", "m20"];
+export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12", "m13", "m14", "m15", "m16", "m17", "m18", "m19", "m20", "m21", "m22", "m23", "m24", "m25", "m26"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);

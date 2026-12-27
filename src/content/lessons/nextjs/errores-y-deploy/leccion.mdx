@@ -1,0 +1,394 @@
+## Dos tickets que parecen el mismo
+
+El viernes por la tarde llegan dos tickets a DevBoard, el proyecto Next.js del curso:
+
+> **#912 — "Los enlaces antiguos a posts borrados enseñan una pantalla rara".** Si abres
+> `/posts/lo-que-sea` aparece una pantalla de error genérica y, encima, la cabecera de la app
+> desaparece. Soporte quiere un 404 decente con un enlace al listado. Además, en producción vemos
+> "Minified React error" en el log del navegador y no sabemos qué se rompió.
+>
+> **#913 — "Staging llama a la API de producción".** Promovimos la imagen Docker que ya habíamos
+> probado en staging. En producción la variable `NEXT_PUBLIC_API_URL` está bien configurada... y la
+> app sigue hablando con la API de staging. El secreto `API_KEY`, en cambio, sí es el de producción.
+
+Parecen problemas distintos (uno de pantallas, otro de infraestructura), pero comparten una pregunta:
+**¿dónde y cuándo ocurre cada cosa?** Un error ocurre en un sitio concreto del árbol de segmentos, y
+una variable se lee en un momento concreto, al construir o al servir.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Qué archivo se muestra cuando algo falla: `error.tsx`, `not-found.tsx` o `global-error.tsx`, y qué *no* cubre cada uno?
+2. ¿Qué errores se lanzan y cuáles se devuelven, y por qué el cliente solo ve un mensaje genérico y un `digest`?
+3. ¿Qué opciones hay para desplegar una app Next.js y qué pierdes con cada una?
+4. ¿Por qué la imagen promovida conservó la URL de staging y no el secreto?
+
+---
+
+## Por qué existen los límites de error
+
+React tiene una regla por defecto que sorprende la primera vez: si tu aplicación lanza un error mientras
+renderiza, React **retira su UI de la pantalla**. Para evitar que un fallo en un widget se lleve por
+delante toda la página, React ofrece los *error boundaries*: un componente que captura los errores de
+renderizado de sus hijos y muestra una interfaz alternativa. Los viste en
+[error boundaries y portals](/modulos/react-a-fondo/error-boundaries-y-portals).
+
+Next.js no inventa otro mecanismo: **convierte los error boundaries en una convención de archivos**.
+Un `error.tsx` dentro de un segmento de ruta es, por debajo, un error boundary de React que envuelve
+a ese segmento. Lo mismo ocurre con `not-found.tsx`, que se muestra cuando se lanza `notFound()`.
+Gracias a eso, el alcance de un fallo se decide con la estructura de carpetas.
+
+Para el despliegue, la historia es parecida: Next.js se puede ejecutar como un servidor Node.js
+(admite todas sus funciones), dentro de un contenedor, como ficheros estáticos o sobre una plataforma
+con un adaptador. Cada elección cambia **qué funciones puedes usar** y **cuándo se lee cada variable**.
+
+## Los mamparos de un barco
+
+Una imagen para toda la lección. Tu app es **un barco con compartimentos estancos**. Cada segmento de
+ruta es un compartimento, y cada `error.tsx` es un **mamparo**: si entra agua (un error al renderizar),
+queda contenida en el compartimento hasta el primer mamparo; el resto del barco sigue a flote.
+
+La metáfora tiene una limitación que conviene conocer desde el principio: no dice nada de *qué*
+compartimento cubre cada mamparo, y ahí está la trampa de la lección. Lo iremos afinando.
+
+Y para el despliegue añadiremos una segunda idea del mismo mundo: lo que se **graba en el casco al
+construir el barco** (el build) y lo que se **lee del cuaderno de bitácora durante la travesía** (el runtime).
+
+### Un fallo al renderizar: `error.tsx`
+
+```tsx
+// app/panel/error.tsx
+"use client"; // los error boundaries deben ser Client Components
+
+import { useEffect } from "react";
+
+export default function PanelError({
+  error,
+  retry,
+}: {
+  error: unknown;
+  retry: () => void;
+}) {
+  useEffect(() => {
+    console.error(error); // aquí iría tu servicio de registro de errores
+  }, [error]);
+
+  return (
+    <div>
+      <h2>Algo salió mal</h2>
+      <button onClick={() => retry()}>Reintentar</button>
+    </div>
+  );
+}
+```
+
+Tres detalles según la documentación de Next.js 16:
+
+- Es un **Client Component** (`"use client"`), igual que cualquier error boundary.
+- Recibe `error` (lo que se lanzó; **estréchalo** con `instanceof Error` antes de leer `message` o
+  `digest`, porque en Client Components puede ser cualquier valor) y `retry`.
+- `retry()` intenta volver a obtener y renderizar los hijos del boundary; si funciona, el fallback se
+  sustituye por el resultado. Existe también `reset()`, que limpia el estado de error y vuelve a
+  renderizar **sin** volver a pedir los datos; la propia documentación recomienda `retry()` en casi
+  todos los casos. La tabla de versiones indica que `retry` pasó a ser estable en la 16.3.0 (y era
+  `unstable_retry` en la 16.2.0), así que en proyectos anteriores verás `reset` en todas partes. El
+  `error.tsx` del propio código de este curso usa `reset`.
+
+### Qué cubre un mamparo, y qué no
+
+Aquí viene la trampa. La documentación de `error.js` lo dice así: el archivo envuelve `loading.js`,
+`not-found.js`, `page.js` y los **layouts anidados**, pero **no** el `layout.js` ni el `template.js`
+del mismo segmento. Piénsalo con el barco: el mamparo de la sala de máquinas protege lo que hay *dentro*
+de la sala, pero el pasillo que lleva hasta la sala está del otro lado.
+
+<AntesDeSeguir>
+
+Tienes `app/layout.tsx` (con una cabecera), `app/error.tsx` y `app/panel/error.tsx`. La página
+`app/panel/page.tsx` lanza una excepción al renderizar. Después, en otro experimento, es
+`app/panel/layout.tsx` el que la lanza. ¿Qué `error.tsx` aparece en cada caso?
+
+<Respuesta>
+
+Con el fallo en la **página**, aparece `app/panel/error.tsx`: es su propio boundary. Con el fallo en el
+**layout** de `panel`, el `error.tsx` de `panel` no lo cubre, así que el error sube al de `app/`, que se
+pinta dentro del layout raíz (la cabecera se conserva). Lo comprobamos con un mini proyecto en Next
+16.4.6: en el segundo caso el navegador mostró la cabecera y el texto del `error.tsx` raíz.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="next-errores-mamparo-cercano" />
+
+<Pregunta id="next-errores-layout-mismo-segmento" />
+
+### El último recurso: `global-error`
+
+¿Y si falla el propio layout raíz? Ningún `error.tsx` de `app/` lo envuelve. Para eso existe
+`global-error.tsx`: un boundary de último recurso que **sustituye al layout raíz**, por lo que debe
+definir sus propias etiquetas `<html>` y `<body>`. No incluye tus estilos globales, y como es un
+Client Component no admite `metadata`.
+
+<Profundiza titulo="Errores por componente: catchError y la regla de los handlers">
+
+Los `error.tsx` están atados a segmentos de ruta. Si quieres un boundary alrededor de una parte
+concreta del árbol (un widget dentro de una página), Next.js ofrece `catchError` (de `next/error`): crea
+un componente boundary que entiende las interrupciones del framework. La documentación explica que
+`redirect()` y `notFound()` funcionan lanzando errores especiales, y `catchError` los trata sin que tu
+boundary los capture por accidente; además `retry()` renderiza dentro de una transición y el estado de
+error se limpia al navegar a otra ruta. Tienes la referencia en la sección de fuentes; en esta lección
+no lo usamos.
+
+Una regla que sí conviene grabar: los error boundaries **no** capturan errores en manejadores de
+eventos ni en código asíncrono, porque ocurren después de renderizar. Para esos casos, la documentación
+indica capturar el error con `try/catch` y guardarlo en estado (`useState` o `useReducer`) para pintar
+una alternativa. Se exceptúa el código lanzado dentro de `startTransition`, cuyos errores no controlados
+sí suben al boundary más cercano.
+
+</Profundiza>
+
+<Pregunta id="next-errores-handler-evento" />
+
+## Un error esperado no es una excepción
+
+La documentación de Next.js parte los errores en dos familias, y de esa partición se desprende cómo
+tratar cada una:
+
+- **Errores esperados**: pasan en el funcionamiento normal (validación de un formulario, una petición
+  que falla). Se **modelan como valores de retorno**; la guía dice explícitamente que para estos
+  errores evites `try/catch` y lanzar excepciones. En una Server Action, devuelves un objeto y lo
+  muestras con `useActionState`.
+- **Excepciones inesperadas**: bugs. Se lanzan y las recoge un error boundary.
+
+```ts
+"use server";
+
+export async function crearPost(_estadoPrevio: unknown, formData: FormData) {
+  const titulo = String(formData.get("titulo") ?? "").trim();
+  if (!titulo) return { ok: false, mensaje: "El título es obligatorio" };
+  // ...persistir...
+  return { ok: true, mensaje: "Creado" };
+}
+```
+
+La ventaja del valor de retorno es que **TypeScript te ayuda**: un tipo de unión discriminada hace que
+el compilador te obligue a tratar el caso de fallo antes de leer los datos. Lo practicarás en el segundo
+ejercicio.
+
+<Pregunta id="next-errores-esperado-vs-excepcion" />
+
+### Lo que no existe: `notFound()`
+
+Un recurso inexistente tampoco es un bug. `notFound()` es un error esperado con su propia UI: lanza
+una excepción especial (`NEXT_HTTP_ERROR_FALLBACK;404`) que **termina el renderizado del segmento** y
+hace que se muestre el `not-found.tsx` más cercano; Next.js añade además `<meta name="robots" content="noindex">`.
+Como funciona lanzando, lo llamas sin `return` (TypeScript sabe que devuelve `never`, así que lo que
+comprobaste antes queda estrechado) y hay una trampa: **un `try/catch` alrededor lo suprime**.
+
+<AntesDeSeguir>
+
+Una función de carga hace `try { const post = await getPost(slug); ... } catch { return <p>Error</p>; }`
+y `getPost` llama a `notFound()` cuando el post no existe. ¿Aparece el `not-found.tsx`?
+
+<Respuesta>
+
+No: el `catch` captura la excepción especial antes de que llegue al framework, y la pantalla muestra
+"Error". Por eso la documentación aconseja llamar a `notFound()` en la ruta de renderizado (en un
+componente o en una función a la que haga `await`), sin envolverla en un `catch` general; si necesitas
+un `try/catch` cerca, usa `unstable_rethrow` para dejar pasar primero las interrupciones de Next.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="next-errores-notfound-trycatch" />
+
+### El mensaje genérico y el `digest`
+
+En el ticket #912 aparecía "Minified React error" y nadie sabía qué se había roto. No es un descuido:
+la documentación de `error.js` explica que los errores de Server Components llegan al cliente con un
+**mensaje genérico y un identificador** (`error.digest`), para no filtrar detalles sensibles (nombres
+de servidores, consultas...). El digest sirve para localizar la entrada correspondiente en los logs
+del servidor. En el mini proyecto lo comprobamos: el navegador mostró un mensaje genérico de React con
+el digest `397200911`, y el log del servidor imprimió el mensaje original (`fallo secreto de BD`) junto a
+ese mismo digest. En desarrollo, en cambio, el mensaje sí se envía para depurar con comodidad.
+
+<Pregunta id="next-errores-digest" />
+
+### 404 que es 200: streaming y códigos de estado
+
+Un detalle que choca con la intuición. El estado HTTP se fija al empezar a enviar la respuesta. La
+documentación de `loading.js` lo explica: las respuestas de página en streaming **empiezan con `200`**, y
+si `notFound()` se ejecuta *después* de empezar a enviar (por ejemplo dentro de un `<Suspense>`), el
+estado se queda en `200` y Next.js añade la etiqueta `noindex` para que el buscador no indexe esa URL.
+Algunos rastreadores lo llaman *soft 404*. Si necesitas un `404` real, la comprobación debe ocurrir antes
+de que empiece el stream (la documentación sugiere, por ejemplo, comprobar el slug en el proxy).
+
+Lo medimos con el mini proyecto (Next 16.4.6, Cache Components activo como en DevBoard): una ruta con
+`<Suspense>` y `notFound()` respondió `200` con `noindex`, y una URL sin ruta alguna respondió `404`.
+
+<Pregunta id="next-errores-status-streaming" />
+
+---
+
+## El caso del 404, resuelto
+
+Volvamos al ticket #912.
+
+1. **La cabecera desapareció** porque el fallo no estaba donde pensábamos: un `error.tsx` no cubre el
+   layout de su propio segmento. El arreglo es poner el límite en el nivel correcto (y un `not-found.tsx`
+   en el segmento de posts, porque un post inexistente no es un error).
+2. **El 404 decente** se consigue con `notFound()` en el acceso a datos (sin `try/catch` que lo trague)
+   y un `app/posts/not-found.tsx` con un enlace al listado.
+3. **"Minified React error"** era el mensaje genérico: para el diagnóstico real se usa el `digest` contra
+   los logs del servidor.
+
+---
+
+## Desplegar: tres preguntas antes de elegir
+
+Next.js, según su documentación, se despliega de cuatro maneras:
+
+| Opción | Funciones |
+| --- | --- |
+| Servidor Node.js (`next build` y `next start`) | Todas |
+| Contenedor Docker | Todas |
+| Exportación estática (`output: "export"`) | Limitadas |
+| Adaptadores (plataformas) | Varían |
+
+### Servidor y contenedor
+
+En un servidor, basta con los scripts `build` y `start`. Para contenedores, `output: "standalone"` crea
+`.next/standalone` con un `server.js` mínimo y solo los ficheros necesarios (lo comprobamos: la carpeta
+contiene `server.js`, `package.json` y `node_modules`). La documentación avisa de que por defecto ese
+servidor **no copia** `public` ni `.next/static`, porque idealmente los sirve una CDN; hay que copiarlos a
+mano si quieres que los sirva él.
+
+Si autoalojas, la guía de self-hosting recomienda poner un **reverse proxy** (como nginx) delante, que
+absorbe peticiones mal formadas, límites de tamaño y limitación de tasa. Y si ejecutas **varias
+instancias** detrás de un balanceador, hay tres cuidados: la misma clave de cifrado de Server Actions
+(`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`; si no, "Failed to find Server Action"), un `deploymentId` para
+protegerte de versiones mezcladas durante despliegues progresivos y una caché compartida: por defecto la
+caché de cada instancia vive en su disco o memoria.
+
+### Exportación estática y adaptadores
+
+`output: "export"` genera ficheros que sirve cualquier servidor web (S3, nginx...). A cambio, la guía
+lista como no soportadas, entre otras: rutas dinámicas sin `generateStaticParams()`, Server Actions,
+`proxy`, cookies, ISR, route handlers que dependan de la petición y la optimización de imágenes con el
+loader por defecto. Lo probamos: con una ruta dinámica sin `generateStaticParams`, `next build` aborta con
+el error `Page "/posts/[slug]" is missing "generateStaticParams()" so it cannot be used with "output: export" config`.
+
+<Pregunta id="next-deploy-export-limites" />
+
+Los **adaptadores** permiten que una plataforma adapte Next.js a su infraestructura. La documentación
+nombra como verificados (pasan la suite de compatibilidad y viven en la organización de Next.js) los de
+**Vercel** y **Bun**, y lista otras plataformas con integraciones propias que no están verificadas por
+el equipo de Next.js, por lo que el soporte de funciones puede variar: consulta su documentación. La
+elección entre autoalojar o usar una plataforma es de coste, operación y equipo, no de "qué es mejor".
+
+<Callout type="nota">
+Esta lección no repite cómo se organizan los archivos `.env` ni la validación del entorno: eso está en
+[dependencias y variables de entorno](/modulos/tooling-profesional/dependencias-y-variables-de-entorno).
+Aquí interesa el *momento* en que se lee cada variable al desplegar una app Next.js.
+</Callout>
+
+## Variables de entorno: lo grabado en el casco y lo leído en la travesía
+
+Aquí vuelve la segunda mitad de la metáfora. La documentación de Next.js establece:
+
+- Por defecto, una variable solo existe **en el servidor**. Si tiene el prefijo `NEXT_PUBLIC_`, Next la
+  **incrusta en el JavaScript del cliente durante `next build`**, reemplazando las referencias a
+  `process.env.NEXT_PUBLIC_X` por el valor de ese momento. Una vez construido, el paquete ya no responde a cambios.
+- Las lecturas dinámicas (`process.env[nombre]` o `const env = process.env`) **no se incrustan**.
+- Para leer variables **en tiempo de ejecución** en el servidor, la lectura debe ocurrir en renderizado
+  dinámico, por ejemplo tras `await connection()`; eso permite una sola imagen Docker promovida entre
+  entornos.
+- El orden de búsqueda empieza en `process.env`, antes que cualquier archivo `.env`.
+
+Lo comprobamos con Next 16.4.6 (`next build`, y luego `next start` con otro entorno):
+
+- Una página que lee `process.env.MI_SECRETO` sin nada dinámico mostró el valor **del build**; la que
+  hacía `await connection()` primero mostró el valor **del arranque**.
+- Un `NEXT_PUBLIC_MARCA` cambiado al arrancar no tuvo ningún efecto: el valor del build seguía en el
+  chunk de JavaScript, y la variable sin prefijo no aparecía en ningún chunk del cliente (en el navegador
+  valía `undefined`).
+
+<AntesDeSeguir>
+
+Una imagen se construye con `NEXT_PUBLIC_API=https://staging.example` y `API_KEY=k-staging`, y se
+arranca en producción con `NEXT_PUBLIC_API=https://prod.example` y `API_KEY=k-prod`. ¿Qué valores
+obtiene el navegador y cuáles el servidor al leer `API_KEY` en una petición dinámica?
+
+<Respuesta>
+
+El navegador recibe `https://staging.example` (lo incrustó el build) y no recibe `API_KEY`: no tiene
+prefijo, así que solo existe en el servidor. El servidor, al leer `API_KEY` en renderizado dinámico,
+obtiene `k-prod`. Es exactamente el síntoma del ticket #913.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="next-deploy-inlinado-publico" />
+
+<Pregunta id="next-deploy-build-vs-runtime" />
+
+### Vercel y sus entornos
+
+En Vercel las variables se asocian a entornos (Production, Preview, Development y entornos
+personalizados). Según su documentación, tras cambiar una variable hay que **volver a desplegar** el
+entorno afectado: los despliegues existentes conservan los valores originales aunque una función lea
+la variable en tiempo de ejecución. Esa documentación avisa además de que, para valores que el
+navegador puede ver, uses el prefijo de tu framework solo con datos públicos.
+
+<Pregunta id="next-deploy-vercel-redeploy" />
+
+---
+
+## El caso de la URL de staging, resuelto
+
+Ticket #913: la imagen se construyó con la URL de staging, y `NEXT_PUBLIC_API_URL` quedó **grabada** en el
+JavaScript del cliente. La variable bien configurada en producción no sirve, porque nadie la lee al
+arrancar. Las salidas son dos y las dos son decisiones de proceso: **construir una imagen por entorno**
+(cada una con sus variables públicas) o, si quieres promover una sola imagen, **no usar `NEXT_PUBLIC_` para
+lo que cambia entre entornos**: leerlo en el servidor tras `connection()` y entregarlo al cliente por
+props o por un endpoint. `API_KEY` sí funcionó porque se lee en el servidor al servir.
+
+---
+
+## Práctica: de vuelta en el ticket
+
+El equipo te pide cuatro herramientas pequeñas. Los modelos son simplificaciones (no ejecutan Next.js),
+pero siguen las reglas de la documentación y de lo que acabas de comprobar.
+
+Primero, qué archivo captura cada tipo de fallo. Pondrás a prueba la regla del mamparo más cercano y la
+excepción del layout del propio segmento.
+
+<Ejercicio id="next-errores-resolver-limite" />
+
+Segundo, tipar los errores esperados. Pondrás a prueba que el compilador te obliga a comprobar `ok` antes
+de leer los datos.
+
+<Ejercicio id="next-errores-resultado-tipado" />
+
+Tercero, el momento en que se graba una variable. Pondrás a prueba la diferencia entre lo incrustado en el
+build y lo que se lee en la ejecución.
+
+<Ejercicio id="next-deploy-inlinar-entorno" />
+
+Cuarto, antes de elegir destino, qué funciones usas. Pondrás a prueba la tabla de la documentación de
+despliegue.
+
+<Ejercicio id="next-deploy-compatibilidad-destino" />
+
+## Lo que ahora puedes explicar
+
+Puedes decir qué `error.tsx` o `not-found.tsx` se muestra para un fallo concreto, y por qué un
+`error.tsx` no protege el layout de su propio segmento. Distingues los errores que se *devuelven* (los
+esperados, con `useActionState`) de los que se *lanzan* (los bugs), sabes que `notFound()` no puede ir
+dentro de un `try/catch` indiscriminado y por qué un 404 en streaming puede llegar como 200 con `noindex`.
+Y sabes que `NEXT_PUBLIC_` queda grabado al construir, que el resto se lee en el servidor y que una
+sola imagen solo sirve para varios entornos si lo que cambia se lee de forma dinámica.
+
+La siguiente pieza mira fuera de Next.js: cuándo una SPA con Vite es suficiente y qué criterios usar para
+elegir entre Next.js y otros frameworks, sin que la elección sea una cuestión de bandos.

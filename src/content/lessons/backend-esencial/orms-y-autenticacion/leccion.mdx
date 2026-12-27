@@ -1,0 +1,476 @@
+## Un PR que "funciona en mi máquina"
+
+Seguimos en DevBoard. La lección anterior dejó una API honesta y una base de datos con restricciones. Ahora
+el producto necesita usuarios, y llega este ticket:
+
+> **#812 — "Proyectos con propietario y login con GitHub".** Cada proyecto debe tener un propietario y solo
+> los usuarios identificados pueden crearlos. Tras desplegar la rama de Lucía, producción devuelve errores 500.
+
+Abres el PR. Lucía ha añadido la columna al esquema, ha comprobado que en su portátil funciona, y ha escrito el
+login así:
+
+```ts
+// En su PR
+await db.execute(sql`ALTER TABLE proyecto ADD COLUMN owner_id text NOT NULL`);
+
+export async function POST(request: Request) {
+  const { email } = await request.json();
+  const usuario = await buscarUsuario(email);
+  const token = jwt.sign({ sub: usuario.id, role: usuario.role }, SECRETO, { expiresIn: "30d" });
+  return Response.json({ token }); // el cliente lo guarda en localStorage
+}
+```
+
+En producción la tabla `proyecto` tiene filas; en el portátil de Lucía estaba vacía. El front lee `role` del token para
+decidir si enseña el botón de borrar, y el botón "Cerrar sesión" hace `localStorage.removeItem("token")`.
+Tres preguntas, que son las de cualquier aplicación con usuarios:
+
+1. ¿Cómo viaja un cambio de esquema desde un portátil hasta producción sin editar la base a mano, y cómo
+   consigues que los tipos de TypeScript no mientan sobre lo que hay en ella?
+2. ¿Qué diferencia hay entre una sesión y un JWT, y por qué "Cerrar sesión" no cierra nada en ese PR?
+3. ¿Qué atributos tiene que llevar la cookie de sesión y qué ocurre de verdad cuando pulsas "Iniciar sesión
+   con GitHub"?
+
+---
+
+## De vuelta a la oficina
+
+Seguimos con el modelo de la lección anterior: la oficina con su ventanilla (la API) y su archivo (Postgres).
+Esta vez sumamos tres piezas.
+
+**El ORM es el impreso tipado.** En vez de dictar a mano cada sentencia SQL al archivero, el empleado rellena un
+impreso con casillas que corresponden a las columnas y que el propio sistema comprueba antes de aceptar. Si el
+archivo cambia sus columnas, hay que reimprimir el impreso: y esa reimpresión conviene que se haga a partir del
+mismo plano que usa el archivo.
+
+**Las migraciones son el libro de obras.** Cada reforma del archivo queda anotada, numerada y en orden; todas las
+copias de la oficina (el portátil, un entorno de pruebas, producción) aplican las mismas obras en el mismo
+orden. Nadie reforma una sala por su cuenta sin anotarlo.
+
+**La autenticación es la portería.** Antes de entrar a la ventanilla te identificas una vez y te dan un pase.
+Hay dos clases: un **pase de visitante con un número** (la portería guarda la lista de números válidos; si lo
+anula, deja de valer enseguida) y un **pase impreso con tus datos y un sello** (cualquiera que lo mire lee tus
+datos; el sello prueba que no lo falsificaste, pero no se puede recuperar el pase una vez entregado, solo esperar a
+que caduque). Y para "entrar con GitHub", la portería no te pide un carnet propio: una **agencia de confianza**
+(GitHub) avala quién eres y la oficina recibe un volante que cambia, por detrás, por un pase.
+
+La analogía se rompe en un punto importante: en una oficina física el empleado ve tu cara. En HTTP, el único
+vínculo entre peticiones es lo que el navegador reenvía (una cookie, una cabecera), así que todo el diseño de la
+autenticación consiste en decidir qué viaja, quién lo puede leer y quién lo puede anular.
+
+---
+
+## Primera parte: el impreso tipado
+
+### El esquema como fuente de verdad
+
+Con un ORM como Drizzle, la forma de las tablas se escribe **una vez**, en TypeScript, y de ahí salen las tablas,
+los tipos y las migraciones. Este es el esquema de la lección anterior, que he ejecutado de verdad con
+Drizzle 0.45 sobre PGlite:
+
+```ts
+import { boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+
+export const proyecto = pgTable("proyecto", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  nombre: text("nombre").notNull().unique(),
+  descripcion: text("descripcion"),
+  prioridad: integer("prioridad").notNull().default(3),
+  creadoEn: timestamp("creado_en").notNull().defaultNow(),
+});
+
+export const tarea = pgTable(
+  "tarea",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    proyectoId: integer("proyecto_id").notNull().references(() => proyecto.id, { onDelete: "cascade" }),
+    titulo: text("titulo").notNull(),
+    hecha: boolean("hecha").notNull().default(false),
+  },
+  (t) => [index("tarea_proyecto_id_idx").on(t.proyectoId)],
+);
+```
+
+Observa que cada columna lleva sus restricciones (`notNull`, `unique`, `default`, `references`) y que las
+claves foráneas y el índice de la lección anterior se declaran aquí. Del mismo archivo salen **dos tipos**
+distintos, y esa es la primera gran ventaja:
+
+```ts
+type Fila = typeof proyecto.$inferSelect;
+// { id: number; nombre: string; descripcion: string | null; prioridad: number; creadoEn: Date }
+
+type Nuevo = typeof proyecto.$inferInsert;
+// { nombre: string; descripcion?: string | null; prioridad?: number; creadoEn?: Date }
+```
+
+Los dos tipos de arriba son la salida real del compilador de TypeScript 5.9 sobre ese esquema. Lo que se lee tiene todas las columnas (y
+`descripcion` puede ser `null`); lo que se inserta solo exige lo que no tiene valor por defecto ni admite NULL, y
+`id`, que genera la base de datos, ni siquiera existe: si lo pasas, el compilador protesta (TS2353).
+
+<Pregunta id="orm-infer-insert" />
+
+### Consultas que parametrizan por ti
+
+La interfaz de Drizzle se parece a SQL a propósito. Esta consulta y el SQL que genera (obtenido con `toSQL()`):
+
+```ts
+db.select({ nombre: proyecto.nombre, titulo: tarea.titulo })
+  .from(proyecto)
+  .innerJoin(tarea, eq(tarea.proyectoId, proyecto.id))
+  .where(and(eq(proyecto.nombre, entrada), eq(tarea.hecha, false)));
+```
+
+```sql
+select "proyecto"."nombre", "tarea"."titulo" from "proyecto"
+inner join "tarea" on "tarea"."proyecto_id" = "proyecto"."id"
+where ("proyecto"."nombre" = $1 and "tarea"."hecha" = $2)
+-- params: [entrada, false]
+```
+
+Los valores van en `params`, no dentro de la sentencia: es la parametrización de la lección anterior, aplicada
+sin que tengas que acordarte. Funciona porque los operadores (`eq`, `and`, `values`) y la plantilla `sql`
+parametrizan. La excepción es `sql.raw`, que inserta el texto que le des tal cual:
+
+<Pregunta id="orm-sql-raw-parametros" />
+
+El tipo del resultado también sale del esquema, y a veces es más honesto que lo que esperabas. Con un `LEFT JOIN`,
+la tabla de la derecha puede no tener pareja:
+
+<Pregunta id="orm-left-join-tipo" />
+
+### El problema N+1
+
+Un ORM no es una garantía de rendimiento. El fallo más habitual es pedir los datos de uno en uno dentro de un
+bucle: una consulta para la lista y otra por cada elemento.
+
+<AntesDeSeguir>
+
+Tienes 2 proyectos y haces `select` de proyectos, y luego un `select` de tareas por cada uno dentro de un `for`.
+¿Cuántas consultas llegan a Postgres? ¿Y con un `leftJoin`?
+
+<Respuesta>
+
+Con el registro de consultas de Drizzle (`logger`) sobre PGlite: **3** consultas con el bucle (1 + 2) y **1** con
+el `leftJoin`. Con 40 proyectos serían 41. Cada `await` es un viaje a la base de datos. La solución es pedir todo
+junto (un `JOIN` o la API relacional del ORM) y, si es necesario, agrupar el resultado en el servidor.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="orm-n-mas-1" />
+
+### Migraciones: el libro de obras
+
+Cuando el esquema cambia, la base de datos tiene que cambiar con él. Con Drizzle, el flujo que usa este mismo
+repositorio (`pnpm db:generate` y `pnpm db:migrate`) es:
+
+1. Editas `schema.ts` (por ejemplo, añades `prioridad`).
+2. `drizzle-kit generate` compara el esquema con el estado anterior y escribe un archivo SQL numerado. En la prueba,
+   añadir `prioridad` generó `0001_prioridad.sql` con una sola línea:
+
+```sql
+ALTER TABLE "proyecto" ADD COLUMN "prioridad" integer DEFAULT 3 NOT NULL;
+```
+
+3. Lo **revisas** y lo subes al repositorio junto al cambio de código (junto al SQL, `drizzle-kit` mantiene en
+   `drizzle/meta` un diario y una instantánea del esquema).
+4. En cada entorno, `migrate` aplica las migraciones pendientes **en orden** y anota cada una en la tabla
+   `drizzle.__drizzle_migrations` (columnas `id`, `hash` y `created_at`). Ejecutarlo dos veces seguidas no aplica nada
+   nuevo.
+
+La documentación de Drizzle distingue este camino (`generate` y `migrate`, con archivos versionados y revisables)
+de `push`, que compara el esquema directamente con la base de datos y aplica los cambios sin dejar migraciones: lo
+presenta como la opción para prototipar rápido. Para algo que tiene datos reales (el caso del ticket), quieres
+el historial.
+
+Dos comportamientos comprobados con PGlite que merece la pena conocer:
+
+- **Todo o nada.** Con el migrador de PGlite de Drizzle 0.45, las migraciones pendientes se aplican dentro de una
+  misma transacción. Con una base nueva, tres migraciones pendientes y la tercera fallando (`ALTER TABLE` de una
+  tabla que no existe), no quedó nada aplicado ni anotado en el historial. Postgres admite DDL transaccional;
+  no todas las bases de datos lo hacen.
+- **Una migración aplicada no se edita.** Cambiar `DEFAULT 3` por `DEFAULT 4` en una migración ya aplicada y volver a
+  ejecutar `migrate` no dio error ni cambió la base: Drizzle aplica solo lo que es posterior a la última migración
+  registrada. El archivo y la base dejan de coincidir sin aviso. Si cambias de idea, escribe una migración nueva.
+
+<Pregunta id="orm-migracion-editada" />
+
+Ahora el primer síntoma del ticket. Lucía añadió `owner_id text NOT NULL` a una tabla con filas. En PGlite:
+
+```text
+ALTER TABLE proyecto ADD COLUMN owner_id text NOT NULL;
+-- ERROR 23502: column "owner_id" of relation "proyecto" contains null values
+```
+
+En su portátil la tabla estaba vacía y no falló; en producción, sí. La forma habitual de hacerlo con datos es en
+tres pasos (y en la misma migración, o en migraciones consecutivas): añadir la columna sin `NOT NULL`, rellenar los
+valores existentes y, por último, `SET NOT NULL`:
+
+```sql
+ALTER TABLE proyecto ADD COLUMN owner_id text;
+UPDATE proyecto SET owner_id = 'u-admin';
+ALTER TABLE proyecto ALTER COLUMN owner_id SET NOT NULL;
+```
+
+(He ejecutado esa secuencia en PGlite y termina bien con las dos filas existentes.) La migración generada
+automáticamente no puede saber qué valor poner a los proyectos que ya existen: esa decisión es tuya, y por eso se
+revisa antes de subirla.
+
+### Prisma: otro enfoque, el mismo problema
+
+Prisma resuelve lo mismo con otra forma: en lugar de escribir el esquema en TypeScript, lo describes en un archivo
+declarativo propio (PSL, Prisma Schema Language) con `model`, campos y relaciones, y de él genera un cliente
+tipado y las migraciones. Un ejemplo, tomado de su documentación:
+
+```prisma
+model User {
+  id    Int    @id @default(autoincrement())
+  email String @unique
+  posts Post[]
+}
+
+model Post {
+  id       Int  @id @default(autoincrement())
+  author   User @relation(fields: [authorId], references: [id])
+  authorId Int
+}
+```
+
+La diferencia práctica entre los dos, como criterio propio y no como regla: Drizzle te deja cerca del SQL y todo
+el esquema es TypeScript normal; Prisma pone más capa entre tú y el SQL a cambio de un lenguaje de esquema
+dedicado y herramientas propias. Ambos te dan tipos, parámetros automáticos y migraciones.
+
+<Callout type="cuidado">
+
+La CLI de Prisma cambia entre versiones mayores. La documentación de las series 6 y 7 describe `prisma migrate dev`,
+`prisma migrate deploy` y `prisma db push`; la CLI de Prisma 8.0.1 (la versión vigente de `prisma` en npm el día de
+esta revisión) agrupa el flujo en `prisma migration plan` y `prisma db migrate` y habla de un *contract*, como
+muestra su propia ayuda. No he ejecutado un flujo completo de Prisma en esta lección: usa la guía de la versión
+que instales.
+
+</Callout>
+
+---
+
+## Segunda parte: la portería
+
+### HTTP no se acuerda de ti
+
+HTTP no tiene memoria: cada petición llega sola. La autenticación consiste en que, tras identificarte una vez,
+el servidor te entregue una credencial que el navegador reenvíe en cada petición. El mecanismo estándar es la
+**cookie**: el servidor la crea con la cabecera `Set-Cookie`, y el navegador la devuelve con la cabecera `Cookie`
+en las peticiones siguientes. Dos detalles de la cabecera que importan:
+
+```text
+Set-Cookie: __Host-sid=<identificador>; Max-Age=3600; Path=/; Secure; HttpOnly; SameSite=Lax
+```
+
+<Pregunta id="auth-set-cookie-headers" />
+
+### Los atributos, uno a uno, probados en un navegador real
+
+No te fíes de la lista de atributos de memoria: he servido cookies desde un servidor Node local a un Chromium
+real (el de Playwright 1.64) y he observado qué guardaba, qué enviaba y qué rechazaba. Esto es lo que dice MDN y lo que se vio:
+
+| Atributo | Qué hace | Lo observado |
+|---|---|---|
+| `HttpOnly` | JavaScript no puede leerla (`document.cookie`) | La cookie no aparece en `document.cookie`, pero sí se envía en la petición |
+| `Secure` | Solo se envía por HTTPS (excepto en `localhost`) | Se aceptó una cookie `Secure` en `http://localhost` |
+| `SameSite=Strict` | Solo en peticiones del mismo sitio | En una navegación por enlace desde otro sitio, no se envió |
+| `SameSite=Lax` | Además, en navegaciones de nivel superior seguras desde otro sitio | Sí se envió al hacer clic en un enlace desde otro sitio |
+| `SameSite=None` | También entre sitios; exige `Secure` | Sin `Secure` el navegador la rechazó; con `Secure`, se envió incluso en un `fetch` entre sitios con credenciales |
+| sin `SameSite` | Algunos navegadores aplican `Lax` | Chromium la guardó como `Lax` y no la envió en el `fetch` entre sitios |
+| `Max-Age` / `Expires` | Caducidad (`Max-Age` manda si están los dos). Sin ninguno, es una cookie de sesión | `Max-Age=1` caducó a los 1,5 s; `Max-Age=0` la borró |
+| `Path` | Solo se envía a URLs bajo esa ruta | Una cookie con `Path=/solo-aqui` no se envió a `/echo` |
+| `Domain` | Incluye subdominios; si se omite, solo ese host | (MDN; no probado con subdominios reales) |
+| `__Host-` | Exige `Secure`, `Path=/` y ningún `Domain` | Rechazada con `Domain`; rechazada sin `Path=/`; aceptada correcta |
+| `__Secure-` | Exige `Secure` | Rechazada sin `Secure` |
+
+Cada atributo cubre un riesgo diferente. `HttpOnly` reduce lo que puede robar un script inyectado (XSS), pero no
+impide que ese script use la cookie desde la propia página; `Secure` evita que viaje en claro; `SameSite`
+reduce el envío en peticiones entre sitios (una defensa frente a CSRF, no la única) y `__Host-` evita que otro
+subdominio la sobrescriba.
+
+Una advertencia de la propia MDN: los prefijos solo se aplican en navegadores que los soportan, así que no los
+tomes como única defensa.
+
+<Pregunta id="auth-cookie-sesion-atributos" />
+
+En la práctica no escribes el `Set-Cookie` a mano. En un Route Handler o Server Action de Next.js usas
+`cookies()` (que es asíncrona) con las opciones de la tabla: `httpOnly`, `secure`, `sameSite`, `maxAge`, `path`.
+La documentación de Next advierte de que no se pueden escribir cookies mientras se renderiza un Server Component,
+porque la respuesta ya está en marcha: solo desde un Server Function o un Route Handler. Aun así, el ejercicio
+de más abajo te hace construir el `Set-Cookie` con validaciones, para que entiendas qué estás pidiendo.
+
+### Sesiones de servidor: el pase con número
+
+En una **sesión de servidor**, la cookie contiene solo un identificador **opaco** (un número largo y aleatorio) y
+los datos viven en el servidor (típicamente en una tabla):
+
+| Propiedad | Qué dice OWASP (Session Management Cheat Sheet) |
+|---|---|
+| Identificador | Al menos 64 bits de entropía, de un generador criptográfico; sin significado propio |
+| Tras el login | Hay que regenerarlo cada vez que cambian los privilegios (evita la fijación de sesión) |
+| Cierre de sesión | Invalidar la sesión **en el servidor**, no solo borrar la cookie |
+| Caducidad | Un tiempo de inactividad **y** un tiempo máximo absoluto, aplicados en el servidor |
+
+Este mismo repositorio lo hace así: `src/db/schema.ts` tiene una tabla `session` (con `token`, `expires_at` y
+`user_id`), y `src/lib/auth/server.ts` configura Better Auth con el adaptador de Drizzle y GitHub como proveedor
+social. Next.js recomienda, en su guía de autenticación, apoyarse en una biblioteca de autenticación o de sesiones
+en lugar de implementarlo todo a mano.
+
+### JWT: el pase impreso con sello
+
+Un **JWT** (JSON Web Token, RFC 7519) es un texto con tres partes en base64url separadas por puntos: la cabecera
+(algoritmo), el payload (las *claims*) y la firma. El payload lleva datos como `sub` (a quién se refiere), `exp`
+(cuándo caduca), `nbf` (no antes de), `aud` (para quién es) o `iss` (quién lo emitió), todas opcionales según la
+especificación.
+
+Aquí hay dos ideas que se confunden a menudo, y que el código siguiente separa:
+
+<Pregunta id="auth-jwt-payload-legible" />
+
+- Firmado **no** significa cifrado: cualquiera con el token puede leer el payload. No metas secretos ahí.
+- La firma garantiza **integridad**: si cambias el payload, la firma ya no coincide. Quien verifica es el servidor,
+  con su secreto, y debe verificar **antes** de fiarse de ninguna claim (`role`, `sub`…).
+
+Verificar bien es una lista, no una llamada: la especificación deja a la aplicación decidir los algoritmos
+aceptados, y OWASP recomienda fijarlos en el código (el token no decide con qué se verifica; el valor `none`, un JWT
+sin firma, debe rechazarse). Después de la firma se comprueban `exp`, `nbf` y `aud`. En el ejercicio vas a implementar
+esa lista con Web Crypto, y su comportamiento lo he contrastado con la biblioteca **jose** (la que cita la guía
+de Next.js): tokens firmados con mi código los verifica jose, y viceversa; el instante `exp` ya cuenta como
+expirado en las dos.
+
+<AntesDeSeguir>
+
+Un JWT de acceso dura 30 días. Ana pulsa "Cerrar sesión" y la aplicación borra el token del navegador. ¿Puede
+alguien que copió el token hace 5 minutos seguir usándolo? ¿Qué cambiaría con una sesión de servidor?
+
+<Respuesta>
+
+Sí: el servidor solo mira la firma y `exp`, y ambas siguen siendo válidas. Con una sesión de servidor, cerrar
+sesión borra la fila y el identificador copiado deja de valer al instante. Para anular un JWT antes de tiempo
+necesitas guardar estado en el servidor (una lista de revocados), con lo que vuelves a tener una consulta por
+petición. OWASP lo resume así: las sesiones sin estado complican la revocación y el cierre de sesión, y para una
+aplicación web tradicional recomienda la sesión de servidor con identificador opaco, salvo que necesites JWT.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="auth-sesion-vs-jwt-cierre" />
+
+La guía de autenticación de Next.js presenta las dos familias (sesiones sin estado, con la información en una cookie
+firmada, y sesiones de base de datos) y deja claro el compromiso: lo sin estado es más simple, pero puede ser menos
+seguro si se implementa mal; lo de base de datos cuesta más recursos.
+
+<Callout type="cuidado">
+
+Guardar el JWT en `localStorage`, como hizo Lucía, lo deja al alcance de **cualquier** JavaScript que corra en tu
+página (el tuyo, una dependencia, un script inyectado). Una cookie `HttpOnly` no se puede leer desde JavaScript.
+Ninguna de las dos te protege de una página con XSS, que puede *usar* tu sesión, pero la segunda al menos no
+regala el token.
+
+</Callout>
+
+### OAuth 2.0: "Iniciar sesión con GitHub"
+
+OAuth 2.0 (RFC 6749) es un marco de **autorización**: permite que una aplicación obtenga acceso limitado a un servicio
+en nombre del usuario, sin conocer su contraseña. Intervienen cuatro roles: el **propietario del recurso** (el
+usuario), el **cliente** (DevBoard), el **servidor de autorización** (GitHub) y el **servidor de recursos** (la API
+de GitHub). En el flujo de código de autorización:
+
+1. DevBoard redirige al usuario al servidor de autorización con su `client_id`, los permisos pedidos (`scope`), un
+   `redirect_uri` y un `state`.
+2. El usuario se identifica y consiente **en GitHub**, no en DevBoard.
+3. GitHub redirige de vuelta a DevBoard con un `code` de un solo uso y el mismo `state`.
+4. DevBoard comprueba el `state` y canjea el `code` en el servidor de autorización, a través de una conexión servidor a
+   servidor, por un token de acceso.
+
+Tres defensas, todas documentadas: el **`state`** (un valor que tu aplicación guarda y compara al volver) evita que te
+hagan completar un flujo que no iniciaste; el **`redirect_uri`** debe coincidir con uno registrado (la especificación
+habla de comparar la cadena completa); y **PKCE** (RFC 7636) hace que un `code` robado no sirva: el cliente crea un
+`code_verifier` aleatorio, envía en el paso 1 su hash SHA-256 en base64url (`code_challenge`) y presenta el
+verifier original al canjear el código. El servidor lo transforma y compara. Con el ejemplo del propio RFC
+(apéndice B), el verifier `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` produce el challenge
+`E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`, que he reproducido con `node:crypto`.
+
+<Pregunta id="auth-pkce-challenge" />
+
+<Pregunta id="auth-oauth-state-pkce" />
+
+Y un matiz que se pierde: OAuth 2.0 dice qué puede hacer tu aplicación en GitHub, no *quién* es el usuario.
+**OpenID Connect** es una capa de identidad sobre OAuth 2.0 que añade un ID token (un JWT firmado, con `iss`, `sub`,
+`aud`, `exp` y un `nonce` para evitar repeticiones) y el scope `openid`. Una biblioteca como Better Auth
+implementa todo esto por ti; entender los pasos te permite configurarla sin sorpresas y detectar cuándo algo
+no encaja.
+
+<Callout type="nota">
+
+Si aceptas contraseñas, el almacenamiento seguro es un tema aparte con su propia guía de OWASP
+(Password Storage Cheat Sheet): esta lección se queda en lo que ocurre **después** de identificarse. Y la pregunta de
+quién puede hacer qué una vez identificado (la autorización) es la siguiente lección del módulo.
+
+</Callout>
+
+---
+
+## El ticket, resuelto
+
+Volvamos a #812.
+
+**1. El error 500 de producción.** Lucía añadió `owner_id NOT NULL` a una tabla con datos: falla con el código
+23502. La causa no fue el ORM, fue una migración que nadie revisó contra datos reales. La solución es una migración en
+tres pasos (añadir sin `NOT NULL`, rellenar, `SET NOT NULL`), aplicada con `migrate` en cada entorno, junto con el
+cambio de `schema.ts`; los tipos `$inferSelect` e `$inferInsert` se actualizan solos con el esquema. Y nunca se
+editan migraciones ya aplicadas.
+
+**2. "Cerrar sesión" que no cierra.** El diseño del PR era un JWT de 30 días en `localStorage` con `role` dentro:
+legible por cualquier script, imposible de anular antes de `exp`, y el front decidía permisos leyendo una claim.
+La alternativa más sólida para esta aplicación web es una sesión de servidor: identificador opaco en una cookie
+`__Host-` con `HttpOnly`, `Secure` y `SameSite=Lax`, fila en la tabla `session` con caducidad, invalidada al cerrar
+sesión. Si tuvieras que usar JWT (otra API, otro servicio), de vida corta, con algoritmo fijado en el servidor y
+verificando `exp` y `aud`.
+
+**3. El login con GitHub.** Redirección con `state`, consentimiento en GitHub, retorno con `code`, canje en el
+servidor (con PKCE cuando el cliente no puede guardar un secreto) y, de ahí, tu propia sesión. No hace falta
+reinventarlo: Better Auth ya está configurado así en este repositorio.
+
+---
+
+## Práctica
+
+Los cuatro ejercicios son la continuación del ticket. Ni Drizzle, ni Postgres, ni el navegador están en el
+sandbox del curso, así que cada uno modela el mecanismo con código propio y lo declara en su enunciado; las
+comprobaciones de verdad (Drizzle contra PGlite, cookies en Chromium, jose) las hice yo al escribir la lección.
+
+Primero, lo que el ORM infiere del esquema, en tipos:
+
+<Ejercicio id="orm-tipos-de-insercion" />
+
+Después, el libro de obras: un ejecutor de migraciones con historial, hashes y todo o nada.
+
+<Ejercicio id="orm-aplicar-migraciones" />
+
+Pasamos a la portería. La cookie de sesión, atributo a atributo y con las reglas que el navegador impone:
+
+<Ejercicio id="auth-serializar-cookie" />
+
+Y el JWT: firmar y, sobre todo, verificar bien.
+
+<Ejercicio id="auth-verificar-jwt" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ya sabes por qué el esquema del ORM es la única fuente de verdad y de dónde salen sus tipos de lectura y de
+inserción, por qué un bucle de consultas es un problema N+1, por qué `sql.raw` es la puerta de salida de la
+parametrización y por qué una migración aplicada no se edita (ni se aplica a medias). Sabes qué hace cada atributo de
+una cookie de sesión y has visto cómo reacciona un navegador real, en qué se diferencia una sesión de servidor de un
+JWT, cuál es la lista de comprobaciones de un JWT y qué protegen `state` y PKCE en un inicio de sesión con GitHub.
+
+Pero hay una pregunta que todo esto deja abierta: ya sabes **quién** llama. Falta decidir **qué puede hacer**, y dónde
+se comprueba para que nunca se olvide. De eso trata la siguiente lección del módulo: la autorización y la capa de acceso
+a datos.

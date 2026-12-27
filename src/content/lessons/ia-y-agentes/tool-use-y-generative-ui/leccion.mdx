@@ -1,0 +1,376 @@
+## El asistente que dice que lo hizo
+
+Tu equipo mantiene DevBoard, un tablero de tareas en Next.js. Esta semana alguien añadió un chat con un asistente de IA, y el jueves llega este ticket:
+
+> **#912 — "El asistente miente y además se ve feo".** Le escribí «mueve la 7 a Hecho» y respondió «Hecho, la tarea 7 está en la columna Hecho». Sigue en «En curso». Luego pregunté «¿qué tengo pendiente?» y me soltó un bloque de JSON en medio del chat, en vez de las tarjetas que usamos en el tablero.
+
+Abres el código y ves lo que esperabas: el servidor manda el mensaje del usuario al modelo y pinta en el navegador el texto que vuelve. El modelo **solo produce texto**. Cuando escribió «Hecho, la tarea 7…» no movió nada: generó una frase plausible. Y el JSON del segundo síntoma es otro intento de "hacer cosas" con texto: alguien le pidió al modelo que respondiera con datos y los pegó tal cual.
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Cómo puede un modelo que solo escribe texto "hacer" algo en tu aplicación?
+2. ¿Qué mensajes viajan, en qué orden y con qué reglas de formato?
+3. ¿Qué pasa cuando la herramienta falla o el modelo manda argumentos inválidos?
+4. ¿Cómo conviertes una herramienta usada en una tarjeta de React mientras la respuesta todavía está llegando?
+
+---
+
+## El modelo pide, tu código ejecuta
+
+La documentación de Claude lo resume como un **contrato** entre tu aplicación y el modelo: tú especificas qué operaciones existen y qué forma tienen sus entradas; Claude decide cuándo y cómo llamarlas. Y añade la frase que lo cambia todo: el modelo nunca ejecuta nada por su cuenta. Emite una petición estructurada, tu código (o, en las herramientas de servidor como la búsqueda web, los servidores de Anthropic) ejecuta la operación y el resultado vuelve a la conversación.
+
+Para esta lección usarás una sola imagen: **la ventanilla**.
+
+- El modelo es alguien que **rellena una solicitud** y la deja en el mostrador: «quiero ejecutar `move_task` con `id: 7`». La solicitud lleva un **número de turno** (`id`).
+- Tu código es la **ventanilla**: lee la solicitud, hace el trámite en la trastienda (tu base de datos, tus APIs) y devuelve un **recibo con el mismo número de turno** (`tool_use_id`).
+- El modelo nunca entra en la trastienda. Solo ve el esquema de lo que ofreces y los recibos que le devuelves.
+
+La imagen tiene un límite honesto: una ventanilla humana puede negarse o pedir aclaraciones; la tuya hace lo que programes, y por eso cada trámite se diseña con cuidado. Más adelante, la misma imagen servirá para pintar el recibo con una plantilla distinta según el tipo de trámite: eso será *generative UI*.
+
+### Por qué esto y no «pídele JSON»
+
+Una alternativa muy tentadora es pedirle al modelo que conteste con un JSON dentro del texto y extraerlo con una expresión regular. Funciona hasta que el modelo añade una frase antes del JSON. La propia documentación de Claude da el criterio contrario: si estás escribiendo una expresión regular para extraer una decisión de la salida del modelo, esa decisión debería haber sido una llamada a una herramienta. La estructura va en el esquema, no en el análisis del texto.
+
+### Definir una herramienta
+
+Una herramienta tuya (de cliente) se declara en el parámetro `tools` de la petición con tres campos principales:
+
+```json
+{
+  "name": "get_tasks",
+  "description": "Devuelve las tareas del tablero filtradas por columna. Úsala cuando el usuario pregunte qué tiene pendiente o en curso. No modifica nada. Devuelve id, título y columna de cada tarea.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "column": { "type": "string", "enum": ["todo", "doing", "done"] }
+    },
+    "required": ["column"]
+  }
+}
+```
+
+El `name` debe cumplir la expresión `^[a-zA-Z0-9_-]{1,128}$`. La `description` es, según la documentación, **el factor más importante** del rendimiento de una herramienta: debe explicar qué hace, cuándo usarla y cuándo no, qué significa cada parámetro y qué limitaciones tiene. El `input_schema` es JSON Schema. Otras recomendaciones de la misma guía: agrupar operaciones relacionadas en pocas herramientas con un parámetro `action`, usar prefijos si hay muchas (`github_list_prs`) y devolver solo la información que el modelo necesita (identificadores estables, no estructuras internas enormes).
+
+Observa que ningún campo contiene código: solo el nombre, la descripción y la forma de la entrada. Tu función `moveTask` queda en tu servidor.
+
+<Pregunta id="ai-tool-use-quien-ejecuta" />
+
+---
+
+## El ciclo: tool_use y tool_result
+
+Las herramientas de cliente exigen que tu aplicación conduzca un bucle. La documentación lo describe así (los números son suyos):
+
+1. Envías una petición con `tools` y el mensaje del usuario.
+2. Claude responde con `stop_reason: "tool_use"` y uno o más bloques `tool_use`.
+3. Ejecutas cada herramienta y formateas las salidas como bloques `tool_result`.
+4. Envías una petición nueva con los mensajes anteriores, la respuesta del asistente y un mensaje `user` con los `tool_result`.
+5. Repites mientras `stop_reason` sea `"tool_use"`.
+
+El bucle termina con cualquier otro motivo: `end_turn` (respuesta final), `max_tokens`, `stop_sequence` o `refusal`. Cada uno es una salida que tu aplicación debe tratar, no solo el caso feliz.
+
+Un bloque `tool_use` trae `id`, `name` e `input` (un objeto que sigue tu `input_schema`). Tu respuesta es un bloque `tool_result` con `tool_use_id` (el `id` al que contesta), `content` (un string o una lista de bloques) y, opcionalmente, `is_error`. En código, con el SDK de Anthropic para TypeScript:
+
+```ts
+const messages: Anthropic.MessageParam[] = [
+  { role: "user", content: "¿Qué tengo en curso?" },
+];
+
+for (let paso = 0; paso < 8; paso++) {
+  const respuesta = await client.messages.create({
+    model: MODELO, // un id de la lista de modelos de la documentación
+    max_tokens: 1024,
+    tools,
+    messages,
+  });
+  if (respuesta.stop_reason !== "tool_use") return respuesta;
+
+  messages.push({ role: "assistant", content: respuesta.content });
+  const resultados = [];
+  for (const bloque of respuesta.content) {
+    if (bloque.type !== "tool_use") continue;
+    resultados.push(await ejecutar(bloque)); // devuelve un bloque tool_result
+  }
+  messages.push({ role: "user", content: resultados });
+}
+throw new Error("Demasiados pasos");
+```
+
+Dos detalles de ese código no son decorativos. La respuesta del modelo se añade **sin tocar**: el `content` completo, texto incluido. Y los resultados van en **un único** mensaje `user`. Además, el bucle tiene un tope de pasos: el tutorial oficial usa solo `while stop_reason == "tool_use"`, pero un tope es la primera defensa contra un bucle que no termina, y volverás a ello en la siguiente lección.
+
+<AntesDeSeguir>
+
+El modelo responde con `stop_reason: "tool_use"` y un único bloque `tool_use` con `id: "toolu_01"`. ¿Qué mensajes (en orden) debe contener la siguiente petición y qué lleva el último?
+
+<Respuesta>
+
+Los mismos mensajes anteriores, más **dos**: un mensaje `assistant` con el `content` de la respuesta tal cual (incluido el bloque `tool_use`) y un mensaje `user` cuyo `content` es una lista con un bloque `{ type: "tool_result", tool_use_id: "toolu_01", content: "…" }`. Debes enviar también las mismas `tools`. Sin el mensaje `assistant`, el `tool_result` no tendría a qué responder, y sin el `tool_result` la API rechaza la petición.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ai-tool-use-predecir-ciclo" />
+
+### Las reglas de formato
+
+La guía de la API marca reglas que parecen detalles hasta que producen un error 400:
+
+- El mensaje con los resultados debe **seguir inmediatamente** al mensaje del asistente con los `tool_use`: no puede haber mensajes entre medias.
+- En ese mensaje `user`, los bloques `tool_result` van **primero**; el texto, si lo hay, va después de todos los resultados.
+- Debe haber **un `tool_result` por cada `tool_use`**, aunque la herramienta haya fallado.
+
+Si te equivocas, la API devuelve un error que menciona ids de `tool_use` sin su `tool_result` inmediatamente después. Cuando el error es tuyo, lo normal es que el bug esté en cómo construiste ese mensaje.
+
+<Pregunta id="ai-tool-use-orden-del-mensaje" />
+
+### Varias llamadas en un turno
+
+Claude puede pedir varias herramientas en la misma respuesta (llamadas **paralelas**, activas por defecto). La API no impone cómo las ejecutas: en paralelo con `Promise.all`, en serie o mezcladas. Lo que sí impone es la respuesta: un `tool_result` por llamada, todos juntos en el siguiente mensaje `user`. Las lecturas independientes se pueden paralelizar sin miedo; las escrituras con orden o con estado compartido suelen ir mejor en serie. Si decides no ejecutar una llamada (por ejemplo, porque una anterior de la serie falló), igualmente respondes con un `tool_result` con `is_error: true` y una explicación breve.
+
+Para limitar a una llamada por respuesta, la API tiene `disable_parallel_tool_use: true`, que va **dentro** de `tool_choice` (no es un parámetro de primer nivel).
+
+<Pregunta id="ai-tool-use-llamadas-paralelas" />
+
+### Cuando algo falla
+
+Si tu función lanza una excepción, no la dejes escapar del bucle: la convierte en un `tool_result` con `is_error: true` y un mensaje que sirva. La documentación recomienda mensajes instructivos (qué falló y qué probar) en lugar de «failed». Claude puede reintentar con otros argumentos o contárselo al usuario; por eso tu bucle limita los reintentos. Lo mismo vale para una llamada inválida (falta un parámetro): puedes devolver el error en un `tool_result` y dejar que el modelo la corrija.
+
+<Pregunta id="ai-tool-use-predecir-errores" />
+
+### Elegir qué herramientas puede usar
+
+`tool_choice` controla si el modelo debe llamar a una herramienta. Hay cuatro opciones documentadas: `auto` (el valor por defecto con herramientas), `any` (debe llamar a una, elige cuál), `tool` (debe llamar a la que nombras) y `none`. Con `any` o `tool` la respuesta empieza directamente con el bloque `tool_use`, sin texto previo. La documentación avisa de que algunos modelos recientes responden con un error 400 a `any` y `tool`, y propone alternativas (pedir la herramienta en el mensaje o usar herramientas estrictas); consulta su lista antes de depender de ello.
+
+<Pregunta id="ai-tool-use-tool-choice" />
+
+### Los resultados son datos no confiables
+
+Un último punto que merece una advertencia propia. Un `tool_result` puede traer contenido que tú no controlas: una página web, un email, el título de una tarea que escribió otra persona. La documentación avisa de que ese contenido puede intentar redirigir al modelo (inyección indirecta de instrucciones) y recomienda mantenerlo dentro de bloques `tool_result`, no en el `system` ni en texto del usuario. La seguridad con LLMs tiene su propia lección; por ahora, recuerda que **el recibo que devuelves es un dato, no una orden**.
+
+---
+
+## Probarlo sin un modelo: un servidor falso
+
+No tienes una clave de API en un test, ni deberías: un test debe ser determinista. Lo que sí puedes comprobar es **lo que tu código envía**. Una forma directa es levantar un servidor HTTP local que responde con mensajes guionizados y apunta el SDK a él:
+
+```ts
+import http from "node:http";
+import Anthropic from "@anthropic-ai/sdk";
+
+const peticiones: unknown[] = [];
+const server = http.createServer((req, res) => {
+  let cuerpo = "";
+  req.on("data", (trozo) => (cuerpo += trozo));
+  req.on("end", () => {
+    peticiones.push(JSON.parse(cuerpo));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(respuestasGuionizadas[peticiones.length - 1]));
+  });
+});
+await new Promise<void>((r) => server.listen(0, r));
+
+const client = new Anthropic({
+  apiKey: "clave-de-prueba",
+  baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+  maxRetries: 0,
+});
+```
+
+Al ejecutar el bucle de arriba contra este servidor con dos `tool_use` en la primera respuesta, la segunda petición lleva exactamente `[user, assistant (con los dos tool_use), user (con dos tool_result)]`. Con un servidor SSE también puedes comprobar el streaming: el SDK recibe `content_block_delta` con `partial_json` y los acumula; en `finalMessage()` el `input` ya es un objeto y `stop_reason` es `tool_use`.
+
+<Callout type="nota">
+
+Este servidor falso comprueba la forma de lo que envías, no las reglas del servidor real. El error 400 por un `tool_result` mal colocado es del servicio de verdad y no lo simula. Por eso sigues necesitando leer las reglas de la documentación y probar contra la API real en integración.
+
+</Callout>
+
+### El streaming de una llamada
+
+Cuando pides streaming (`stream: true`), la respuesta llega como eventos del servidor. Un `tool_use` empieza con `content_block_start` (con `input: {}`), sigue con varios `content_block_delta` de tipo `input_json_delta` cuyo `partial_json` son **trozos de texto JSON** y acaba con `content_block_stop`. La documentación recomienda acumular los trozos y parsear el JSON al recibir `content_block_stop`, o usar los ayudantes del SDK, que además dan acceso a la entrada parcial a medida que llega. La entrada final del bloque es siempre un objeto. También indica un detalle de seguridad práctica: ejecuta las herramientas solo cuando el `stop_reason` sea `tool_use`, nunca con una entrada a medias.
+
+---
+
+## El mismo ciclo con el AI SDK
+
+El AI SDK (el paquete `ai`) ya implementa ese bucle por ti. Una herramienta se define con `tool()`: una descripción, un `inputSchema` (Zod u otro) y, opcionalmente, un `execute`. Las herramientas con `execute` se ejecutan solas cuando el modelo las llama. Para probarlo sin red, el SDK trae modelos simulados en `ai/test` (en la versión instalada, `MockLanguageModelV4`):
+
+```ts
+import { generateText, tool, isStepCount } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
+import { z } from "zod";
+
+const getWeather = tool({
+  description: "Tiempo actual en una ciudad",
+  inputSchema: z.object({ city: z.string() }),
+  execute: async ({ city }) => ({ city, temp: 21 }),
+});
+
+const result = await generateText({
+  model, // un MockLanguageModelV4 con dos respuestas guionizadas
+  tools: { getWeather },
+  prompt: "¿Qué tiempo hace en Madrid?",
+  stopWhen: isStepCount(5),
+});
+```
+
+Con ese modelo (la primera respuesta pide `getWeather` y la segunda contesta con texto), el resultado fue `result.steps.length === 2`, `finishReason: "stop"` y el texto final. Mirando lo que recibió el modelo simulado en la **segunda** llamada, el historial era `user`, `assistant` (texto más `tool-call`) y un mensaje de rol `tool` con un `tool-result` cuyo `output` era `{ type: "json", value: { city: "Madrid", temp: 21 } }`. Es la misma conversación en el formato del SDK.
+
+<AntesDeSeguir>
+
+Sigue el ejemplo, pero **sin** la línea `stopWhen: isStepCount(5)`. ¿Qué devuelve `result.text`, cuántos pasos hay y se ejecutó `execute`?
+
+<Respuesta>
+
+`execute` **sí** se ejecuta, pero el SDK se detiene tras el primer paso: en `generateText` y `streamText` el límite por defecto es `isStepCount(1)`. Resultado observado con el modelo simulado: `steps.length` es 1, `finishReason` es `"tool-calls"` y `text` es `""`. La respuesta con texto nunca se pidió. Para el ciclo hay que indicar `stopWhen`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ai-tool-use-un-solo-paso" />
+
+El SDK también convierte los fallos en parte de la conversación. Con el modelo simulado, tres casos terminaron igual: la herramienta lanzó una excepción, el modelo envió `{ n: "no" }` donde se esperaba un número, o pidió una herramienta que no existe. En los tres, el paso contiene un `tool-error` y la siguiente llamada al modelo recibe un resultado de error (`output.type: "error-text"`) en lugar de un fallo de `generateText`. En el segundo caso la función `execute` ni siquiera se llegó a ejecutar: el `inputSchema` valida antes.
+
+<Pregunta id="ai-tool-use-ai-sdk-entrada-invalida" />
+
+<Callout type="cuidado">
+
+Los nombres del AI SDK cambian entre versiones mayores. Esta lección usa los de `ai` 7.x, que son los de su documentación vigente a fecha 2026-12-24 (`isStepCount`, `toUIMessageStream`, `instructions`). El paquete sigue exportando `stepCountIs`, pero para código nuevo la documentación usa `isStepCount`. Antes de copiar un ejemplo de un tutorial, comprueba su versión.
+
+</Callout>
+
+---
+
+## Generative UI: del recibo a la tarjeta
+
+Ahora el segundo síntoma del ticket. La definición de la guía del AI SDK es corta: *generative UI* es conectar el resultado de una llamada a una herramienta con un componente de React. El flujo: das al modelo un historial y herramientas, el modelo decide llamar a una, la herramienta se ejecuta y devuelve datos, y esos datos se pasan a un componente que los pinta. En la imagen de la ventanilla: el mismo trámite, impreso con la plantilla que corresponde.
+
+La clave está en la forma de los mensajes de interfaz. En el AI SDK un mensaje no es un string, sino una lista de **partes** (`message.parts`). Las partes de texto tienen `type: "text"`. Las herramientas definidas por ti tienen `type: "tool-<nombre>"` (por ejemplo `tool-getTasks`) y un campo `state`. Los estados documentados son `input-streaming`, `input-available`, `output-available` y `output-error` (a los que se suman los de aprobación, que verás en la siguiente lección). Pintar es un `switch` sobre el tipo de parte y luego sobre el estado.
+
+Esta es la secuencia real que se observó leyendo un flujo generado con un modelo simulado que enviaba la entrada `{"city":"Madrid"}` en dos trozos:
+
+- La parte aparece con `state: "input-streaming"` y sin `input`.
+- Siguen actualizaciones del mismo estado con `input: {}` y después con `input: { city: "Madrid" }` (a medida que se parsea el JSON parcial).
+- Llega `input-available`: la entrada está completa y validada.
+- La herramienta se ejecuta y la parte pasa a `output-available`, con `output`.
+- Si la herramienta falla: `output-error` con `errorText`.
+
+<AntesDeSeguir>
+
+Un componente recibe la parte `tool-getWeather` y solo escribió el caso `output-available`. ¿Qué ve el usuario durante los segundos en que la herramienta se está ejecutando y qué ve si falla?
+
+<Respuesta>
+
+Nada en ambos casos, porque tu `switch` no tiene ramas para `input-streaming`, `input-available` ni `output-error` y devuelve `null`. Cada estado necesita decisión: un indicador de carga mientras llega la entrada o se ejecuta la herramienta y un mensaje de error si falla (con `role="alert"` para que los lectores de pantalla lo anuncien). Un `default` que devuelve `null` es aceptable solo si es una decisión consciente.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ai-tool-use-error-en-la-ui" />
+
+<Pregunta id="ai-generative-ui-input-parcial" />
+
+### Un registro de componentes
+
+Para que añadir una herramienta no obligue a tocar un `switch` gigante, se puede usar un **registro**: un objeto que asocia cada nombre de herramienta con sus componentes. Un tipo simplificado de la parte y el registro:
+
+```tsx
+type ToolPartData = {
+  type: `tool-${string}`;
+  toolCallId: string;
+  state: "input-streaming" | "input-available" | "output-available" | "output-error";
+  input?: unknown;
+  output?: unknown;
+  errorText?: string;
+};
+
+const registro = {
+  getTasks: {
+    Pending: ({ input }: { input?: { column?: string } }) => (
+      <p>Buscando {input?.column ?? "tareas"}…</p>
+    ),
+    Done: ({ output }: { output: { tasks: { id: number; title: string }[] } }) => (
+      <ul>
+        {output.tasks.map((t) => (
+          <li key={t.id}>{t.title}</li>
+        ))}
+      </ul>
+    ),
+  },
+};
+
+function ToolPart({ part }: { part: ToolPartData }) {
+  const nombre = part.type.slice("tool-".length);
+  const entrada = registro[nombre as keyof typeof registro];
+  if (!entrada) return <p>Herramienta no disponible: {nombre}</p>;
+  switch (part.state) {
+    case "input-streaming":
+    case "input-available":
+      return <entrada.Pending input={part.input as never} />;
+    case "output-available":
+      return <entrada.Done output={part.output as never} />;
+    case "output-error":
+      return <p role="alert">Error: {part.errorText}</p>;
+  }
+}
+```
+
+(En un proyecto real el SDK tipa la parte a partir de tus herramientas y no necesitas los `as never`.) Cuatro decisiones de ese código importan:
+
+- **El registro es una lista cerrada.** Si el modelo pide una herramienta que no está, la interfaz muestra un aviso, no ejecuta ni renderiza algo arbitrario.
+- **`Pending` tolera que `input` no exista.** Durante `input-streaming` es parcial o ausente.
+- **Los componentes reciben datos, no HTML.** Un resultado de herramienta se pinta con JSX (que escapa el texto), nunca con `dangerouslySetInnerHTML` sobre una cadena que pudo escribir el modelo o un tercero.
+- **Cada parte lleva su identidad.** Al pintar la lista de partes, la `key` más estable es el `toolCallId` (React la usa para saber qué componente es cuál al actualizar; es la misma regla de las listas de siempre).
+
+<Pregunta id="ai-generative-ui-predecir-registro" />
+
+### El flujo del servidor al componente
+
+En el servidor, `streamText` produce el flujo y `toUIMessageStream({ stream: result.stream })` lo convierte en los chunks de interfaz (`tool-input-start`, `tool-input-delta`, `tool-input-available`, `tool-output-available`, `tool-output-error`, `text-delta`…). En el cliente, `useChat` los va aplicando para mantener la lista de `parts`; fuera de React, `readUIMessageStream` hace lo mismo y es lo que se usó para observar la secuencia anterior. Cada chunk produce una lista de partes **nueva** (sin mutar la anterior), que React puede comparar y repintar solo lo que cambió. Eso es lo que implementarás en el último ejercicio.
+
+<Profundiza titulo="Herramientas que se ejecutan en el cliente">
+
+Si una herramienta no tiene `execute` en el servidor, el bucle del SDK se detiene al llamarla (la causa de parada es `tool-without-execute`, comprobado con el modelo simulado) y la parte queda en `input-available`. El cliente puede entonces ejecutar la función (por ejemplo, leer la geolocalización del navegador) y devolver el resultado con `addToolOutput`; esto es lo que la documentación de `useChat` llama herramientas del lado del cliente. Dos advertencias de esa documentación: no esperes (`await`) la llamada a `addToolOutput` dentro de `onToolCall`, para evitar bloqueos, y comprueba `toolCall.dynamic` primero, porque las herramientas dinámicas (por ejemplo las de un servidor MCP) no tienen tipos conocidos en compilación y llegan como partes `dynamic-tool`.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #912.
+
+1. **¿Cómo "hace" algo el modelo?** No lo hace: pide. La función `move_task` vive en tu servidor; el modelo solo conoce su esquema. Antes de que existiera la herramienta, el «Hecho, la tarea 7…» era texto plausible sin efecto. Con la herramienta, el servidor mueve la tarea y devuelve el recibo; el modelo redacta su respuesta a partir de él.
+2. **¿Qué mensajes viajan?** `user` → `assistant` con `tool_use` → `user` con `tool_result` (un resultado por cada llamada, los resultados primero, `tool_use_id` igual al `id`) → `assistant` final con `end_turn`.
+3. **¿Y si falla?** Un `tool_result` con `is_error: true` y un mensaje útil; con el AI SDK, un `tool-error` que vuelve al modelo y una parte `output-error` en la interfaz. Los argumentos inválidos no llegan a ejecutarse si hay `inputSchema`.
+4. **¿Cómo pasa de JSON a tarjetas?** El JSON del segundo síntoma era el resultado de la herramienta pintado como texto. Con un registro `getTasks` → `<TaskList />` y una rama por estado, el usuario ve «Buscando tareas…» mientras llega y las tarjetas cuando termina; si falla, un aviso accesible.
+
+---
+
+## Práctica
+
+Empieza por el corazón: el bucle de mensajes que acabas de ver, con un modelo simulado y herramientas propias (sin red, sin SDK).
+
+<Ejercicio id="ai-tool-use-bucle-de-mensajes" />
+
+Después, los tipos de los bloques de la conversación. Con ellos el compilador impide construir un `tool_result` sin `tool_use_id` o mezclar roles.
+
+<Ejercicio id="ai-tool-use-tipos-de-bloques" />
+
+Ahora el ticket #912, parte visual: un registro de componentes que pinta cada parte según su estado.
+
+<Ejercicio id="ai-generative-ui-registro-de-componentes" />
+
+Y para cerrar, el reductor que va construyendo esas partes a medida que llegan los chunks del flujo.
+
+<Ejercicio id="ai-generative-ui-reductor-de-stream" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves una herramienta como un trámite en una ventanilla: el modelo deja una solicitud con un número de turno, tu código la ejecuta en la trastienda y devuelve un recibo con el mismo número. Sabes escribir el bucle (`stop_reason`, `tool_use`, `tool_result`), respetar las reglas de formato, devolver errores con `is_error` y comprobar todo ello con un servidor falso y modelos simulados. Del lado de la interfaz, sabes que un mensaje es una lista de partes con estados, que `input` es parcial mientras se genera y que un registro de componentes con una rama por estado convierte JSON en tarjetas sin que la página se rompa.
+
+Queda un hueco incómodo: este bucle termina cuando el modelo deja de pedir herramientas, y eso no está garantizado. Un asistente con herramientas que **encadena** muchas llamadas, que puede equivocarse, repetirse o gastar sin freno, y que algún día pedirá borrar algo, necesita límites y un humano que firme ciertas acciones. Es el siguiente paso: **agentes y aprobaciones humanas**.

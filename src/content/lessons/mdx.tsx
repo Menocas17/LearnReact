@@ -109,6 +109,32 @@ import MedirYEvitarRenders from "./performance/medir-y-evitar-renders/leccion.md
 import CoreWebVitalsYRecursos from "./performance/core-web-vitals-y-recursos/leccion.mdx";
 import BundleYVirtualizacion from "./performance/bundle-y-virtualizacion/leccion.mdx";
 import TablasComplejasYResponsividad from "./performance/tablas-complejas-y-responsividad/leccion.mdx";
+import AppRouterYServerClient from "./nextjs/app-router-y-server-client/leccion.mdx";
+import SerializacionYDatosEnElServidor from "./nextjs/serializacion-y-datos-en-el-servidor/leccion.mdx";
+import StreamingYServerActions from "./nextjs/streaming-y-server-actions/leccion.mdx";
+import CacheYPrerender from "./nextjs/cache-y-prerender/leccion.mdx";
+import RouteHandlersYProxy from "./nextjs/route-handlers-y-proxy/leccion.mdx";
+import MetadataSeoYOptimizaciones from "./nextjs/metadata-seo-y-optimizaciones/leccion.mdx";
+import ErroresYDeploy from "./nextjs/errores-y-deploy/leccion.mdx";
+import ApisYBasesDeDatosRelacionales from "./backend-esencial/apis-y-bases-de-datos-relacionales/leccion.mdx";
+import OrmsYAutenticacion from "./backend-esencial/orms-y-autenticacion/leccion.mdx";
+import AutorizacionYSeguridadWeb from "./backend-esencial/autorizacion-y-seguridad-web/leccion.mdx";
+import BaasYServidoresLigerosConHono from "./backend-esencial/baas-y-servidores-ligeros-con-hono/leccion.mdx";
+import ReactRouterFrameworkYTanstackStart from "./otros-frameworks/react-router-framework-y-tanstack-start/leccion.mdx";
+import SpaConViteYElegirFramework from "./otros-frameworks/spa-con-vite-y-elegir-framework/leccion.mdx";
+import ReactNativeConExpo from "./otros-frameworks/react-native-con-expo/leccion.mdx";
+import ArquitecturaYMonorepos from "./ingenieria-profesional/arquitectura-y-monorepos/leccion.mdx";
+import CicdYObservabilidad from "./ingenieria-profesional/cicd-y-observabilidad/leccion.mdx";
+import I18nYFeatureFlags from "./ingenieria-profesional/i18n-y-feature-flags/leccion.mdx";
+import CodeReviewYEntrevistasTecnicas from "./ingenieria-profesional/code-review-y-entrevistas-tecnicas/leccion.mdx";
+import LlmsYLlamarlosDesdeElServidor from "./ia-y-agentes/llms-y-llamarlos-desde-el-servidor/leccion.mdx";
+import StreamingEnLaUiYStructuredOutputs from "./ia-y-agentes/streaming-en-la-ui-y-structured-outputs/leccion.mdx";
+import ToolUseYGenerativeUi from "./ia-y-agentes/tool-use-y-generative-ui/leccion.mdx";
+import AgentesYAprobacionesHumanas from "./ia-y-agentes/agentes-y-aprobaciones-humanas/leccion.mdx";
+import RagYMcp from "./ia-y-agentes/rag-y-mcp/leccion.mdx";
+import SeguridadConLlmsYEvals from "./ia-y-agentes/seguridad-con-llms-y-evals/leccion.mdx";
+import ClaudeAgentSdkYProgramarConAgentes from "./ia-y-agentes/claude-agent-sdk-y-programar-con-agentes/leccion.mdx";
+import ProductoProduccionYDefensa from "./capstone/producto-produccion-y-defensa/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -212,6 +238,32 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "performance/core-web-vitals-y-recursos": () => <CoreWebVitalsYRecursos />,
   "performance/bundle-y-virtualizacion": () => <BundleYVirtualizacion />,
   "performance/tablas-complejas-y-responsividad": () => <TablasComplejasYResponsividad />,
+  "nextjs/app-router-y-server-client": () => <AppRouterYServerClient />,
+  "nextjs/serializacion-y-datos-en-el-servidor": () => <SerializacionYDatosEnElServidor />,
+  "nextjs/streaming-y-server-actions": () => <StreamingYServerActions />,
+  "nextjs/cache-y-prerender": () => <CacheYPrerender />,
+  "nextjs/route-handlers-y-proxy": () => <RouteHandlersYProxy />,
+  "nextjs/metadata-seo-y-optimizaciones": () => <MetadataSeoYOptimizaciones />,
+  "nextjs/errores-y-deploy": () => <ErroresYDeploy />,
+  "backend-esencial/apis-y-bases-de-datos-relacionales": () => <ApisYBasesDeDatosRelacionales />,
+  "backend-esencial/orms-y-autenticacion": () => <OrmsYAutenticacion />,
+  "backend-esencial/autorizacion-y-seguridad-web": () => <AutorizacionYSeguridadWeb />,
+  "backend-esencial/baas-y-servidores-ligeros-con-hono": () => <BaasYServidoresLigerosConHono />,
+  "otros-frameworks/react-router-framework-y-tanstack-start": () => <ReactRouterFrameworkYTanstackStart />,
+  "otros-frameworks/spa-con-vite-y-elegir-framework": () => <SpaConViteYElegirFramework />,
+  "otros-frameworks/react-native-con-expo": () => <ReactNativeConExpo />,
+  "ingenieria-profesional/arquitectura-y-monorepos": () => <ArquitecturaYMonorepos />,
+  "ingenieria-profesional/cicd-y-observabilidad": () => <CicdYObservabilidad />,
+  "ingenieria-profesional/i18n-y-feature-flags": () => <I18nYFeatureFlags />,
+  "ingenieria-profesional/code-review-y-entrevistas-tecnicas": () => <CodeReviewYEntrevistasTecnicas />,
+  "ia-y-agentes/llms-y-llamarlos-desde-el-servidor": () => <LlmsYLlamarlosDesdeElServidor />,
+  "ia-y-agentes/streaming-en-la-ui-y-structured-outputs": () => <StreamingEnLaUiYStructuredOutputs />,
+  "ia-y-agentes/tool-use-y-generative-ui": () => <ToolUseYGenerativeUi />,
+  "ia-y-agentes/agentes-y-aprobaciones-humanas": () => <AgentesYAprobacionesHumanas />,
+  "ia-y-agentes/rag-y-mcp": () => <RagYMcp />,
+  "ia-y-agentes/seguridad-con-llms-y-evals": () => <SeguridadConLlmsYEvals />,
+  "ia-y-agentes/claude-agent-sdk-y-programar-con-agentes": () => <ClaudeAgentSdkYProgramarConAgentes />,
+  "capstone/producto-produccion-y-defensa": () => <ProductoProduccionYDefensa />,
   "web-y-herramientas/http-y-el-navegador": () => <HttpYElNavegador />,
   "web-y-herramientas/devtools-y-terminal": () => <DevtoolsYTerminal />,
   "web-y-herramientas/git-y-github": () => <GitYGithub />,

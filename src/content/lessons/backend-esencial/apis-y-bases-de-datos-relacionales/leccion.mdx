@@ -1,0 +1,530 @@
+## Un ticket con tres síntomas
+
+DevBoard, tu tablero de proyectos, ya tiene usuarios reales y un equipo pequeño que lo usa a diario. Llega
+un ticket marcado como "intermitente":
+
+> **#731 — "Proyectos duplicados, errores que no lo parecen y una lista lenta".** Con conexión móvil, a veces
+> aparecen dos proyectos con el mismo nombre. Al borrar un proyecto que ya no existe, el panel dice
+> "Proyecto borrado" aunque el servidor devolvió un error. Y la pantalla de tareas tarda cada vez más.
+
+Abres el código. El formulario de "Nuevo proyecto" hace esto:
+
+```ts
+async function crearProyecto(datos: { nombre: string; prioridad: number }) {
+  const res = await fetch("/api/proyectos", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(datos),
+  });
+  const cuerpo = await res.json();
+  if (cuerpo.error) throw new Error(cuerpo.error);
+  return cuerpo;
+}
+```
+
+Y el handler del servidor responde siempre con `Response.json(...)`, es decir, con un `200`, también cuando
+algo falla. Para listar las tareas de un proyecto, la consulta es `SELECT * FROM tarea WHERE proyecto_id = $1`,
+sobre una tabla que ya tiene decenas de miles de filas.
+
+Tres síntomas, y todos tienen que ver con una frontera que cruzas cada vez que tu aplicación necesita
+datos: la que separa a quien pide (el navegador, otro servicio) de quien guarda (la base de datos). Las
+preguntas del ticket son:
+
+1. ¿Por qué un reintento duplica un `POST` y no duplicaría un `PUT` ni un `DELETE`?
+2. ¿Por qué devolver siempre `200` es un error de diseño, y qué código corresponde a cada fallo?
+3. ¿Por qué la lista tarda más cada semana, y cómo compruebas, en vez de creerlo, que un índice la arregla?
+
+---
+
+## Dos mostradores en una oficina
+
+Para el resto de la lección usarás un modelo mental. Imagina una **oficina de archivo**.
+
+**La API es la ventanilla.** Quien llega entrega un formulario con un formato conocido (una *petición*:
+método, ruta y cuerpo) y recibe una respuesta con un sello visible: el código de estado. La ventanilla es la
+única entrada; nadie de fuera entra al archivo. Por eso es allí donde se comprueba que el formulario esté
+bien relleno.
+
+**Postgres es el archivo de detrás.** Las fichas se guardan en cajones (las *tablas*), cada ficha lleva un
+número único, y unas fichas citan a otras por su número (las *relaciones*). El archivero es estricto: se
+niega a guardar una ficha incompleta, a repetir un número o a citar una ficha que no existe, **aunque la
+ventanilla se equivoque**. Y para encontrar rápido una ficha entre miles, el archivo mantiene listados
+ordenados al estilo del índice alfabético de un libro (los *índices*).
+
+La metáfora tiene límites, y conviene saberlos desde ya: una ventanilla real atiende a una persona cada vez,
+mientras que tu servidor atiende miles de peticiones a la vez; y un archivo físico no puede dejar de ser
+coherente por sí solo, mientras que una base de datos aplica sus reglas en cada escritura. Úsala para
+ordenar ideas, no para predecir el rendimiento.
+
+### Un poco de historia (solo lo comprobable)
+
+El estilo de API que ves en casi todas partes se apoya en la idea de **REST**, descrita por Roy Fielding en
+su tesis doctoral del año 2000. En la práctica, la mayoría de las APIs que se llaman "REST" son simplemente
+APIs HTTP organizadas por recursos; no hace falta cumplir toda la tesis para aprovechar lo útil: nombres
+claros, métodos con significado y códigos de estado que dicen la verdad.
+
+Del lado de los datos, el **modelo relacional** lo propuso E. F. Codd en 1970 en el artículo "A Relational Model
+of Data for Large Shared Data Banks": los datos como relaciones (tablas) y consultas declarativas, donde
+dices *qué* quieres y el sistema decide *cómo* encontrarlo. Esa última idea es la clave de la segunda mitad
+de la lección. PostgreSQL desciende del proyecto POSTGRES de la Universidad de California en Berkeley y
+es una base de datos relacional de código abierto.
+
+---
+
+## Primera parte: la ventanilla
+
+### Recursos: sustantivos, no acciones
+
+Una API orientada a recursos expone **cosas**, con una URL cada una, y deja que el método HTTP exprese la
+acción:
+
+| Quieres… | Petición | Observación |
+|---|---|---|
+| Listar proyectos | `GET /proyectos` | Colección |
+| Ver uno | `GET /proyectos/7` | Un elemento de la colección |
+| Crear uno | `POST /proyectos` | El servidor decide el id |
+| Reemplazarlo entero | `PUT /proyectos/7` | Se envía el recurso completo |
+| Cambiarlo en parte | `PATCH /proyectos/7` | Solo los campos que cambian |
+| Borrarlo | `DELETE /proyectos/7` | |
+
+Compara con `POST /crearProyecto` o `GET /borrarProyecto?id=7`: la acción va dentro de la URL, y nada de la
+infraestructura (cachés, proxies, rastreadores) sabe que el segundo cambia datos. Por eso un `GET` **nunca**
+debe modificar nada.
+
+En un Route Handler de Next.js, cada método HTTP es una función exportada con ese nombre dentro de
+`route.ts` (por ejemplo `export async function POST(request: Request)`), y recibe y devuelve las APIs web
+estándar `Request` y `Response` (consulta `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/route.md`).
+Lo que sigue vale tanto allí como en cualquier otro servidor.
+
+### Los métodos tienen propiedades, y las propiedades importan
+
+Un método es **seguro** si no pretende cambiar nada (`GET`), y **idempotente** si repetir la misma petición
+produce el mismo efecto en el servidor que hacerla una vez. Según MDN:
+
+| Método | ¿Seguro? | ¿Idempotente? |
+|---|---|---|
+| `GET` | Sí | Sí |
+| `PUT` | No | Sí |
+| `DELETE` | No | Sí |
+| `POST` | No | No |
+| `PATCH` | No | No garantizado |
+
+Fíjate en lo que **no** dice idempotente: no promete que la respuesta sea la misma. MDN lo ilustra con
+`DELETE`: la primera llamada devuelve un éxito y las siguientes, un `404`; el *estado* del servidor es el
+mismo después de la primera. Y `PATCH` queda sin garantía porque depende de lo que haga la modificación: MDN
+da el ejemplo de un recurso con un contador que se incrementa solo.
+
+<AntesDeSeguir>
+
+Un cliente envía `POST /proyectos` con `{ "nombre": "web" }`. La respuesta se pierde por un corte de red y el
+cliente reintenta el mismo `POST`. ¿Qué crees que pasa en el servidor, y cómo lo evitarías?
+
+<Respuesta>
+
+El `POST` no es idempotente, así que el servidor no tiene motivo para suponer que el segundo es una
+repetición del primero: crea otro proyecto. Es el síntoma de duplicados del ticket. Hay dos salidas. Una:
+que el cliente genere el id y use `PUT /proyectos/<id>`, que sí es idempotente. Otra: una **clave de
+idempotencia**: el cliente genera un identificador único por operación y lo envía en una cabecera; el
+servidor recuerda el resultado de la primera vez y lo devuelve en los reintentos. Stripe lo documenta así
+para su API (cabecera `Idempotency-Key`: allí todas las peticiones `POST` la aceptan, y en `GET` y `DELETE`
+no tiene efecto porque ya son idempotentes por definición). Y siempre queda la defensa del archivo: una restricción `UNIQUE` sobre el
+nombre convierte el duplicado en un error en lugar de en dos filas, como verás en la segunda parte.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="api-reintento-metodos" />
+
+### Códigos de estado: la ventanilla dice la verdad
+
+El código de estado es el sello de la respuesta, y lo leen otros programas además de tu interfaz: el propio
+`fetch` (`res.ok` es verdadero solo para 200–299), las cachés, los reintentos automáticos, los paneles de
+monitorización. Este es el vocabulario que necesitas para una API de recursos:
+
+| Código | Úsalo para… | Detalle que importa |
+|---|---|---|
+| `200 OK` | Lectura o actualización correcta | Con cuerpo |
+| `201 Created` | Se creó un recurso | Debe poder localizarse por la URL de la petición o por la cabecera `Location` |
+| `204 No Content` | Éxito sin cuerpo (típico en `DELETE`) | No lleva cuerpo |
+| `400 Bad Request` | Petición malformada: JSON roto, id con formato inválido | Repetirla igual fallará igual |
+| `401 Unauthorized` | Faltan credenciales válidas | Va con `WWW-Authenticate` |
+| `403 Forbidden` | Credenciales válidas, pero sin permiso | |
+| `404 Not Found` | El recurso no existe | |
+| `405 Method Not Allowed` | El método no se admite en esa ruta | Debe incluir la cabecera `Allow` |
+| `409 Conflict` | Choca con el estado actual (p. ej., nombre ya usado) | |
+| `422 Unprocessable Content` | Sintaxis correcta, pero no se puede procesar (validación) | |
+| `500` | Error del servidor | Nunca es culpa de la petición |
+
+Dos fronteras generan debates. La de `401` y `403` está documentada: un `403` significa que el servidor sabe
+quién eres y no puedes hacerlo; MDN añade que un servidor puede responder `404` en su lugar para no revelar
+que el recurso existe. La de `400` y `422` es de **convención de equipo**: ambos se usan para entradas
+inválidas. En esta lección (y en el ejercicio) usamos `400` para lo que ni siquiera se puede interpretar
+(cuerpo que no es un objeto, id con formato imposible) y `422` para un cuerpo bien formado cuyos valores no
+cumplen las reglas, que es la lectura de MDN para `422`. Lo importante es elegir una y documentarla.
+
+<Pregunta id="api-401-vs-403" />
+
+Ahora el segundo síntoma del ticket. Con `Response.json({ error })` y `200`, el cliente ve éxito: el
+`if (cuerpo.error)` que escribiste a mano es un parche para que la capa de transporte no haga su trabajo. Veamos
+qué hace `fetch` de verdad con los errores.
+
+<AntesDeSeguir>
+
+Un servidor responde `404` con el cuerpo `{ "error": "no_encontrado" }`. En el cliente, `await fetch(url)`,
+¿se rechaza la promesa? ¿Qué vale `res.ok`?
+
+<Respuesta>
+
+La promesa **se cumple**: `fetch` solo se rechaza ante un fallo de red (no hay conexión, DNS, CORS…). Un `404` o un
+`500` son respuestas completas y correctas desde el punto de vista del transporte. `res.ok` vale `false`
+porque el estado no está en el rango 200–299. Por eso el código idiomático es `if (!res.ok) throw ...` justo
+después del `await fetch`. Y por eso un `200` con `{ error }` es peor que un error mal manejado: `res.ok` es
+`true`, así que ni tu código, ni el monitor, ni la caché se enteran.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="api-fetch-404-no-rechaza" />
+
+<Pregunta id="api-response-201-204" />
+
+<Callout type="clave">
+
+El estado HTTP es parte del contrato de la API, no un adorno. Un `201` con `Location` dice dónde está lo
+creado; un `204` dice que no hay nada más que leer; un `4xx` dice que el cliente puede corregir algo y un
+`5xx` que no puede. Devolver siempre `200` obliga a cada cliente a inventar su propio protocolo de errores.
+
+</Callout>
+
+### Validación: nada entra sin pasar por la ventanilla
+
+Cualquiera puede llamar a tu API sin pasar por tu formulario (`curl`, otro script, una pestaña del navegador),
+así que **las comprobaciones del cliente son comodidad y las del servidor son la regla**. Todo lo que llega
+(cuerpo, parámetros de la URL, cabeceras) es de tipo desconocido hasta que lo compruebas.
+
+Con Zod 4, que ya usas en el proyecto, un esquema describe la forma y `safeParse` devuelve un resultado sin
+lanzar excepciones:
+
+```ts
+import { z } from "zod";
+
+const NuevoProyecto = z.object({
+  nombre: z.string().trim().min(1).max(50),
+  prioridad: z.number().int().min(1).max(5),
+});
+
+export async function POST(request: Request) {
+  let cuerpo: unknown;
+  try {
+    cuerpo = await request.json();
+  } catch {
+    return Response.json({ error: "json_invalido" }, { status: 400 });
+  }
+  const resultado = NuevoProyecto.safeParse(cuerpo);
+  if (!resultado.success) {
+    return Response.json(
+      { error: "validacion", campos: z.flattenError(resultado.error).fieldErrors },
+      { status: 422 },
+    );
+  }
+  // ...guardar y responder 201 con Location
+}
+```
+
+Con `{ nombre: "", prioridad: 9 }`, `z.flattenError(error).fieldErrors` devuelve un objeto con un array de
+mensajes por campo (`nombre` y `prioridad`), listo para pintarlo junto a cada input. Y hay una trampa
+concreta con los parámetros de la URL, que siempre son texto:
+
+<Pregunta id="api-query-params-strings" />
+
+<Pregunta id="api-zod-strings" />
+
+<Callout type="cuidado">
+
+`z.coerce.number()` usa `Number()`, así que convierte `""` y `null` en `0` (comprobado). Si `0` no es un valor
+válido para tu campo, mantén un `.min(1)` o rechaza antes el parámetro vacío.
+
+</Callout>
+
+Fíjate también en que el error de la lección es de **dos capas**: un error de formato (`400`) se detecta antes
+que un error de reglas (`422`), y un error de unicidad (`409`) solo puede conocerse mirando el estado
+actual. La ventanilla puede decidir los dos primeros sola; el tercero lo decide el archivo.
+
+---
+
+## Segunda parte: el archivo
+
+### Tablas, tipos y restricciones: el archivero estricto
+
+Una tabla es un conjunto de filas con las mismas columnas y tipos. Lo valioso no son los tipos: son las
+**restricciones**, reglas que la base de datos aplica en cada escritura, venga de donde venga. Este es el
+esquema de DevBoard, escrito en SQL y ejecutado en Postgres real (PGlite, la versión de Postgres compilada a
+WebAssembly que también usa el proyecto):
+
+```sql
+CREATE TABLE proyecto (
+  id        integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre    text NOT NULL UNIQUE,
+  prioridad integer NOT NULL CHECK (prioridad BETWEEN 1 AND 5)
+);
+
+CREATE TABLE tarea (
+  id          integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  proyecto_id integer NOT NULL REFERENCES proyecto (id) ON DELETE CASCADE,
+  titulo      text NOT NULL,
+  hecha       boolean NOT NULL DEFAULT false
+);
+```
+
+Cada restricción es una promesa. `PRIMARY KEY` identifica cada fila (único y no nulo), `NOT NULL` exige un
+valor, `UNIQUE` impide repetidos, `CHECK` impone una condición y `REFERENCES` (clave foránea) obliga a que
+`proyecto_id` apunte a un proyecto que exista. Al romperlas, Postgres rechaza la escritura con un código
+concreto; en las pruebas de esta lección se vio:
+
+| Intento | Código | Restricción |
+|---|---|---|
+| `INSERT` con `prioridad = 9` | `23514` | `CHECK` |
+| `INSERT` de un nombre repetido | `23505` | `UNIQUE` |
+| `INSERT` de una tarea con `proyecto_id = 99` | `23503` | clave foránea |
+
+Con esa tabla de errores en la mano, el síntoma del ticket de los duplicados tiene su segunda defensa: el
+`UNIQUE` sobre `nombre` convierte el segundo `POST` reintentado en un `23505`, que el servidor traduce a un
+`409` limpio en vez de a un proyecto duplicado.
+
+### Relaciones: uno a muchos y muchos a muchos
+
+Un proyecto tiene muchas tareas (**uno a muchos**): la clave foránea vive en el lado "muchos", `tarea.proyecto_id`.
+Una tarea puede tener muchas etiquetas y una etiqueta estar en muchas tareas (**muchos a muchos**): no cabe en una
+columna, así que hace falta una **tabla intermedia** con dos claves foráneas y una clave primaria compuesta:
+
+```sql
+CREATE TABLE etiqueta (
+  id     integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL UNIQUE
+);
+
+CREATE TABLE tarea_etiqueta (
+  tarea_id    integer NOT NULL REFERENCES tarea (id) ON DELETE CASCADE,
+  etiqueta_id integer NOT NULL REFERENCES etiqueta (id) ON DELETE CASCADE,
+  PRIMARY KEY (tarea_id, etiqueta_id)
+);
+```
+
+La clave primaria compuesta impide asociar dos veces la misma etiqueta a la misma tarea.
+
+Qué pasa al borrar un proyecto lo decide la acción de la clave foránea. Según la documentación de Postgres:
+`NO ACTION` (la de por defecto) rechaza el borrado si hay filas que lo referencian, `RESTRICT` lo rechaza sin
+permitir aplazar la comprobación, `CASCADE` borra también las filas que lo referencian y `SET NULL` las deja con
+NULL en esa columna.
+
+<Pregunta id="sql-clave-foranea-delete" />
+
+### SQL básico: pedir qué, no cómo
+
+SQL es declarativo: describes el resultado y el planificador elige cómo obtenerlo. Con los datos de DevBoard
+(tres proyectos: `web` con dos tareas, `api` con una y `docs` sin ninguna), estas son las operaciones que
+usarás cada día. `RETURNING` devuelve las filas afectadas sin otra consulta:
+
+```sql
+INSERT INTO proyecto (nombre, prioridad)
+VALUES ('web', 3), ('api', 5), ('docs', 1)
+RETURNING id, nombre;
+-- id 1 web, id 2 api, id 3 docs
+
+UPDATE tarea SET hecha = true WHERE id = 2 RETURNING id, hecha;
+-- id 2, hecha true
+```
+
+Un `JOIN` combina tablas por la clave. Aquí, cada tarea con el nombre de su proyecto:
+
+```sql
+SELECT p.nombre, t.titulo
+FROM proyecto p
+JOIN tarea t ON t.proyecto_id = p.id
+ORDER BY p.nombre, t.titulo;
+-- api  endpoint
+-- web  login
+-- web  maquetar
+```
+
+Un `JOIN` normal (`INNER`) descarta lo que no tiene pareja: `docs` no aparece. Si quieres todos los proyectos
+aunque no tengan tareas, usa `LEFT JOIN`, y fíjate en qué cuentas:
+
+```sql
+SELECT p.nombre, count(t.id) AS pendientes
+FROM proyecto p
+LEFT JOIN tarea t ON t.proyecto_id = p.id AND NOT t.hecha
+GROUP BY p.nombre
+ORDER BY p.nombre;
+-- api  1
+-- docs 0
+-- web  1
+```
+
+<AntesDeSeguir>
+
+En esa consulta, ¿qué cambiaría si escribieras `count(*)` en lugar de `count(t.id)`?
+
+<Respuesta>
+
+`docs` pasaría a mostrar `1` en vez de `0`. El `LEFT JOIN` fabrica para `docs` una fila con las columnas de
+`tarea` a NULL, y `count(*)` cuenta filas, mientras que `count(t.id)` solo cuenta los valores no nulos de `id`.
+Es una de las trampas más repetidas de SQL.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="sql-left-join-count" />
+
+Y la regla de oro con NULL: es "desconocido", no un valor. Ninguna comparación con `=` lo encuentra:
+
+<Pregunta id="sql-null-igualdad" />
+
+### Nunca construyas SQL con texto del usuario
+
+Hay un último peligro entre la ventanilla y el archivo: el valor que llega del formulario no debe convertirse en
+parte de la sentencia. Si lo concatenas, quien controla el texto puede cerrar tu cadena y añadir sentencias
+propias (inyección SQL). La defensa es separar la sentencia de los valores con **parámetros**:
+
+```ts
+// MAL: el texto del usuario pasa a ser SQL
+await db.query("SELECT * FROM proyecto WHERE nombre = '" + nombre + "'");
+
+// BIEN: la sentencia y el valor viajan por separado
+await db.query("SELECT * FROM proyecto WHERE nombre = $1", [nombre]);
+```
+
+Con los ORMs de la siguiente lección esto viene resuelto en la mayoría de las consultas, pero saber qué ocurre
+debajo te protege cuando escribas SQL a mano.
+
+<Pregunta id="sql-parametros-inyeccion" />
+
+### Índices: el listado ordenado
+
+La tabla `tarea` crece. Para `WHERE proyecto_id = 12`, sin ayuda, Postgres tiene que leer **todas** las filas
+y filtrar (una *lectura secuencial*). Un índice es una estructura ordenada aparte, por defecto un árbol B, que
+permite saltar a las filas que cumplen la condición. La documentación oficial lo compara con el índice de un
+libro: en vez de leer entero, buscas la palabra y vas a sus páginas.
+
+No tienes que adivinar si un índice ayuda: **pregúntale al planificador** con `EXPLAIN`, que muestra el plan
+sin ejecutar la consulta. Esto es lo que imprimió PGlite (Postgres 18) con 20 000 tareas repartidas entre 50
+proyectos, antes y después de crear el índice:
+
+```text
+EXPLAIN SELECT * FROM tarea WHERE proyecto_id = 12;
+
+Seq Scan on tarea  (cost=0.00..378.00 rows=400 width=20)
+  Filter: (proyecto_id = 12)
+
+CREATE INDEX tarea_proyecto_id_idx ON tarea (proyecto_id);
+ANALYZE tarea;
+
+Bitmap Heap Scan on tarea  (cost=7.39..140.39 rows=400 width=20)
+  Recheck Cond: (proyecto_id = 12)
+  ->  Bitmap Index Scan on tarea_proyecto_id_idx  (cost=0.00..7.29 rows=400 width=0)
+        Index Cond: (proyecto_id = 12)
+```
+
+Cómo leerlo, según la documentación: `Seq Scan` lee toda la tabla y aplica el `Filter` fila a fila;
+`Bitmap Index Scan` usa el índice para anotar qué filas cumplen y `Bitmap Heap Scan` las lee de la tabla (es el
+término medio cuando la condición no es tan selectiva como para un `Index Scan` directo). Los números de
+`cost` son **unidades arbitrarias del planificador** (históricamente, accesos a página de disco), no
+milisegundos: sirven para comparar planes de la misma consulta, no para medir tiempo. Si quieres tiempo real,
+`EXPLAIN ANALYZE` **ejecuta de verdad la consulta**; si la sentencia modifica datos, envuélvela en una
+transacción que termines con `ROLLBACK` (en una prueba, un `EXPLAIN ANALYZE DELETE` sí borró la fila).
+
+<AntesDeSeguir>
+
+La tabla tiene 20 000 filas y un índice sobre `titulo`. ¿Usará ese índice la consulta
+`WHERE lower(titulo) = 't5'`?
+
+<Respuesta>
+
+No. El índice ordena los valores de `titulo`, no los de `lower(titulo)`, así que la condición no coincide con
+lo indexado y el plan es una lectura secuencial. Hace falta un índice **sobre la expresión**:
+`CREATE INDEX ON articulo (lower(titulo))`. Lo comprobamos con PGlite: `Seq Scan` antes, `Index Scan` después.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="sql-indice-expresion-explain" />
+
+Sobre los índices, cuatro reglas que no se ven en el plan:
+
+- **Las claves primarias y las restricciones `UNIQUE` ya crean su índice.** La clave foránea **no**: Postgres no
+  indexa por sí solo la columna que referencia. En la prueba, `tarea` solo tenía el índice de su clave primaria
+  hasta que creamos `tarea_proyecto_id_idx`. Esa columna se consulta constantemente (todas las tareas de un
+  proyecto) y se recorre al borrar el proyecto padre, así que suele convenir indexarla.
+- **Un índice cuesta.** La documentación avisa de que, tras crearlo, el sistema debe mantenerlo sincronizado con
+  la tabla, lo que añade trabajo a cada `INSERT`, `UPDATE` y `DELETE`. Crea los que tus consultas usan y
+  elimina los que no.
+- **El planificador decide con estadísticas.** Se refrescan con `ANALYZE`. En tablas diminutas el
+  planificador prefiere casi siempre la lectura secuencial aunque haya índice (la documentación lo dice: en una
+  tabla de una sola página obtendrás casi siempre un `Seq Scan`; lo comprobamos con una tabla de 5 filas).
+  No dejes que un `EXPLAIN` de la base de pruebas te convenza de nada sobre la de producción.
+- **En un índice de varias columnas, el orden importa.** La documentación indica que es más eficiente cuando hay
+  condiciones sobre las columnas de la izquierda. En el ejercicio lo modelarás con la regla del prefijo.
+
+---
+
+## El ticket, resuelto
+
+Volvamos a #731 con respuestas.
+
+**1. Los duplicados.** Eran el resultado de reintentar un `POST`, que no es idempotente. Se arregla en dos capas:
+el cliente envía una clave de idempotencia (o genera el id y usa `PUT`) y la base de datos tiene un `UNIQUE`
+sobre `nombre`, que convierte el duplicado en un `23505` y el servidor lo contesta con un `409`.
+
+**2. El "Proyecto borrado" falso.** El servidor devolvía `200` con `{ error }` y el cliente confiaba en el
+código. Con códigos honestos, `DELETE` devuelve `204` si existía y `404` si no, y `fetch` expone el error en
+`res.ok`. Repetir el `DELETE` no rompe nada: es idempotente (el estado final es el mismo), aunque la respuesta
+cambie. La validación en el servidor responde `400`, `422` o `409` según el fallo.
+
+**3. La lista lenta.** `WHERE proyecto_id = $1` leía toda la tabla (`Seq Scan`). Se ejecutó `EXPLAIN`, se creó
+`CREATE INDEX tarea_proyecto_id_idx ON tarea (proyecto_id)` y el plan pasó a usar el índice. Importante: no afirmamos
+cuánto más rápido va (el entorno de esta lección no mide tiempos reales del servidor): afirmamos lo que el
+planificador hace, que es lo que sí hemos comprobado.
+
+---
+
+## Práctica
+
+Los cuatro ejercicios son la continuación del ticket. Los de SQL modelan en JavaScript el comportamiento que
+acabas de ver (el sandbox del curso no ejecuta Postgres), y el de la API modela la lógica de decisión de un
+route handler sin red ni Zod; los ejecutas contra tests, no contra una base de datos.
+
+Primero la ventanilla completa: recursos, validación y los estados correctos.
+
+<Ejercicio id="api-proyectos-http" />
+
+Ahora el contrato de la respuesta, en tipos: que el compilador impida leer `data` sin comprobar `ok`.
+
+<Ejercicio id="api-resultado-tipado" />
+
+Pasamos al archivo. Primero, cómo se elige un índice según las columnas filtradas.
+
+<Ejercicio id="postgres-elegir-indice" />
+
+Y por último, las claves foráneas y el `LEFT JOIN`, tal como los viste en Postgres.
+
+<Ejercicio id="postgres-claves-foraneas" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ya sabes por qué un `POST` reintentado duplica y un `PUT` o un `DELETE` no, por qué el código de estado es parte del
+contrato (y por qué un `200` con `{ error }` miente a todo el que lee), dónde se valida (siempre en el
+servidor) y cómo convertir lo que llega de la red en datos de confianza. Sabes que Postgres impone sus propias
+reglas con restricciones, que las claves foráneas y sus acciones deciden qué pasa al borrar, que `LEFT JOIN`
+y `count(*)` esconden una trampa, que se parametriza en vez de concatenar y que un índice se comprueba con
+`EXPLAIN`, no con intuición.
+
+Hay un hueco evidente: escribir SQL a mano y mapear filas a objetos es repetitivo y fácil de equivocar. En la
+siguiente lección verás cómo un ORM (Drizzle, Prisma) convierte este esquema en tipos de TypeScript y en
+migraciones, y cómo la autenticación (sesiones, cookies, JWT y OAuth) responde a la pregunta que esta API
+todavía no se hace: *¿quién llama?*

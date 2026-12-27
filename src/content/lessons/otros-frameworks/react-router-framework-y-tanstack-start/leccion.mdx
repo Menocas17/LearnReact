@@ -1,0 +1,429 @@
+## Un catálogo que llega vacío
+
+Un martes aparece este ticket, con dos capturas adjuntas:
+
+> **#2031 — "El catálogo no se ve bien al compartirlo y tarda en pintarse".** Si pego el enlace
+> de `/productos/7` en el chat del equipo, la vista previa sale sin título ni descripción. Y al
+> abrir la ficha desde el móvil veo un "Cargando…" antes del producto. Producto dice que no
+> quiere migrar a Next.js: ¿podemos conseguirlo con el router que ya usamos, o con TanStack?
+
+El catálogo es una SPA con Vite. Lo que descarga el navegador al pedir `/productos/7` es un
+`index.html` casi vacío, con un `<div id="root">` y un script. El título, el precio y la imagen
+solo existen cuando ese script se ha ejecutado, ha pedido los datos y ha vuelto a pintar. Quien
+no ejecuta JavaScript (o no espera) ve una página en blanco.
+
+La solución pasa por **renderizar en el servidor**, y las dos opciones que propone el ticket
+parten de bases distintas: React Router tiene un modo framework (la herencia de Remix) y
+TanStack Start crece encima de TanStack Router. Estas son las preguntas que tendrás que saber
+contestar al final:
+
+1. ¿Qué añade el **modo framework** a un React Router que ya conoces?
+2. ¿Dónde se ejecuta cada `loader` y cada `action`, y qué llega de verdad al navegador?
+3. ¿Qué cambia en **TanStack Start**: qué es un loader isomórfico y qué es una *server function*?
+4. ¿Qué decisión de seguridad es distinta entre los dos?
+
+---
+
+## Un poco de historia, sin leyendas
+
+React Router empezó siendo solo un enrutador de cliente y fue incorporando datos: en la lección
+de [loaders, actions y rutas protegidas](/modulos/routing/loaders-actions-y-rutas-protegidas)
+viste el **modo datos** (`createBrowserRouter`, `loader`, `action`). Lo que cuenta la
+documentación oficial sobre el siguiente paso es esto: React Router v7 es «la siguiente versión
+mayor de Remix después de la v2», y migrar de Remix v2 consiste sobre todo en actualizar
+dependencias: las APIs compartidas que se reexportaban desde paquetes por entorno
+(`@remix-run/node`, `@remix-run/react`…) pasaron a `react-router`, el plugin de Vite pasó de
+`remix()` a `reactRouter()` y la configuración vive en `react-router.config.ts`.
+
+A fecha de esta revisión la documentación vigente es la de **React Router 8**, que es la que
+instalamos para comprobar esta lección (8.5.5). La guía de actualización dice que v8 exige
+`node@22.22+` y `react@19.2.7+`/`react-dom@19.2.7+`, y que el modo framework pide además Vite 7
+o superior. Si trabajas con una v7, la guía recomienda adoptar los *future flags* antes de saltar.
+
+**TanStack Start** tiene otra genealogía: es «un framework React full-stack impulsado por
+TanStack Router», y según su documentación depende al 100 % de ese enrutador para las rutas. La
+documentación vigente lo declara estable, se construye con Vite (o Rsbuild) y ofrece SSR de
+documento completo, carga progresiva y funciones de servidor con tipos. Los React Server
+Components aparecen como una característica experimental. En esta lección usamos
+`@tanstack/react-start` 1.170.3 con `@tanstack/react-router` 1.172.1.
+
+Fíjate en que ninguno de los dos pretende ser Next.js con otro nombre: son decisiones de
+diseño distintas sobre **dónde corre cada trozo de código**. Esa es la pregunta central de la
+lección.
+
+### La sala y la cocina
+
+Una imagen para todo lo que sigue: tu aplicación es un restaurante con una **sala** (el
+navegador) y una **cocina** (el servidor), separadas por una **ventanilla**. Por la ventanilla
+pasan comandas y platos: **datos serializados**, nunca cocineros. La cocina tiene la despensa
+(la base de datos, las variables de entorno, las claves). Lo importante de cada framework es
+*qué puertas dan a la cocina*:
+
+- En React Router, la cocina tiene **una puerta por ruta**: el `loader` y el `action` de
+  cada ruta, que el compilador **retira de la sala**.
+- En TanStack Start, el `loader` de una ruta **se sienta en la sala y en la cocina** (hace
+  de las dos cosas según el momento), y las puertas de la cocina son **funciones de servidor**
+  que declaras aparte.
+
+Volveremos a esa imagen en cada sección.
+
+---
+
+## React Router, modo framework
+
+El modo framework es el modo datos con un **plugin de Vite** encima. La documentación lo
+resume como la suma de tipos seguros por ruta, división de código, y estrategias de
+renderizado SPA, SSR y estático. No es un router distinto: sigues escribiendo `loader`,
+`action`, `Form` y `useFetcher` como ya conoces, pero cambia **dónde declaras las rutas** y
+**dónde se ejecuta cada cosa**.
+
+Un proyecto mínimo (el que construimos para comprobar esta lección) tiene esta forma:
+
+```ts
+// app/routes.ts
+import { type RouteConfig, index, route } from "@react-router/dev/routes";
+
+export default [
+  index("routes/home.tsx"),
+  route("productos/:id", "routes/producto.tsx"),
+] satisfies RouteConfig;
+```
+
+```ts
+// react-router.config.ts
+import type { Config } from "@react-router/dev/config";
+
+export default { ssr: true } satisfies Config;
+```
+
+```tsx
+// app/routes/producto.tsx — un módulo de ruta
+import { Form } from "react-router";
+import type { Route } from "./+types/producto";
+
+export async function loader({ params }: Route.LoaderArgs) {
+  return { id: params.id, nombre: "Producto " + params.id };
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  const formData = await request.formData();
+  return { guardado: String(formData.get("titulo")) };
+}
+
+export default function Producto({ loaderData, actionData }: Route.ComponentProps) {
+  return (
+    <div>
+      <h1>{loaderData.nombre}</h1>
+      <Form method="post">
+        <input name="titulo" />
+        <button>Guardar</button>
+      </Form>
+      {actionData ? <p>{actionData.guardado}</p> : null}
+    </div>
+  );
+}
+```
+
+Un **módulo de ruta** es un archivo que exporta, por nombre, lo que esa ruta necesita:
+`loader`, `action`, `default` (el componente) y otras. Los tipos `Route.*` vienen del módulo
+`./+types/producto` que **genera** React Router a partir de tu propio código (`react-router
+typegen`): `loaderData` es exactamente lo que devuelve tu `loader`. Con TypeScript 5.9.3
+comprobamos que `loaderData.largo` es un `number` si el loader devuelve `largo: 21`, que
+`loaderData.noExiste` da `TS2339` y que `actionData` es `undefined` hasta que hay un envío.
+
+<Pregunta id="fw-rr-que-anade-framework" />
+
+### El loader vive en la cocina
+
+Aquí está el cambio más importante respecto al modo datos. En modo framework, `loader` y
+`action` se ejecutan **solo en el servidor**, y la documentación añade que se **eliminan de los
+bundles del cliente**, así que puedes usar APIs de servidor sin que lleguen al navegador. Lo
+comprobamos compilando: una cadena literal del loader aparecía en `build/server/index.js` y en
+ningún archivo de `build/client`.
+
+¿Cómo recibe entonces datos la navegación en el navegador, sin recargar la página? Con una
+petición. La documentación dice que, con renderizado en servidor, el loader se usa en la carga
+inicial **y** en las navegaciones, y que estas llaman a la ruta mediante un `fetch`
+automático. En el servidor de pruebas, al hacer clic en el enlace a `/productos/7`, Chromium
+hizo una sola petición: `GET /productos/7.data`. La respuesta (con el formato propio de React
+Router) lleva los datos serializados; el HTML no se vuelve a generar.
+
+<AntesDeSeguir>
+
+Con la ruta del ejemplo anterior y `ssr: true`, ¿qué peticiones hace el navegador cuando el
+usuario envía el `<Form method="post">` con JavaScript ya cargado?
+
+<Respuesta>
+
+Dos: `POST /productos/7.data` (ejecuta el `action`) y, cuando este termina,
+`GET /productos/7.data` para volver a ejecutar el `loader`. Es la **revalidación** de la que
+hablaba la lección de loaders y actions: tras una action, los loaders de la página se vuelven a
+pedir. El `<p>` con el `actionData` aparece sin recargar el documento. Las dos peticiones y el
+resultado las observamos con react-router 8.5.5 y Chromium.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fw-rr-loader-donde-corre" />
+
+<Pregunta id="fw-rr-action-revalidacion" />
+
+<Callout type="clave">
+
+En React Router (modo framework) el `loader` y el `action` son **solo de servidor**: no
+están en el bundle del cliente y la navegación los invoca con `fetch` a `.data`. Lo que cruza la
+ventanilla son **resultados serializados**, no código.
+
+</Callout>
+
+<Pregunta id="fw-rr-bundle-cliente" />
+
+### Lo que cruza la ventanilla
+
+Los resultados no tienen por qué ser JSON puro. La documentación indica que, además de
+primitivos, un loader puede devolver promesas, `Map`, `Set` y `Date`. En nuestra prueba, un
+`Date` y un `Map` devueltos por el loader seguían siendo `Date` y `Map` en el componente, tanto
+en la carga del documento como tras una navegación. Es una diferencia con un `fetch` que parsee
+JSON a mano, donde un `Date` se convierte en texto:
+
+```js
+JSON.stringify({ d: new Date(0) }); // '{"d":"1970-01-01T00:00:00.000Z"}'
+```
+
+<Profundiza titulo="El action recibe un Request estándar: y todo lo que llega es texto o null">
+
+El `action` recibe `{ request }`, un `Request` de la plataforma web. `request.formData()` devuelve
+un `FormData` cuyos valores son `string` (o archivos). Si falta un campo, `get` devuelve `null`
+(MDN), y `String(null)` es `"null"`. Esa fue la trampa de la primera pregunta de predicción y
+es la causa de un bug real: guardar el texto «null» en la base de datos. Valida cada campo y
+devuelve los errores como datos en vez de confiar en el formulario.
+
+</Profundiza>
+
+<Pregunta id="fw-rr-action-formdata" />
+
+### Cuando quieres que corra en el navegador: clientLoader
+
+A veces el dato no existe en el servidor (viene de un `localStorage`, de una API externa con
+CORS abierto…). Para eso hay un `clientLoader`, que solo corre en el navegador. Las reglas de
+la documentación son estas:
+
+- Un `clientLoader` **sin** `loader` carga todo en el cliente. Mientras corre, se pinta el
+  `HydrateFallback` de la ruta.
+- Con **los dos**, el `loader` se usa en el servidor para el SSR (o el prerender) y el
+  `clientLoader` en las navegaciones siguientes. El `clientLoader` recibe `serverLoader`, una
+  función que pide al servidor lo que devuelve el `loader`, por si quieres combinar ambos.
+- Por defecto, el `clientLoader` no corre en la hidratación; `clientLoader.hydrate = true`
+  fuerza que corra antes de pintar.
+
+El primer ejercicio modela esa tabla de decisiones. Antes, el otro eje de configuración.
+
+### Cómo se produce el HTML: ssr, prerender y SPA
+
+El HTML de cada URL se decide en `react-router.config.ts`:
+
+- `ssr: true` (el valor por defecto, que comprobamos con un build sin configuración): las URLs se
+  renderizan en servidor en cada petición.
+- `prerender`: una función que devuelve una lista de URLs. El `react-router build` las
+  renderiza una vez y escribe el HTML y los datos. En nuestro build aparecieron
+  `Prerender (html): /productos/7 -> build/client/productos/7/index.html` y
+  `Prerender (data): /productos/7 -> build/client/productos/7.data`. Las URLs que no están en la
+  lista siguen renderizándose en servidor.
+- `ssr: false`: modo SPA. No hay servidor en tiempo de ejecución para ejecutar loaders y
+  actions, así que el build **falla** si una ruta que no es la raíz exporta `loader` o `action`;
+  se usan `clientLoader` y `clientAction`. El build genera `build/client/index.html`.
+
+<Pregunta id="fw-rr-prerender" />
+
+<Pregunta id="fw-rr-spa-sin-loader" />
+
+### Lo que sigue siendo cierto: cada loader se defiende solo
+
+Todo lo que viste en la lección de [loaders, actions y rutas protegidas](/modulos/routing/loaders-actions-y-rutas-protegidas)
+sigue valiendo. En particular, la documentación del modo framework lo recuerda: los loaders
+coincidentes se ejecutan en paralelo y se pueden pedir de forma independiente, así que un
+loader de un layout **no puede proteger** a los de sus hijos. Lo comprobamos con un layout
+cuyo loader siempre redirige a `/login`:
+
+- La petición del documento `GET /productos/7` devolvió `302` a `/login`.
+- Pero una petición `.data` que pedía **solo** el loader de la ruta hija devolvió `200` con
+  los datos del producto.
+
+La consecuencia práctica es la de siempre: la comprobación de sesión va en **cada** loader y
+action que toque datos privados (o en un middleware de servidor, que la documentación presenta
+como la herramienta para comprobar a la entrada de la cadena y que no se ejecuta cuando una
+URL no casa con ninguna ruta).
+
+---
+
+## TanStack Start: el loader se sienta en las dos habitaciones
+
+Con el mismo restaurante en la cabeza, miremos el otro framework. Un proyecto mínimo de
+TanStack Start tiene `vite.config.ts` con el plugin `tanstackStart()`, un `src/router.tsx`
+que exporta `getRouter()`, un `src/routes/__root.tsx` con el documento HTML (con
+`<HeadContent />` y `<Scripts />`) y las rutas en `src/routes/`. `src/routeTree.gen.ts` lo
+genera el propio plugin. Esta es la ruta que usamos para comprobar la lección:
+
+```tsx
+// src/routes/index.tsx
+import { createFileRoute } from "@tanstack/react-router";
+import { createServerFn } from "@tanstack/react-start";
+
+export const getInfo = createServerFn({ method: "GET" })
+  .validator((d: { id: string }) => d)
+  .handler(async ({ data }) => ({ id: data.id, n: data.id.length }));
+
+export const Route = createFileRoute("/")({
+  component: Home,
+  loader: async () => {
+    const info = await getInfo({ data: { id: "a1" } });
+    return { info };
+  },
+});
+
+function Home() {
+  const { info } = Route.useLoaderData();
+  return <pre>{JSON.stringify(info)}</pre>;
+}
+```
+
+La diferencia con React Router salta a la vista en la documentación del modelo de ejecución:
+**todo el código de Start es isomórfico por defecto**, también los `loader`. Corren en el
+servidor durante el SSR y **en el cliente** durante la navegación. Lo medimos poniendo
+`typeof window` en el loader: en la carga del documento devolvió `servidor`, y tras hacer clic
+en un `<Link>`, `navegador`, sin recargar la página.
+
+<Pregunta id="fw-ts-loader-isomorfico" />
+
+<Callout type="cuidado">
+
+En TanStack Start, un acceso directo a la base de datos o a una clave dentro de un `loader`
+**no es seguro ni funciona** en las navegaciones: ese código viaja en el bundle del cliente. Los
+secretos van dentro de un `handler` de `createServerFn`, o de un helper marcado como solo de
+servidor, y el `process.env` se lee dentro de ellos, nunca a nivel de módulo, según la guía de
+Start.
+
+</Callout>
+
+### Las puertas de la cocina: createServerFn
+
+Si el loader no es la puerta, ¿cuál es? Una **server function**. Se declara con
+`createServerFn`, un `validator` opcional y un `handler`. La documentación dice que el build
+**sustituye su implementación por resguardos RPC en el bundle del cliente** y que el código real
+del servidor no llega al navegador. Por defecto usa `GET`; para mutaciones se declara
+`{ method: "POST" }`.
+
+Lo comprobamos de extremo a extremo con Chromium: en la navegación, el loader del cliente llamó
+a `getInfo` y el navegador hizo una única petición, `GET /_serverFn/<id>?payload=…` (el payload
+va serializado en la query), mientras que un texto secreto definido junto al `handler` aparecía
+en `dist/server` y no en `dist/client`. En la carga del documento, el servidor llama a la
+función directamente: el navegador no hizo ninguna petición a `/_serverFn/`.
+
+<AntesDeSeguir>
+
+Un componente llama a `useServerFn(guardar)` desde un manejador de clic. `guardar` es una
+`createServerFn({ method: "POST" })`. Cuando termina, ¿qué falta para que el loader de la ruta
+muestre los datos nuevos?
+
+<Respuesta>
+
+Hay que **decirle al router que los datos están viejos**. El ejemplo oficial de «build from
+scratch» llama a `router.invalidate()` en el `then` de la mutación. A diferencia del modo framework
+de React Router, donde la revalidación tras un `action` es automática, aquí la mutación y la
+recarga son dos pasos que escribes tú (o que te da una librería de datos como TanStack Query).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="fw-ts-server-fn-red" />
+
+### Tipos que cruzan la ventanilla
+
+Como la server function se importa como cualquier otra función, el **compilador** puede ver los
+dos lados. El tipo del parámetro del validador es el tipo de `data` en la llamada, y el tipo de
+retorno del handler se infiere. La documentación admite validadores que son una función simple o
+un esquema de una librería como Zod.
+
+<Pregunta id="fw-ts-validator-tipos" />
+
+Y recuerda lo de siempre: los tipos se borran. Lo que llega por la red es entrada no confiable;
+el validador es lo que lo comprueba en ejecución. Además, la documentación de server functions
+recuerda que las peticiones deben ser del mismo origen (con `createCsrfMiddleware()` si
+quieres protección entre sitios) y que cada server function que lea o escriba datos privados
+comprueba la autenticación **dentro del handler** o con middleware: un `beforeLoad` por sí solo
+no es la frontera de los datos.
+
+Los tipos de React Router llegan por otro camino: `typegen` los genera de cada módulo de ruta.
+
+<Pregunta id="fw-rr-tipos-generados" />
+
+---
+
+## Una tabla para comparar (y para dudar)
+
+| | React Router (framework) | TanStack Start |
+|---|---|---|
+| Enrutador | React Router (`app/routes.ts`) | TanStack Router (rutas en archivos) |
+| `loader` corre en | servidor (se retira del bundle del cliente); el cliente lo pide por `.data` | servidor en el SSR y **cliente** al navegar (isomórfico) |
+| Dónde pones lo privado | en `loader` / `action` de la ruta | en `createServerFn` o helpers solo de servidor |
+| Mutaciones | `action` + revalidación automática de loaders | server function `POST` + `router.invalidate()` (o una librería) |
+| Tipos | generados por `typegen` por ruta | inferidos entre validador, handler y llamada |
+| Estrategias de HTML | `ssr`, `prerender` y SPA en `react-router.config.ts` | SSR de documento completo, con carga progresiva |
+
+Esta tabla describe lo que comprobamos con estas versiones; no es una clasificación de calidad.
+Elegir entre ellos (y frente a Next.js o a una SPA) es otro tema del módulo, con criterios propios.
+
+---
+
+## El caso, resuelto
+
+**«La vista previa sale sin título».** Con SSR, el servidor devuelve ya el HTML con el producto
+(lo vimos en el `curl` a `/productos/7`: el `<h1>` estaba en la respuesta). En React Router
+exportas `meta` desde la ruta; en TanStack Start declaras `head` en la ruta y el documento
+raíz renderiza `<HeadContent />`. Si el catálogo cambia poco, `prerender` te da HTML estático;
+si cambia a diario, `ssr: true` y no prerenderizar esa URL.
+
+**«Un Cargando… antes del producto».** Los datos llegan con el documento (SSR) y las
+navegaciones siguientes no vuelven a empezar de cero: en React Router, el router sigue
+mostrando la pantalla anterior mientras pide `.data`; en TanStack Start, el loader
+corre en el navegador al navegar.
+
+**«¿Dónde ponemos la clave de la base de datos?».** En React Router, en el `loader` o `action` de la
+ruta, que no está en el bundle del cliente. En TanStack Start, **nunca** en un `loader`: en una
+`createServerFn`. Y en ambos, la comprobación de sesión en cada punto de entrada de datos privados.
+
+---
+
+## Práctica
+
+Vas a modelar las decisiones que acabas de ver. Son **simplificaciones propias**: `react-router`
+y `@tanstack/react-start` no se importan en el entorno de ejercicios, pero lo que modelas lo
+hemos comprobado compilando y ejecutando las librerías reales.
+
+<Ejercicio id="fw-react-router-cargas-por-fase" />
+
+<Ejercicio id="fw-react-router-renderizado-y-spa" />
+
+<Ejercicio id="fw-tanstack-tipos-server-fn" />
+
+<Ejercicio id="fw-tanstack-resguardo-rpc" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Sabes qué añade el modo framework de React Router al modo datos (rutas en `app/routes.ts`, tipos
+generados, y SSR, prerender o SPA) y que el `loader` y el `action` viven en el servidor, fuera del
+bundle del cliente, y se invocan desde las navegaciones con peticiones `.data`. Sabes elegir entre
+`loader`, `clientLoader` y `clientLoader.hydrate`, qué hace `prerender` con los datos y por qué
+un build con `ssr: false` rechaza un `loader` fuera de la raíz.
+
+Y sabes que TanStack Start parte de otra decisión: los loaders son isomórficos y las puertas de
+la cocina son las server functions, que el build convierte en resguardos RPC. De ahí sale la
+regla de seguridad que más cambia entre los dos: en React Router, lo privado puede vivir en el
+loader; en TanStack Start, nunca.
+
+Queda la pregunta que atraviesa todo el módulo: si ya sabes qué hace cada uno, ¿cuándo te
+basta una SPA con Vite y cuándo te compensa un framework full-stack?

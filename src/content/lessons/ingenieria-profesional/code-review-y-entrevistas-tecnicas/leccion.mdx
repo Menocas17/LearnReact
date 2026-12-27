@@ -1,0 +1,241 @@
+## Un «LGTM» en diez minutos
+
+El martes subes el PR #212, «Rehacer los filtros del listado de pedidos». Es tu trabajo de la semana: en el diff hay 41 archivos, unas 1.400 líneas añadidas y casi 400 eliminadas. Dentro van tres cosas distintas: mover carpetas, cambiar cómo funcionan los filtros y subir una dependencia.
+
+A los diez minutos llegan dos reseñas:
+
+> **Carla:** LGTM 👍
+>
+> **Dani:** No me gusta cómo está hecho. Hazlo con `useReducer`.
+
+Aprobado y con una opinión. Lo mezclas el miércoles. El viernes llega el ticket:
+
+> **#231 — "Los filtros se pierden al cambiar de página en el listado de pedidos."**
+
+Nadie lo vio en la revisión: nadie podía ver nada en un diff tan grande. Y ese mismo viernes tienes tu primera entrevista técnica, con live coding, para otro puesto. Dos situaciones que parecen distintas y tienen un parentesco: en las dos, **alguien lee tu razonamiento sobre código** y decide si se fía.
+
+Esta lección responde cuatro preguntas:
+
+1. ¿Qué debe cumplir un cambio para aprobarlo, y qué no es motivo de bloqueo?
+2. ¿Qué hace que un PR sea revisable, y cómo se escribe y se recibe un comentario útil?
+3. ¿Cómo afrontas un problema de live coding sin ponerte a teclear en silencio?
+4. ¿Cómo se estructura una respuesta de comportamiento o un ejercicio de diseño de frontend?
+
+<Callout type="nota">
+
+**Qué es oficial y qué es criterio propio.** La primera mitad se apoya en guías públicas que se han leído para esta lección: las *Engineering Practices* de Google (la guía de code review, que habla de «CLs», changelists, el equivalente de un PR) y la documentación de GitHub sobre pull requests. La segunda mitad, las entrevistas, **no tiene una guía oficial**: lo que se cuenta es criterio propio de la lección y cada empresa hace las cosas a su manera. Cada vez que sea criterio propio, la lección lo dice.
+
+</Callout>
+
+---
+
+## Por qué importa la revisión
+
+La guía de Google sitúa el propósito de la revisión en una frase: asegurar que **la salud global del código mejora con el tiempo**. No es cazar errores (aunque los caza) ni imponer gustos. Es una puerta con un criterio: ¿este cambio deja el código mejor de como estaba?
+
+GitHub, por su parte, ofrece tres respuestas formales a un PR: **Comment** (feedback general sin aprobar ni bloquear), **Approve** (los cambios están listos para fusionar) y **Request changes** (feedback que el autor debe resolver antes de fusionar). Y los administradores del repositorio pueden exigir aprobaciones antes de permitir fusionar. La herramienta pone el mecanismo; el criterio lo ponen las personas.
+
+## Dos sillas del mismo lado de la mesa
+
+Usarás una sola imagen: **dos personas sentadas del mismo lado de la mesa, mirando el mismo mapa**. No están enfrentadas: señalan el mismo punto y se preguntan si el camino lleva donde quieren. En una revisión, quien revisa y quien escribe miran el código juntos. En una entrevista, quien te entrevista mira cómo recorres el mapa mientras lo recorres en voz alta.
+
+La imagen tiene un límite honesto: en una entrevista hay una asimetría que una revisión entre colegas no tiene, porque la otra persona decide si sigues en el proceso. Aun así, lo que funciona es lo mismo: **hacer visible tu razonamiento**.
+
+---
+
+## Capa 1: el estándar de la revisión
+
+El principio central de la guía de Google tiene dos mitades. La primera: quien revisa debe **favorecer la aprobación** cuando el cambio mejora de forma definitiva la salud del código, aunque no sea perfecto. La segunda: «no existe el código perfecto, solo el código mejor». Lo que se busca es **mejora continua**, y un cambio que mejora el sistema no debe quedarse días o semanas esperando porque no es perfecto.
+
+La misma guía pone un límite al otro lado: nada de esto justifica aprobar un cambio que claramente empeora el código, salvo emergencias.
+
+¿Cómo se separa lo esencial de lo accesorio? Con tres reglas de la guía:
+
+- **Los hechos técnicos y los datos pesan más que las opiniones y las preferencias personales.**
+- **En estilo manda la guía de estilo.** Un punto de estilo que no está en ella es una preferencia personal; se mantiene la coherencia con lo que ya hay.
+- **El diseño casi nunca es solo gusto.** Se pesa por principios, y si el autor demuestra que varias opciones son igual de válidas, el revisor acepta la del autor.
+
+<Pregunta id="review-estandar-aprobar" />
+
+### Qué mirar
+
+La guía enumera lo que debe mirar quien revisa: **diseño** (¿encaja en el sistema?), **funcionalidad** (¿hace lo que quiere el autor y los usuarios lo necesitan? ¿casos límite?), **complejidad** (¿es más difícil de lo necesario? ¿generaliza para necesidades futuras que no existen?), **tests** (¿existen, y fallarían si el código se rompiera?), **nombres**, **comentarios** (que expliquen el porqué, no el qué), **estilo**, **consistencia**, **documentación**, **cada línea** que te toque revisar y el **contexto** del conjunto. Y una última, que se olvida: **reconocer lo bueno**.
+
+Una consecuencia práctica: la guía recomienda, al recibir un cambio, mirar primero la descripción («¿tiene sentido este cambio?»), después la parte principal (lo que más lógica cambia, para detectar pronto un problema de diseño) y por último el resto en un orden razonable; a veces ayuda leer primero los tests.
+
+---
+
+## Capa 2: un PR pequeño es un PR revisable
+
+Volvamos al #212. ¿Qué hubiera podido ver Carla en 41 archivos? La guía de Google dedica una página entera a esto, y razona a favor de los cambios pequeños con motivos concretos: se revisan antes, se revisan con más cuidado, tienen menos probabilidad de traer errores, desperdician menos trabajo si se rechazan, se fusionan con menos conflictos, son más fáciles de pulir y más fáciles de revertir.
+
+¿Qué es «pequeño»? La guía responde: **un cambio autocontenido**. Hace una sola cosa (normalmente una parte de una funcionalidad, no la funcionalidad entera), **incluye sus tests** y el revisor tiene todo lo que necesita para entenderlo en el propio cambio, su descripción, el código existente o cambios que ya revisó. No debe ser tan pequeño que no se entienda: un API nuevo debe llegar con un uso en el mismo cambio. Y da órdenes de magnitud: **unas 100 líneas suele ser un tamaño razonable y unas 1000, demasiado**, siempre a juicio del revisor. También cuenta el número de archivos: 200 líneas en uno pueden estar bien y repartidas en 50 archivos, no.
+
+Sobre qué separar: los **refactors** conviene enviarlos aparte de los cambios de comportamiento o de las correcciones de errores. Los pequeños (renombrar una variable local) pueden ir dentro.
+
+<AntesDeSeguir>
+
+Un PR borra por completo un archivo de 500 líneas y añade 60 líneas nuevas (con sus tests). Según la guía de Google, ¿es un PR grande?
+
+<Respuesta>
+
+No: la guía dice que normalmente se puede contar el borrado de un archivo completo como **una sola línea** de cambio, porque revisarlo cuesta poco. Quedan unas 61 líneas, dentro de lo que la guía llama razonable. Es una regla de pulgar de esa guía, no una ley: el juicio final es de quien revisa.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="review-dividir-pr" />
+
+GitHub llega a conclusiones parecidas en su guía para ayudar a otros a revisar tus cambios: **mantén los PRs pequeños** (separa los cambios grandes en PRs con un solo propósito), **escribe una descripción clara** (el problema, el enfoque y el resultado, y dónde mirar primero), **revisa tu propio PR antes de pedir revisión** (lee el diff, busca cambios accidentales y comprueba que las compilaciones y los tests han pasado), enlaza el trabajo relacionado y usa etiquetas de estado. La guía de Google añade cómo empezar la descripción: **una primera línea corta, en imperativo** («Elimina el RPC FizzBuzz»), seguida de un cuerpo que explique el problema y por qué este enfoque.
+
+<Profundiza titulo="Cómo dividir un cambio sin quedarte bloqueado">
+
+Dividir tiene un coste: mientras esperas la revisión del primer PR, ¿qué haces? La guía de Google da estrategias: apilar cambios (empezar el siguiente sobre el anterior), dividir por archivos (dos conjuntos de archivos que no dependen uno de otro y pueden revisarse en paralelo), dividir horizontalmente (por capas) o verticalmente (por funcionalidad completa pero pequeña). También menciona que un cambio grande puede ser aceptable cuando es un borrado, o cuando lo ha generado una herramienta de refactorización de total confianza y el revisor solo debe comprobarlo.
+
+Lo que sí recomienda es planear la división antes de escribir código, no después: partir un cambio ya escrito cuesta mucho más.
+
+</Profundiza>
+
+---
+
+## Capa 3: comentar y recibir
+
+La guía de Google resume cómo se escribe un buen comentario con unas cuantas reglas:
+
+- **Sé amable**: comenta el código, no a la persona.
+- **Explica el porqué**: la mejor práctica que sigues o cómo mejora la salud del código.
+- **Equilibra la dirección con la autoría**: el responsable de arreglar el cambio es el autor; señalar el problema y dejarle decidir suele enseñar más y mejorar la solución, aunque a veces una sugerencia directa o un trozo de código ayuda más.
+- **Etiqueta la severidad.** Estas son las que propone: `Nit:` (un detalle menor; técnicamente se debería hacer, pero no cambia gran cosa), `Optional:` o `Consider:` (una buena idea, pero no obligatoria) y `FYI:` (no se espera que lo hagas en este cambio, pero puede interesarte). Sin etiquetas, el autor puede interpretar todos los comentarios como obligatorios.
+- **Comenta también lo bueno**, y di por qué te gusta.
+
+<AntesDeSeguir>
+
+Un comentario sin etiqueta dice: «Esto falla con una lista vacía». Otro dice: «Optional: extrae esta función». ¿Cuál debería bloquear la aprobación?
+
+<Respuesta>
+
+El primero: describe un fallo y no lleva etiqueta de que sea opcional. El segundo, por su propia etiqueta, no es obligatorio. La etiqueta existe precisamente para eso: que quien recibe el comentario sepa qué hay que atender antes de fusionar y qué no.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="review-predecir-etiquetas" />
+
+<Pregunta id="review-comentario-util" />
+
+### Cuándo aprobar con comentarios pendientes y cuánto tardar
+
+La guía de Google pide rapidez: **un día laborable es el máximo** para responder a una petición de revisión, y las respuestas individuales deberían llegar rápido. Para no bloquear, permite el **LGTM con comentarios** cuando los comentarios restantes son menores, no hay que atenderlos o confías en que el autor los atenderá, y pide que quien revisa diga cuál es el caso.
+
+<Pregunta id="review-lgtm-con-comentarios" />
+
+### Recibir una revisión
+
+La guía de Google para el autor tiene cuatro ideas: **no te lo tomes como algo personal** (es ayuda para ti y para el código), **arregla el código** (si alguien no entiende algo, lo más probable es que otros tampoco; aclara el código o añade un comentario en el código, no solo una respuesta en la herramienta), **piensa de forma colaborativa** (primero pregúntate si entiendes lo que piden; si discrepas, explica los compromisos en vez de responder «no voy a hacerlo») y **resuelve los conflictos** buscando primero el consenso y, si no sale, escalando. La propia guía sugiere que una conversación cara a cara o por videollamada puede resolver lo que un hilo de comentarios no, y que el resultado se anote en el cambio.
+
+<Pregunta id="review-recibir-no-entiendo" />
+
+<Callout type="clave">
+
+Un buen proceso de revisión no es una puerta de calidad que se atraviesa: es una conversación con un objetivo concreto, la salud del código. PRs pequeños, descripciones claras, comentarios etiquetados y con motivo, y la cabeza fría al recibirlos.
+
+</Callout>
+
+---
+
+## Capa 4: la entrevista, otra conversación sobre código
+
+Aquí cambia el terreno: no hay guía oficial, y todo lo que sigue es **criterio propio**, para contrastar con la empresa concreta. Lo que sí es verificable es que las ideas de la mitad anterior se aplican casi sin cambios: aclarar antes de escribir, explicar el porqué, probar con ejemplos y tratar al que mira como a alguien sentado de tu lado.
+
+### Live coding
+
+Un orden de trabajo que funciona (criterio propio):
+
+1. **Aclara.** Repite el enunciado con tus palabras. Pregunta por los casos límite: entrada vacía, duplicados, orden, tamaño máximo, si puedes modificar la entrada.
+2. **Acuerda un ejemplo** y su resultado esperado.
+3. **Propón primero una idea sencilla** que funcione y su coste; si hace falta, mejórala después.
+4. **Escribe en voz alta**, con nombres claros y en trozos pequeños.
+5. **Prueba tu propio código** con el ejemplo y con un caso límite, a mano o ejecutándolo.
+
+<Pregunta id="entrevista-primer-paso-live-coding" />
+
+El paso 5 es el que más se olvida, y el que más suele marcar la diferencia. Dos trampas que cualquier ejemplo pequeño habría destapado:
+
+<AntesDeSeguir>
+
+¿Qué devuelve `Math.max(...[])`? ¿Y `Math.max(...[1, NaN, 3])`?
+
+<Respuesta>
+
+`-Infinity` y `NaN`. Un máximo de una lista vacía no tiene respuesta natural, y `Math.max` devuelve `-Infinity`; y cualquier `NaN` contamina el resultado. En una entrevista, la pregunta no es «¿lo sabías?», sino «¿lo habrías descubierto al probar un caso vacío?».
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="entrevista-sort-por-defecto" />
+
+<Pregunta id="entrevista-reduce-vacio" />
+
+### Diseño de frontend
+
+En un ejercicio de diseño («diseña un autocompletado», «un listado con scroll infinito»), un esquema posible (criterio propio):
+
+- **Requisitos y límites:** qué datos, cuántos, qué dispositivos, qué accesibilidad (teclado, lectores de pantalla), qué latencia es aceptable.
+- **Piezas:** componentes y su API; dónde vive el estado (local, URL, servidor).
+- **Flujo de datos:** peticiones, cancelación de las que ya no valen, caché, estados de carga y error.
+- **Detalles que pesan:** accesibilidad, rendimiento (sin cifras inventadas: mídelo cuando toque), pruebas.
+- **Compromisos:** di qué ganas y qué pierdes con cada decisión.
+
+<Pregunta id="entrevista-apertura-diseno-frontend" />
+
+### Preguntas de comportamiento
+
+Preguntas como «cuéntame un desacuerdo técnico» piden un caso real. Un esquema muy usado es **STAR**: **S**ituación, **T**area, **A**cción y **R**esultado. Aquí es criterio propio, no una norma: sirve para no divagar. Las comprobaciones mecánicas (¿están las cuatro partes?, ¿hay un dato en el resultado?) no sustituyen al contenido, pero ayudan a preparar.
+
+<Pregunta id="entrevista-respuesta-star" />
+
+<Profundiza titulo="Cómo se conecta la revisión con la entrevista">
+
+Quien entrevista busca lo que busca quien revisa: razonamiento visible, atención a los casos límite, humildad ante los fallos y capacidad de colaborar. Practicar las revisiones (explicar qué cambia y por qué, recibir una objeción sin ponerse a la defensiva) es entrenar la entrevista; y practicar entrevistas (pensar en voz alta, probar tu propio código) mejora tus PRs. No es una cita de ningún estudio, es una observación de la lección: se comprueba haciéndolo.
+
+</Profundiza>
+
+---
+
+## El caso, resuelto
+
+Vuelve al #212 y al viernes.
+
+1. **¿Qué debía cumplir el cambio?** Mejorar el código y estar en un estado aprobable. El «LGTM» de Carla en diez minutos no cumple lo que la guía de Google pide de un «LGTM»: que quien lo da esté seguro de que significa «este código cumple nuestros estándares», y de que entiende cada línea que le toca revisar. Con 41 archivos, no podía. Y el «hazlo con `useReducer`» de Dani es una preferencia sin razón técnica: debería llevar `Optional:` o un porqué.
+2. **¿Qué lo haría revisable?** Tres PRs: uno que solo mueve carpetas, otro con el cambio de comportamiento de los filtros y sus tests, y un tercero con la subida de la dependencia. Con una descripción que empiece por una línea corta en imperativo.
+3. **El live coding:** aclarar, acordar un ejemplo, escribir en voz alta y probar un caso vacío antes de decir «ya está».
+4. **El comportamiento y el diseño:** un caso real con STAR, y un esquema de diseño que empiece por requisitos y nombre los compromisos.
+
+## Práctica
+
+La revisión del #212 empieza por las etiquetas: clasifica los comentarios y decide.
+
+<Ejercicio id="review-clasificar-y-decidir" />
+
+Ahora mide el diff que debió llamar la atención de Carla: archivos, líneas, tamaño y si faltan tests.
+
+<Ejercicio id="review-analizar-diff" />
+
+El viernes, un problema de live coding frecuente en frontend: convertir una lista plana de comentarios en un árbol.
+
+<Ejercicio id="entrevista-arbol-de-comentarios" />
+
+Y una comprobación mecánica de tu respuesta de comportamiento, para ver qué falta.
+
+<Ejercicio id="entrevista-revisar-respuesta-star" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Puedes defender, con la guía de Google en la mano, por qué se aprueba un cambio que mejora el código aunque no sea perfecto, qué hace pequeño a un PR, cómo se etiqueta y se explica un comentario y cómo se recibe una revisión. Y sabes que las entrevistas son, de otro modo, conversaciones sobre código: aclarar, probar con ejemplos, hacer visible el razonamiento y estructurar una respuesta. También sabes dónde acaba lo oficial y empieza el criterio propio.
+
+Lo que queda es juntar todo en algo que enseñar: la arquitectura, el despliegue continuo, los flags, la observabilidad y la revisión son piezas de un mismo oficio. El proyecto del módulo, **DevBoard en producción**, y después el capstone, te piden defenderlas todas ante alguien sentado de tu lado de la mesa.
