@@ -13,7 +13,15 @@ export const metadataSeoYOptimizaciones: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "cgq_HsDduSQ",
+      title: "NextJS 16 SEO Crash Course - Metadata, Robots, Sitemap, OpenGraph...",
+      channel: "PedroTech",
+      lang: "en",
+      focus: "Repaso de Metadata, robots, sitemap y OpenGraph en Next.js 16; no cubre las optimizaciones de imágenes y fuentes.",
+    },
+  ],
   sources: [
     { title: "Next.js: Metadata and OG images", url: "https://nextjs.org/docs/app/getting-started/metadata-and-og-images" },
     { title: "Next.js: generateMetadata", url: "https://nextjs.org/docs/app/api-reference/functions/generate-metadata" },

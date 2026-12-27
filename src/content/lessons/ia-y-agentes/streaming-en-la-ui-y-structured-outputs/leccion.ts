@@ -13,7 +13,15 @@ export const streamingEnLaUiYStructuredOutputs: LessonDef = {
   minutes: 85,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "mojZpktAiYQ",
+      title: "A Complete Guide To Vercel’s AI SDK // The ESSENTIAL Tool For Shipping AI Apps",
+      channel: "Matt Pocock",
+      lang: "en",
+      focus: "Guía del AI SDK de Vercel: streaming en la UI y salidas estructuradas.",
+    },
+  ],
   sources: [
     { title: "Claude: Streaming messages", url: "https://platform.claude.com/docs/en/build-with-claude/streaming" },
     { title: "Claude: Structured outputs", url: "https://platform.claude.com/docs/en/build-with-claude/structured-outputs" },

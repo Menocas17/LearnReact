@@ -13,7 +13,15 @@ export const streamingYServerActions: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "2o5m1ovfl3c",
+      title: "Loading UI with Next.js 13 and React Suspense",
+      channel: "Vercel",
+      lang: "en",
+      focus: "Loading UI con Suspense y streaming; es de Next.js 13, así que fíjate en la idea y no en la sintaxis exacta. No cubre Server Actions.",
+    },
+  ],
   sources: [
     { title: "Next.js: guía de Streaming", url: "https://nextjs.org/docs/app/guides/streaming" },
     { title: "Next.js: loading.js", url: "https://nextjs.org/docs/app/api-reference/file-conventions/loading" },

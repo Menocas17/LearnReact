@@ -13,7 +13,22 @@ export const reactRouterFrameworkYTanstackStart: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "pw8FAg07kdo",
+      title: "React Router 7 Tutorial (framework mode)",
+      channel: "Remix",
+      lang: "en",
+      focus: "Tutorial oficial de React Router 7 en modo framework.",
+    },
+    {
+      youtubeId: "1fUBWAETmkk",
+      title: "TanStack Start in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Resumen rápido de TanStack Start.",
+    },
+  ],
   sources: [
     { title: "React Router: Picking a Mode", url: "https://reactrouter.com/start/modes" },
     { title: "React Router: Data Loading (framework mode)", url: "https://reactrouter.com/start/framework/data-loading" },

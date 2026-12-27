@@ -13,7 +13,15 @@ export const serializacionYDatosEnElServidor: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "VIwWgV3Lc6s",
+      title: "React Server Components: A Comprehensive Breakdown",
+      channel: "Theo - t3․gg",
+      lang: "en",
+      focus: "Desglose de React Server Components: fíjate en qué se serializa y envía al cliente; tiene tono de opinión, contrástalo con la lección.",
+    },
+  ],
   sources: [
     { title: "React: 'use client' (tipos serializables)", url: "https://react.dev/reference/rsc/use-client" },
     { title: "React: Server Components", url: "https://react.dev/reference/rsc/server-components" },

@@ -13,7 +13,15 @@ export const ormsYAutenticacion: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "i_mAHOhpBSA",
+      title: "Drizzle ORM in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Panorama de Drizzle ORM; no cubre autenticación.",
+    },
+  ],
   sources: [
     { title: "Drizzle ORM: Migrations", url: "https://orm.drizzle.team/docs/migrations" },
     { title: "Drizzle ORM: PGlite", url: "https://orm.drizzle.team/docs/get-started/pglite-new" },

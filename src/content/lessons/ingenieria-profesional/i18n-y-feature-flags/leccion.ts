@@ -13,7 +13,15 @@ export const i18nYFeatureFlags: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "AJa2B-twtG4",
+      title: "What are Feature Flags?",
+      channel: "IBM Technology",
+      lang: "en",
+      focus: "Qué son los feature flags y para qué sirven; no cubre i18n.",
+    },
+  ],
   sources: [
     { title: "Next.js: Internationalization (guía de la versión instalada)", url: "https://nextjs.org/docs/app/guides/internationalization" },
     { title: "Next.js: next/root-params", url: "https://nextjs.org/docs/app/api-reference/functions/next-root-params" },

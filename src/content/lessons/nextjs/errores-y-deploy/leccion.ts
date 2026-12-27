@@ -13,7 +13,15 @@ export const erroresYDeploy: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "fWV5WPSbgdg",
+      title: "Next.js 15 Tutorial - 25 - Error Handling",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Cubre solo la parte de manejo de errores (error.js); el despliegue no se trata en este video. Es de Next.js 15.",
+    },
+  ],
   sources: [
     { title: "Next.js: Error Handling", url: "https://nextjs.org/docs/app/getting-started/error-handling" },
     { title: "Next.js: error.js", url: "https://nextjs.org/docs/app/api-reference/file-conventions/error" },

@@ -13,7 +13,22 @@ export const ragYMcp: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "T-D1OfcDW1M",
+      title: "What is Retrieval-Augmented Generation (RAG)?",
+      channel: "IBM Technology",
+      lang: "en",
+      focus: "Explicación de RAG (recuperación aumentada).",
+    },
+    {
+      youtubeId: "CQywdSdi5iA",
+      title: "The Model Context Protocol (MCP)",
+      channel: "Anthropic",
+      lang: "en",
+      focus: "Presentación del Model Context Protocol por Anthropic.",
+    },
+  ],
   sources: [
     { title: "Anthropic: Embeddings", url: "https://platform.claude.com/docs/en/build-with-claude/embeddings" },
     { title: "Anthropic: Search results (citas para RAG)", url: "https://platform.claude.com/docs/en/build-with-claude/search-results" },

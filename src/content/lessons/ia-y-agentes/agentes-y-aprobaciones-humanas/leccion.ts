@@ -13,7 +13,15 @@ export const agentesYAprobacionesHumanas: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "uhJJgc-0iTQ",
+      title: "Building more effective AI agents",
+      channel: "Anthropic",
+      lang: "en",
+      focus: "Cómo plantea Anthropic construir agentes eficaces; no trata las aprobaciones humanas en detalle.",
+    },
+  ],
   sources: [
     {
       title: "Anthropic: Building effective agents",

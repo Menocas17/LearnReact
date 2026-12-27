@@ -13,7 +13,15 @@ export const claudeAgentSdkYProgramarConAgentes: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "TqC1qOfiVcQ",
+      title: "Claude Agent SDK [Full Workshop] — Thariq Shihipar, Anthropic",
+      channel: "AI Engineer",
+      lang: "en",
+      focus: "Taller sobre Claude Agent SDK impartido por una persona de Anthropic; es largo, úsalo como referencia.",
+    },
+  ],
   sources: [
     { title: "Claude Agent SDK: overview", url: "https://code.claude.com/docs/en/agent-sdk/overview" },
     { title: "Claude Agent SDK: quickstart", url: "https://code.claude.com/docs/en/agent-sdk/quickstart" },

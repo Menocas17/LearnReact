@@ -13,7 +13,15 @@ export const cicdYObservabilidad: LessonDef = {
   minutes: 85,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "scEDHsr3APg",
+      title: "DevOps CI/CD Explained in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Resumen de CI/CD; no cubre observabilidad.",
+    },
+  ],
   sources: [
     {
       title: "GitHub Docs: Integración continua (qué es y resultados en el pull request)",

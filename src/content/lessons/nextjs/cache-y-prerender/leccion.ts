@@ -13,7 +13,15 @@ export const cacheYPrerender: LessonDef = {
   minutes: 90,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "Bk0ZAi2aV5w",
+      title: "Hands On: How To Migrate To Next.js 16 and \"Use Cache”",
+      channel: "Vercel",
+      lang: "en",
+      focus: "Demostración práctica de \"use cache\" y la migración a Next.js 16; relaciónalo con lo determinista que se cachea en esta lección.",
+    },
+  ],
   sources: [
     { title: "Next.js: Caching (Cache Components)", url: "https://nextjs.org/docs/app/getting-started/caching" },
     { title: "Next.js: directiva use cache", url: "https://nextjs.org/docs/app/api-reference/directives/use-cache" },

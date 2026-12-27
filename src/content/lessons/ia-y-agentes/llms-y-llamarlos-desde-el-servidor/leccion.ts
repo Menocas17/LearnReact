@@ -13,7 +13,15 @@ export const llmsYLlamarlosDesdeElServidor: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "H7LZb20-fUY",
+      title: "Claude API Crash Course #1 - Introduction & Setup",
+      channel: "Net Ninja",
+      lang: "en",
+      focus: "Primer capítulo de un curso sobre la API de Claude: instalación y primera llamada.",
+    },
+  ],
   sources: [
     { title: "Claude: Context windows", url: "https://platform.claude.com/docs/en/build-with-claude/context-windows" },
     { title: "Claude: Glossary (tokens, latency, temperature, TTFT)", url: "https://platform.claude.com/docs/en/about-claude/glossary" },

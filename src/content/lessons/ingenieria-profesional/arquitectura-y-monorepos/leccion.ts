@@ -13,7 +13,15 @@ export const arquitecturaYMonorepos: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "9iU_IE6vnJ8",
+      title: "Monorepos - How the Pros Scale Huge Software Projects // Turborepo vs Nx",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Monorepos y herramientas como Turborepo y Nx; no cubre arquitectura frontend interna.",
+    },
+  ],
   sources: [
     {
       title: "Next.js: Project structure y organización (estrategias de colocación; doc local de la versión instalada)",

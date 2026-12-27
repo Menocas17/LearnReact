@@ -13,7 +13,15 @@ export const reactNativeConExpo: LessonDef = {
   minutes: 60,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "vFW_TxKLyrE",
+      title: "Expo in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Visión general de Expo para apps React Native.",
+    },
+  ],
   sources: [
     { title: "React Native: Core Components and Native Components", url: "https://reactnative.dev/docs/intro-react-native-components" },
     { title: "React Native: Style", url: "https://reactnative.dev/docs/style" },

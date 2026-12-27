@@ -13,7 +13,15 @@ export const spaConViteYElegirFramework: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "KCrXgy8qtjM",
+      title: "Vite in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Qué hace Vite y por qué es rápido; no cubre cómo elegir framework.",
+    },
+  ],
   sources: [
     { title: "Vite: Getting Started", url: "https://vite.dev/guide/" },
     { title: "Vite: Env Variables and Modes", url: "https://vite.dev/guide/env-and-mode" },

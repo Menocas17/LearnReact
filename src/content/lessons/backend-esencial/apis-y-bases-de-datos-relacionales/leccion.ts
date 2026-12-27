@@ -13,7 +13,22 @@ export const apisYBasesDeDatosRelacionales: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "-MTSQjw5DrM",
+      title: "RESTful APIs in 100 Seconds // Build an API from Scratch with Node.js Express",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Introducción rápida a APIs REST con una API desde cero; úsalo para repasar verbos y recursos.",
+    },
+    {
+      youtubeId: "zsjvFFKOm3c",
+      title: "SQL Explained in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Resumen de SQL y del modelo relacional en pocos minutos.",
+    },
+  ],
   sources: [
     { title: "MDN: Idempotent", url: "https://developer.mozilla.org/en-US/docs/Glossary/Idempotent" },
     { title: "MDN: PATCH", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/PATCH" },

@@ -13,7 +13,15 @@ export const baasYServidoresLigerosConHono: LessonDef = {
   minutes: 75,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "zBZgdTb-dns",
+      title: "Supabase in 100 Seconds",
+      channel: "Fireship",
+      lang: "en",
+      focus: "Qué ofrece un BaaS como Supabase; no cubre Hono.",
+    },
+  ],
   sources: [
     { title: "Supabase: Row Level Security", url: "https://supabase.com/docs/guides/database/postgres/row-level-security" },
     { title: "Supabase: Understanding API keys", url: "https://supabase.com/docs/guides/api/api-keys" },

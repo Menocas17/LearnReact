@@ -13,7 +13,22 @@ export const seguridadConLlmsYEvals: LessonDef = {
   minutes: 80,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "jrHRe9lSqqA",
+      title: "What Is a Prompt Injection Attack?",
+      channel: "IBM Technology",
+      lang: "en",
+      focus: "Qué es un ataque de prompt injection.",
+    },
+    {
+      youtubeId: "3rlYBCDK0K4",
+      title: "AI Eval Concepts Explained in 15 Minutes",
+      channel: "Hamel Husain",
+      lang: "en",
+      focus: "Conceptos básicos de evals de IA.",
+    },
+  ],
   sources: [
     { title: "OWASP GenAI Security Project: Top 10 para aplicaciones LLM (edición 2025)", url: "https://genai.owasp.org/llm-top-10/" },
     { title: "OWASP: LLM01:2025 Prompt Injection", url: "https://genai.owasp.org/llmrisk/llm01-prompt-injection/" },

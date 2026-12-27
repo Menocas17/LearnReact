@@ -13,7 +13,15 @@ export const routeHandlersYProxy: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "27Uj6BeIDV0",
+      title: "Next.js 15 Tutorial - 35 - Route Handlers",
+      channel: "Codevolution",
+      lang: "en",
+      focus: "Route Handlers en el App Router (Next.js 15); no cubre proxy.",
+    },
+  ],
   sources: [
     { title: "Next.js: Route Handlers (guía)", url: "https://nextjs.org/docs/app/getting-started/route-handlers" },
     { title: "Next.js: route.js (referencia)", url: "https://nextjs.org/docs/app/api-reference/file-conventions/route" },

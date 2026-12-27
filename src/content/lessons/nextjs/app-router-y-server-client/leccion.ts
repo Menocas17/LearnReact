@@ -13,7 +13,15 @@ export const appRouterYServerClient: LessonDef = {
   minutes: 70,
   questions: preguntas,
   exercises: ejercicios,
-  videos: [],
+  videos: [
+    {
+      youtubeId: "Qdkg_mrniLk",
+      title: "When & Where to Add “use client” in React / Next.js (Client Components vs Server Components)",
+      channel: "ByteGrad",
+      lang: "en",
+      focus: "Explica cuándo usar \"use client\" y dónde queda la frontera entre Server y Client Components; compáralo con la regla de esta lección.",
+    },
+  ],
   sources: [
     { title: "Next.js: Layouts and Pages", url: "https://nextjs.org/docs/app/getting-started/layouts-and-pages" },
     { title: "Next.js: Linking and Navigating", url: "https://nextjs.org/docs/app/getting-started/linking-and-navigating" },
