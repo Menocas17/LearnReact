@@ -43,11 +43,11 @@ export const observers: LessonDef = {
     },
     {
       title: "MDN: IntersectionObserver",
-      url: "https://developer.mozilla.org/es/docs/Web/API/IntersectionObserver",
+      url: "https://developer.mozilla.org/en-US/docs/Web/API/IntersectionObserver",
     },
     {
       title: "MDN: ResizeObserver",
-      url: "https://developer.mozilla.org/es/docs/Web/API/ResizeObserver",
+      url: "https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver",
     },
     {
       title: "MDN: MutationObserver",
@@ -55,7 +55,7 @@ export const observers: LessonDef = {
     },
     {
       title: "MDN: Carga diferida (lazy loading)",
-      url: "https://developer.mozilla.org/es/docs/Web/Performance/Guides/Lazy_loading",
+      url: "https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/Lazy_loading",
     },
     {
       title: "react.dev: Sincronizar con efectos",

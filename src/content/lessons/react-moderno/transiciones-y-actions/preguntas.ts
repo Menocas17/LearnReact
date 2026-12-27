@@ -70,7 +70,7 @@ function Buscador() {
     concepts: ["react.transiciones", "react.suspense"],
     difficulty: "trampa",
     prompt:
-      "`Resultados` lee con `use` una promesa por búsqueda. «a» ya está cargada y a la vista. El usuario escribe «ab», cuya promesa sigue pendiente. ¿Qué ve el usuario en la lista?",
+      "`Resultados` lee con `use` una promesa por búsqueda. `buscar` cachea: devuelve la misma promesa para la misma búsqueda. «a» ya está cargada y a la vista. El usuario escribe «ab», cuya promesa sigue pendiente. ¿Qué ve el usuario en la lista?",
     code: code("tsx", `
 function Buscador({ buscar }) {
   const [q, setQ] = useState("a");

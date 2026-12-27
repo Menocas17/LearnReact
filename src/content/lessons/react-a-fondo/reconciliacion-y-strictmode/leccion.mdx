@@ -326,8 +326,8 @@ una prop en el cuerpo del componente), efectos sin limpieza (una conexión que n
 oyente que nunca se retira), *ref callbacks* sin limpieza y APIs en desuso.
 
 La idea que lo une todo es esta: **tu componente tiene que sobrevivir a que React lo vuelva a
-montar**. No es una manía: es lo que React necesita poder hacer para funciones futuras, y por eso
-la documentación de efectos propone cambiar la pregunta. No es «¿cómo hago que mi efecto corra
+montar**. No es una manía: según la documentación, así React comprueba que salir de una pantalla y
+volver no rompe tu código, y por eso la documentación de efectos propone cambiar la pregunta. No es «¿cómo hago que mi efecto corra
 una sola vez?», sino «¿cómo hago que mi efecto funcione después de montarse, desmontarse y
 montarse otra vez?». La respuesta es escribir la limpieza que refleje al setup:
 

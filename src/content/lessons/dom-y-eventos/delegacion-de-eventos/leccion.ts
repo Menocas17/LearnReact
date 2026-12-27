@@ -48,7 +48,7 @@ export const delegacionDeEventos: LessonDef = {
     },
     {
       title: "MDN: Evento focusin",
-      url: "https://developer.mozilla.org/es/docs/Web/API/Element/focusin_event",
+      url: "https://developer.mozilla.org/en-US/docs/Web/API/Element/focusin_event",
     },
     {
       title: "react.dev: Responder a eventos",

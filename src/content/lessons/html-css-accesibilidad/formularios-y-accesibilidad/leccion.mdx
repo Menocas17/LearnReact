@@ -448,8 +448,8 @@ No hay que adivinar. WCAG define la **luminancia relativa** de un color sRGB com
 `L = 0,2126·R + 0,7152·G + 0,0722·B`, donde cada canal se linealiza a partir de su valor de 8 bits entre
 0 y 1: si `c <= 0,04045`, `c / 12,92`; si no, `((c + 0,055) / 1,055) ^ 2,4`. El **ratio de contraste** es
 `(L1 + 0,05) / (L2 + 0,05)`, con `L1` la luminancia del color más claro y `L2` la del más oscuro; va de
-1:1 a 21:1. (Hasta mayo de 2021 el umbral escrito era 0,03928 y no 0,04045; la propia nota de WCAG
-aclara que no tiene efecto práctico.)
+1:1 a 21:1. (Versiones antiguas de WCAG escribían el umbral como 0,03928 en lugar de 0,04045; el W3C lo corrigió
+como errata editorial.)
 
 ```js
 const canal = (v) => {

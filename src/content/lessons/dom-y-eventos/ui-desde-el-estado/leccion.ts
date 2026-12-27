@@ -52,7 +52,7 @@ export const uiDesdeElEstado: LessonDef = {
     },
     {
       title: "MDN: Element.replaceChildren()",
-      url: "https://developer.mozilla.org/es/docs/Web/API/Element/replaceChildren",
+      url: "https://developer.mozilla.org/en-US/docs/Web/API/Element/replaceChildren",
     },
     {
       title: "MDN: Object.is()",

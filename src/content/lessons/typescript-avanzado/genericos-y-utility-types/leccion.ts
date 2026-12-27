@@ -30,6 +30,7 @@ export const genericosYUtilityTypes: LessonDef = {
     },
   ],
   sources: [
+    { title: "TypeScript 2.3: Generic parameter defaults", url: "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-3.html" },
     { title: "TypeScript Handbook: Generics", url: "https://www.typescriptlang.org/docs/handbook/2/generics.html" },
     {
       title: "TypeScript Handbook: More on Functions (Generic Functions, guidelines)",
