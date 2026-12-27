@@ -50,7 +50,7 @@ export const formulariosYAlmacenamiento: LessonDef = {
     },
     {
       title: "MDN: Evento storage",
-      url: "https://developer.mozilla.org/es/docs/Web/API/Window/storage_event",
+      url: "https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event",
     },
     {
       title: "react.dev: Referencia de input (controlado y no controlado)",

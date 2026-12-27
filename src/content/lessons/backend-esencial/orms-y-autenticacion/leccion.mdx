@@ -300,7 +300,7 @@ tomes como única defensa.
 En la práctica no escribes el `Set-Cookie` a mano. En un Route Handler o Server Action de Next.js usas
 `cookies()` (que es asíncrona) con las opciones de la tabla: `httpOnly`, `secure`, `sameSite`, `maxAge`, `path`.
 La documentación de Next advierte de que no se pueden escribir cookies mientras se renderiza un Server Component,
-porque la respuesta ya está en marcha: solo desde un Server Function o un Route Handler. Aun así, el ejercicio
+porque la respuesta ya está en marcha: solo desde una Server Function o un Route Handler. Aun así, el ejercicio
 de más abajo te hace construir el `Set-Cookie` con validaciones, para que entiendas qué estás pidiendo.
 
 ### Sesiones de servidor: el pase con número

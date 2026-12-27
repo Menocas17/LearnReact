@@ -33,7 +33,7 @@ export const elDom: LessonDef = {
     { title: "MDN: HTMLCollection", url: "https://developer.mozilla.org/es/docs/Web/API/HTMLCollection" },
     {
       title: "MDN: Cross-site scripting (XSS)",
-      url: "https://developer.mozilla.org/es/docs/Web/Security/Attacks/XSS",
+      url: "https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS",
     },
     {
       title: "react.dev: dangerouslySetInnerHTML",

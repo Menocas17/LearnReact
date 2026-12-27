@@ -144,8 +144,8 @@ const r1: Respuesta<number> = { data: 42, status: 200 };
 const r2: Respuesta = { data: 42, status: 200 }; // T = unknown (el valor por defecto)
 ```
 
-El `= unknown` es un **valor por defecto**: si no escribes el argumento de tipo, se usa ese. Las reglas del
-manual: un parámetro con valor por defecto es opcional, los obligatorios no pueden ir después de los
+El `= unknown` es un **valor por defecto**: si no escribes el argumento de tipo, se usa ese. Las reglas, según las notas de
+TypeScript 2.3: un parámetro de tipo con valor por defecto es opcional, los obligatorios no pueden ir después de los
 opcionales y el valor por defecto debe cumplir la restricción. Un detalle que despista: una anotación
 como `const r2: Respuesta` **no infiere** `T` mirando el valor; usa el valor por defecto.
 
