@@ -54,7 +54,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </div>
         </header>
 
-        <main id="contenido" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 pb-28 sm:py-8 md:pb-10">
+        <main id="contenido" tabIndex={-1} className="focus:outline-none mx-auto w-full max-w-5xl flex-1 px-4 py-6 pb-28 sm:py-8 md:pb-10">
           {children}
         </main>
 
