@@ -58,6 +58,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           {children}
         </main>
 
+        <footer className="mx-auto w-full max-w-5xl px-4 pb-24 text-xs text-muted md:pb-6">
+          <nav aria-label="Información legal" className="flex gap-4">
+            <Link href="/privacidad" className="underline underline-offset-4">
+              Privacidad
+            </Link>
+            <Link href="/cuenta" className="underline underline-offset-4">
+              Mi cuenta
+            </Link>
+          </nav>
+        </footer>
+
         {/* En móvil la navegación va abajo, al alcance del pulgar. */}
         <nav
           aria-label="Principal (móvil)"
