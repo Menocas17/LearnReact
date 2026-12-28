@@ -19,7 +19,7 @@ Este documento resume el modelo de amenazas y qué falta antes de abrir el regis
   `BETTER_AUTH_URL` fija `baseURL` y `trustedOrigins`.
 - Cabeceras (`next.config.ts`): `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`,
   `Permissions-Policy` restrictiva y HSTS (solo producción).
-- CSP publicada como `Content-Security-Policy-Report-Only` (ver abajo).
+- CSP en modo enforcing en producción (`Content-Security-Policy`) y Report-Only en desarrollo (ver abajo).
 - Tope de 500 respuestas de lección por usuario y día (`answerLessonQuestion`); el marcador es un
   upsert y el diagnóstico ya deduplica por run.
 - CI con `permissions: contents: read`. Dependencias: `better-auth` >= 1.7.32; overrides de `vite`
@@ -53,18 +53,27 @@ la CSP heredada y, hoy en Report-Only, a cualquier sitio), p. ej. para consumir 
 y un worker en bucle infinito consume CPU hasta que vence el timeout (15 s). Ninguna da acceso a la
 sesión. Un dominio aparte para el runner endurecería además el aislamiento de proceso.
 
-## CSP: de Report-Only a enforcing
+## CSP (enforcing en producción)
+
+`next.config.ts` publica la política como `Content-Security-Policy` cuando `NODE_ENV=production` y como
+`Content-Security-Policy-Report-Only` en desarrollo (Next dev necesita `unsafe-eval` y websockets de
+HMR, por eso solo en dev se añaden `'unsafe-eval'` y `ws:`/`wss:`).
 
 La política es estática (`script-src 'unsafe-inline'`) porque el esquema con nonce obliga a
-renderizar todo dinámicamente, incompatible con Cache Components. Verificada con `next build` +
-`next start` (inicio, lecciones con ejercicio ejecutable y vídeos, un bug, diagnóstico): cero
-violaciones. Para pasar a enforcing: renombrar la cabecera a `Content-Security-Policy`, desplegar a
-preview, revisar la consola en las rutas con vídeo, Sandpack/CodeMirror y login con GitHub (el
-avatar viene de `avatars.githubusercontent.com`) y revisar `blob:`: sigue siendo necesario en `worker-src` (el worker del runner se crea desde un blob).
+renderizar todo dinámicamente, incompatible con Cache Components. Se verificó con `next build` +
+`next start` y Chromium escuchando `securitypolicyviolation` y la consola: inicio, login, mapa,
+módulo, lección con vídeo de YouTube y ejercicio JS, ejercicio TS, ejercicio React, bug,
+diagnóstico y progreso. Resultado: cero violaciones y sin cambios necesarios en la política. El
+e2e `e2e/csp.spec.ts` lo comprueba contra un build de producción (cabecera enforcing, sin
+Report-Only, sin `unsafe-eval`, sin violaciones y con los tests de los ejercicios ejecutándose).
+
+No verificado en navegador: el avatar de `avatars.githubusercontent.com` (login con GitHub real).
+`blob:` sigue siendo necesario en `worker-src` (el worker del runner se crea desde un blob). Con el
+runner ya aislado, queda por revisar si se puede retirar de `script-src`.
 
 ## Antes de abrir el registro
 
-1. CSP enforcing (el runner ya está aislado).
+1. Runner aislado y CSP enforcing: hecho (ver arriba).
 2. Rate limit real (Vercel WAF o Upstash); el de Better Auth es en memoria por instancia.
 3. Verificar el progreso en servidor: `recordExercisePassed`, `revealSolution` y `completeLesson`
    confían en el cliente (integridad, no seguridad; relevante si hay ranking o funciones de pago).

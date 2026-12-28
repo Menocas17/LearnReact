@@ -4,8 +4,9 @@ import createMDX from "@next/mdx";
 const isProd = process.env.NODE_ENV === "production";
 
 // CSP estática (el esquema con nonce obligaría a renderizar todo de forma dinámica y
-// choca con Cache Components), por eso 'unsafe-inline'. Se publica en modo Report-Only:
-// ver docs/seguridad.md para pasarla a enforcing.
+// choca con Cache Components), por eso 'unsafe-inline'. En producción se aplica (enforcing);
+// en desarrollo va en Report-Only porque Next dev necesita 'unsafe-eval' y websockets de HMR.
+// Ver docs/seguridad.md.
 const csp = [
   "default-src 'self'",
   // blob: es necesario: el runner de tests (iframe con origen opaco) crea un Worker desde un blob e importa módulos blob: (ver docs/seguridad.md).
@@ -13,7 +14,8 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://i.ytimg.com https://avatars.githubusercontent.com",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  // En desarrollo, HMR de Next usa websockets al mismo host.
+  `connect-src 'self'${isProd ? "" : " ws: wss:"}`,
   "worker-src 'self' blob:",
   "frame-src https://www.youtube-nocookie.com",
   "frame-ancestors 'none'",
@@ -23,7 +25,7 @@ const csp = [
 ].join("; ");
 
 const securityHeaders = [
-  { key: "Content-Security-Policy-Report-Only", value: csp },
+  { key: isProd ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only", value: csp },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -32,6 +34,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Permite un build de producción aislado del de desarrollo (e2e/csp.spec.ts).
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
