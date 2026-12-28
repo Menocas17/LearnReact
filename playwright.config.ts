@@ -15,11 +15,21 @@ export default defineConfig({
     launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "rm -rf .data/e2e && pnpm build:runner && pnpm next dev --port 3100",
-    url: "http://localhost:3100",
-    reuseExistingServer: false,
-    timeout: 180_000,
-    env: { AUTH_MODE: "local", PGLITE_DIR: "e2e" },
-  },
+  webServer: [
+    {
+      command: "rm -rf .data/e2e && pnpm build:runner && pnpm next dev --port 3100",
+      url: "http://localhost:3100",
+      reuseExistingServer: false,
+      timeout: 180_000,
+      env: { AUTH_MODE: "local", PGLITE_DIR: "e2e" },
+    },
+    {
+      // Build de producción aparte (distDir propio) para comprobar la CSP enforcing (e2e/csp.spec.ts).
+      command: "rm -rf .data/e2e-prod && pnpm next build && pnpm next start --port 3101",
+      url: "http://localhost:3101",
+      reuseExistingServer: false,
+      timeout: 600_000,
+      env: { AUTH_MODE: "local", PGLITE_DIR: "e2e-prod", NEXT_DIST_DIR: ".next-e2e-prod" },
+    },
+  ],
 });
