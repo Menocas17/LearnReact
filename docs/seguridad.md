@@ -25,15 +25,33 @@ Este documento resume el modelo de amenazas y qué falta antes de abrir el regis
 - CI con `permissions: contents: read`. Dependencias: `better-auth` >= 1.7.32; overrides de `vite`
   y `cross-spawn` (solo dev).
 
-## Limitación conocida: el runner de tests (M1)
+## Runner de tests aislado (M1, resuelto)
 
-El código del alumno se ejecuta en un Web Worker del **mismo origen**. Un worker no ve DOM ni
-cookies HttpOnly, pero `fetch("/api/auth/get-session")` desde él sí envía la cookie de sesión.
-`connect-src 'self'` no lo impide (permite `/api/auth`) pero sí corta la exfiltración a terceros
-cuando la CSP pase a enforcing. La solución real es ejecutar el runner con origen opaco (iframe
-`sandbox="allow-scripts"` sin `allow-same-origin`) o en otro dominio. No se hizo todavía porque
-un origen opaco no puede crear un Worker desde un script del origen de la app (habría que
-inyectar el código del worker por `srcdoc`/blob) y mantener el timeout duro; es un cambio mayor.
+El código del alumno ya no se ejecuta en el origen de la app. `runInWorker`
+(`src/lib/test-runner/client.ts`) crea un iframe `sandbox="allow-scripts"` **sin**
+`allow-same-origin` (origen opaco, `"null"`) con un `srcdoc` mínimo que solo reenvía mensajes; dentro,
+un Web Worker creado desde un blob ejecuta el código. Consecuencias:
+
+- No ve cookies, `localStorage` ni el DOM de la app, y sus `fetch` salen **sin credenciales**
+  (una petición al origen de la app ni siquiera lleva la cookie de sesión; las rutas relativas no
+  resuelven porque la base es un blob).
+- El timeout duro se mantiene: al vencer, la página elimina el iframe (y con él el worker).
+- Protocolo por `postMessage`: la página solo acepta mensajes con `event.source === iframe.contentWindow`,
+  `event.origin === "null"` y forma validada (`parseRunResult`); el iframe solo acepta los que vienen de
+  su `window.parent`. El iframe no puede hacer `fetch` al origen de la app (CORS), así que la página
+  le entrega el código del worker, el compilador de TypeScript (`/runner/typescript.js`) y los
+  `lib.*.d.ts` (`/ts-libs/*`) bajo demanda. Todo eso es público; las soluciones siguen sin llegar al
+  navegador salvo `revealSolution`.
+- El worker (`public/runner/worker.js`) y el compilador se generan con `scripts/build-runner.mjs`
+  (esbuild, IIFE autocontenido; se ejecuta en `predev`, `prebuild` y `test:e2e`; `public/runner/` está
+  en `.gitignore`). Usa React en modo desarrollo porque `learnreact/dom` necesita `React.act`.
+- Cobertura: `e2e/runner-aislado.spec.ts` (JS, TS con tipos, React, bucle infinito, y que el código del
+  alumno no recibe la cookie de sesión ni ve `document`/`localStorage`).
+
+Limitaciones que quedan: el alumno aún puede hacer peticiones **sin credenciales** (a `'self'` por
+la CSP heredada y, hoy en Report-Only, a cualquier sitio), p. ej. para consumir recursos públicos;
+y un worker en bucle infinito consume CPU hasta que vence el timeout (15 s). Ninguna da acceso a la
+sesión. Un dominio aparte para el runner endurecería además el aislamiento de proceso.
 
 ## CSP: de Report-Only a enforcing
 
@@ -42,12 +60,11 @@ renderizar todo dinámicamente, incompatible con Cache Components. Verificada co
 `next start` (inicio, lecciones con ejercicio ejecutable y vídeos, un bug, diagnóstico): cero
 violaciones. Para pasar a enforcing: renombrar la cabecera a `Content-Security-Policy`, desplegar a
 preview, revisar la consola en las rutas con vídeo, Sandpack/CodeMirror y login con GitHub (el
-avatar viene de `avatars.githubusercontent.com`) y retirar `blob:` de `script-src` cuando el runner
-esté aislado.
+avatar viene de `avatars.githubusercontent.com`) y revisar `blob:`: sigue siendo necesario en `worker-src` (el worker del runner se crea desde un blob).
 
 ## Antes de abrir el registro
 
-1. Runner aislado (origen opaco o dominio aparte) y CSP enforcing.
+1. CSP enforcing (el runner ya está aislado).
 2. Rate limit real (Vercel WAF o Upstash); el de Better Auth es en memoria por instancia.
 3. Verificar el progreso en servidor: `recordExercisePassed`, `revealSolution` y `completeLesson`
    confían en el cliente (integridad, no seguridad; relevante si hay ranking o funciones de pago).

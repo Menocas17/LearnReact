@@ -29,7 +29,11 @@ export const externalModules = [
 
 export const needsTranspile = (path: string) => /\.(?:tsx?|jsx|mts)$/.test(path);
 
-export function createLanguageEnv(loadLibs: (set: LibSet) => Promise<Record<string, string>>): LanguageEnv {
+export function createLanguageEnv(
+  loadLibs: (set: LibSet) => Promise<Record<string, string>>,
+  /** Cargador alternativo del compilador de TypeScript (el runner aislado no puede hacer `import()` de él). */
+  loadTypescript: () => Promise<typeof import("typescript")> = () => import("typescript").then((ns) => (ns as { default?: typeof import("typescript") }).default ?? ns),
+): LanguageEnv {
   let transpiler: Promise<(path: string, code: string) => string> | undefined;
   let checker: Promise<TypeChecker> | undefined;
   const externals = new Map<string, Promise<Record<string, unknown>>>();
@@ -70,7 +74,7 @@ export function createLanguageEnv(loadLibs: (set: LibSet) => Promise<Record<stri
       return p;
     },
     loadTypeChecker() {
-      checker ??= import("typescript").then((ns) => createTypeChecker((ns.default ?? ns) as typeof import("typescript"), loadLibs));
+      checker ??= loadTypescript().then((ns) => createTypeChecker(ns, loadLibs));
       return checker;
     },
   };

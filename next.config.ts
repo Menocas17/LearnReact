@@ -8,7 +8,7 @@ const isProd = process.env.NODE_ENV === "production";
 // ver docs/seguridad.md para pasarla a enforcing.
 const csp = [
   "default-src 'self'",
-  // blob: es necesario: el runner de tests hace import() de URLs blob: dentro de un Worker.
+  // blob: es necesario: el runner de tests (iframe con origen opaco) crea un Worker desde un blob e importa módulos blob: (ver docs/seguridad.md).
   `script-src 'self' 'unsafe-inline' blob:${isProd ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://i.ytimg.com https://avatars.githubusercontent.com",

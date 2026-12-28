@@ -16,7 +16,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "rm -rf .data/e2e && pnpm next dev --port 3100",
+    command: "rm -rf .data/e2e && pnpm build:runner && pnpm next dev --port 3100",
     url: "http://localhost:3100",
     reuseExistingServer: false,
     timeout: 180_000,
