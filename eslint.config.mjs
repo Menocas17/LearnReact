@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Carpeta temporal del validador de contenido.
     ".validate-tmp/**",
+    // Runner empaquetado (generado por scripts/build-runner.mjs).
+    "public/runner/**",
     // Datos locales y resultados de Playwright.
     ".data/**",
     "test-results/**",
