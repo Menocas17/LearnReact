@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getAuthMode, isEmailAllowed } from "./mode";
+import { getAuthMode, isEmailAllowed, isOwnerEmail, isPublicSignup } from "./mode";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -35,5 +35,37 @@ describe("isEmailAllowed", () => {
     vi.stubEnv("ALLOWED_EMAILS", "Yo@Ejemplo.com, otro@x.com");
     expect(isEmailAllowed("yo@ejemplo.com")).toBe(true);
     expect(isEmailAllowed("nadie@x.com")).toBe(false);
+  });
+});
+
+describe("OWNER_EMAILS y registro abierto", () => {
+  it("el dueño entra aunque no esté en ALLOWED_EMAILS", () => {
+    vi.stubEnv("ALLOWED_EMAILS", "otro@x.com");
+    vi.stubEnv("OWNER_EMAILS", "Yo@Ejemplo.com");
+    vi.stubEnv("PUBLIC_SIGNUP", "");
+    expect(isOwnerEmail("yo@ejemplo.com")).toBe(true);
+    expect(isEmailAllowed("yo@ejemplo.com")).toBe(true);
+    expect(isOwnerEmail("otro@x.com")).toBe(false);
+  });
+
+  it("un permitido no es dueño", () => {
+    vi.stubEnv("ALLOWED_EMAILS", "otro@x.com");
+    vi.stubEnv("OWNER_EMAILS", "yo@ejemplo.com");
+    expect(isEmailAllowed("otro@x.com")).toBe(true);
+    expect(isOwnerEmail("otro@x.com")).toBe(false);
+  });
+
+  it("sin PUBLIC_SIGNUP nadie ajeno entra; solo 'true' lo abre", () => {
+    vi.stubEnv("ALLOWED_EMAILS", "");
+    vi.stubEnv("OWNER_EMAILS", "");
+    for (const v of ["", "1", "TRUE", "yes", "false"]) {
+      vi.stubEnv("PUBLIC_SIGNUP", v);
+      expect(isPublicSignup()).toBe(false);
+      expect(isEmailAllowed("cualquiera@x.com")).toBe(false);
+    }
+    vi.stubEnv("PUBLIC_SIGNUP", "true");
+    expect(isPublicSignup()).toBe(true);
+    expect(isEmailAllowed("cualquiera@x.com")).toBe(true);
+    expect(isOwnerEmail("cualquiera@x.com")).toBe(false);
   });
 });
