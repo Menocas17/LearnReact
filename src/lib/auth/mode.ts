@@ -18,13 +18,36 @@ export function getAuthMode(): AuthMode {
   return requested === "github" ? "github" : "local";
 }
 
-export function allowedEmails(): string[] {
-  return (process.env.ALLOWED_EMAILS ?? "")
+function emailList(value: string | undefined): string[] {
+  return (value ?? "")
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 }
 
+export function allowedEmails(): string[] {
+  return emailList(process.env.ALLOWED_EMAILS);
+}
+
+/** Dueños de la plataforma: acceso siempre y funciones reservadas (informe de progreso). */
+export function ownerEmails(): string[] {
+  return emailList(process.env.OWNER_EMAILS);
+}
+
+/**
+ * Registro abierto: con PUBLIC_SIGNUP=true entra cualquier cuenta de GitHub con email verificado.
+ * Por defecto está desactivado. Antes de activarlo revisa "Antes de abrir el registro" en
+ * docs/seguridad.md.
+ */
+export function isPublicSignup(): boolean {
+  return process.env.PUBLIC_SIGNUP === "true";
+}
+
+export function isOwnerEmail(email: string): boolean {
+  return ownerEmails().includes(email.toLowerCase());
+}
+
 export function isEmailAllowed(email: string): boolean {
-  return allowedEmails().includes(email.toLowerCase());
+  const e = email.toLowerCase();
+  return isPublicSignup() || isOwnerEmail(e) || allowedEmails().includes(e);
 }

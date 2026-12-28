@@ -5,13 +5,15 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { user as userTable } from "@/db/schema";
-import { getAuthMode, isEmailAllowed } from "./mode";
+import { getAuthMode, isEmailAllowed, isOwnerEmail } from "./mode";
 import { getAuth } from "./server";
 
 export type CurrentUser = {
   id: string;
   name: string;
   image: string | null;
+  /** Funciones reservadas al dueño (OWNER_EMAILS). En modo local siempre es true. */
+  isOwner: boolean;
 };
 
 const LOCAL_USER = {
@@ -31,7 +33,7 @@ export const getSessionUser = cache(async (): Promise<CurrentUser | null> => {
     await connection();
     const db = await getDb();
     await db.insert(userTable).values(LOCAL_USER).onConflictDoNothing();
-    return { id: LOCAL_USER.id, name: LOCAL_USER.name, image: null };
+    return { id: LOCAL_USER.id, name: LOCAL_USER.name, image: null, isOwner: true };
   }
 
   const requestHeaders = await headers();
@@ -42,6 +44,7 @@ export const getSessionUser = cache(async (): Promise<CurrentUser | null> => {
     id: session.user.id,
     name: session.user.name,
     image: session.user.image ?? null,
+    isOwner: isOwnerEmail(session.user.email),
   };
 });
 
