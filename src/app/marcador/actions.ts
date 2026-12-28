@@ -6,6 +6,7 @@ import { getDb } from "@/db";
 import { bookmark } from "@/db/schema";
 import { lessons } from "@/content/lessons";
 import { getCurrentUser } from "@/lib/auth/current-user";
+import { enforceRateLimit } from "@/lib/rate-limit-server";
 
 const input = z.object({
   lessonId: z.string().min(1).max(200),
@@ -17,6 +18,7 @@ const input = z.object({
 export async function saveBookmark(raw: z.input<typeof input>) {
   const data = input.parse(raw);
   const user = await getCurrentUser();
+  await enforceRateLimit("bookmark", user.id);
   if (!lessons.some((l) => l.id === data.lessonId)) throw new Error("Lección no válida");
   const db = await getDb();
   const values = { ...data, userId: user.id, updatedAt: new Date() };
