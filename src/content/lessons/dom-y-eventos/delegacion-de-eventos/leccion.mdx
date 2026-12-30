@@ -1,0 +1,482 @@
+## La tabla de 500 filas
+
+El panel de administración de una tienda lista los pedidos en una tabla. Cada fila tiene dos
+botones, "Editar" y "Borrar", y el código que los conecta lo escribió alguien con prisa:
+
+```js
+for (const boton of document.querySelectorAll("#pedidos button")) {
+  boton.addEventListener("click", alPulsar);
+}
+```
+
+Funcionó con diez pedidos de prueba. Con la tienda en marcha llegan tres tickets.
+
+> **#701 — "La tabla va lenta al abrirla".** Con 500 pedidos, la pantalla tarda en aparecer y el
+> código de la tabla es el primero que sale en el perfilador. Hay 1.000 botones y cada uno
+> registra su escucha al cargar.
+
+El equipo contesta que es normal: son mil botones. Dos semanas después:
+
+> **#702 — "Las filas de 'Cargar más' no hacen nada".** Al pulsar "Cargar más" se añaden 50
+> pedidos, pero sus botones no responden. Hay que recargar la página para que funcionen.
+
+Y el tercero, de un componente distinto:
+
+> **#703 — "El icono de borrar no borra".** Al botón de papelera se le ha añadido un icono
+> (`<svg>`). Si pulsas en el borde del botón funciona, pero si pulsas **justo en el dibujo**, no
+> ocurre nada. En consola, `evento.target.dataset.accion` sale `undefined`.
+
+Los tres tickets nacen de lo mismo: se está **vigilando cada puerta** en lugar de **vigilar la
+entrada**. Al final vas a poder responder:
+
+1. ¿Por qué basta un solo escucha en el padre, y por qué eso arregla las filas que llegan
+   después?
+2. ¿Por qué `evento.target` es el `<svg>` y no el botón, y qué hace `closest` por nosotros?
+3. ¿Cuándo deja de funcionar la delegación, y qué parte del ahorro es real y cuál es leyenda?
+
+---
+
+## De dónde viene la idea
+
+La delegación no es una función nueva del navegador: es **lo que pasa si usas el burbujeo en tu
+favor**. Ya sabes que un clic en un botón sube por todos sus ancestros y avisa a los escuchas
+que encuentra (lo viste en la lección anterior). Alguien se dio cuenta de que, si el aviso
+siempre sube, no hace falta esperarlo en cada puerta: se puede esperar **una vez, arriba**, y
+preguntar al aviso de dónde viene.
+
+Durante años fue una técnica que se escribía a mano, y las librerías la empaquetaron: jQuery la
+ofrecía con `.live()`, `.delegate()` y finalmente `.on()` con un selector. Aprender el patrón sigue
+mereciendo la pena porque lo vas a encontrar en código antiguo, en scripts sin framework y, como verás
+al final, dentro del propio React.
+
+---
+
+## La portería, otra vez
+
+En la lección anterior la imagen era **la portería de un edificio**: el clic es un mensajero que
+baja hasta una puerta y vuelve a subir, y en cada planta hay un portero (un escucha) que puede
+estar atento a su paso.
+
+Con la delegación cambia la estrategia de contratación. En lugar de **un portero en cada puerta**
+(1.000 botones, 1.000 escuchas), contratas **un solo portero en el portal** de la tabla. Todo
+mensajero que vuelve de una puerta pasa por delante de él, así que al portero le basta con una
+pregunta: "¿de qué puerta vienes?". La respuesta está en `evento.target`.
+
+Eso da dos propiedades casi gratis:
+
+- **Un puesto, no mil.** Registras un escucha, no uno por elemento.
+- **Las puertas nuevas ya están cubiertas.** El portero no mira la lista de puertas: mira por
+  dónde pasa el mensajero. Si mañana se abre una puerta nueva en el edificio, el portero ya la
+  cubre.
+
+Veamos primero la segunda, que es el ticket #702.
+
+<AntesDeSeguir>
+
+Dos filas ya existen cuando se registran escuchas, y luego aparece una tercera. ¿Cuántos clics
+atiende cada estrategia?
+
+```js
+const filas = [new EventTarget(), new EventTarget()];
+let porFila = 0;
+let delegados = 0;
+
+for (const fila of filas) fila.addEventListener("clic", () => porFila++);
+
+const padre = new EventTarget();
+padre.addEventListener("clic", () => delegados++);
+
+filas.push(new EventTarget()); // llega después
+
+for (const fila of filas) fila.dispatchEvent(new Event("clic"));
+for (let i = 0; i < filas.length; i++) padre.dispatchEvent(new Event("clic"));
+
+console.log(porFila + " " + delegados);
+```
+
+<Respuesta>
+
+```text
+2 3
+```
+
+Los escuchas por fila solo se registraron en las dos primeras. La tercera, creada después, nunca
+recibió ninguno y su clic se pierde. El escucha del padre no depende de qué filas existían al
+registrarlo: atiende todo lo que le llega, sea de la fila que sea. (En el DOM real, el padre recibe
+el clic por burbujeo; aquí lo simulamos disparándolo directamente.)
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La misma situación, con las preguntas evaluadas:
+
+<Pregunta id="delegacion-filas-nuevas" />
+
+---
+
+## Averiguar quién fue: target y closest
+
+El portero necesita saber de qué puerta viene el mensajero. La respuesta ingenua es
+`evento.target`, y es justo lo que falló en el ticket #703.
+
+`evento.target` es el elemento **más profundo** bajo el puntero cuando ocurrió el clic. Si
+el botón contiene un icono y el usuario pulsa sobre el icono, el `target` es el `<svg>` (o el
+`<path>` dentro de él), no el botón. El atributo `data-accion` está en el botón, así que
+`evento.target.dataset.accion` da `undefined`: justo lo que veía el ticket.
+
+La herramienta para esto es **`elemento.closest(selector)`**: empieza en el propio elemento y va
+subiendo por los ancestros hasta encontrar el primero que cumple el selector. Si no hay ninguno,
+devuelve `null`.
+
+```js
+tabla.addEventListener("click", (evento) => {
+  const boton = evento.target.closest("[data-accion]");
+  if (!boton) return; // el clic no fue en un botón de acción
+  hacer(boton.dataset.accion);
+});
+```
+
+Funciona igual si el clic cae en el botón, en el icono o en el texto de dentro. Y si el clic fue
+en una celda cualquiera, `closest` no encuentra nada y el escucha se limita a salir.
+
+<AntesDeSeguir>
+
+Esto es un árbol de objetos con un `closest` escrito a mano para poder ejecutarlo. ¿Qué imprime?
+
+```js
+const nodo = (tag, padre = null, dataset = {}) => ({ tag, padre, dataset });
+const closest = (n, tag) => {
+  for (; n; n = n.padre) if (n.tag === tag) return n;
+  return null;
+};
+
+const tabla = nodo("table");
+const fila = nodo("tr", tabla, { id: "7" });
+const boton = nodo("button", fila, { accion: "borrar" });
+const icono = nodo("svg", boton);
+const fuera = nodo("p");
+
+const manejar = (target) => {
+  const b = closest(target, "button");
+  return b ? b.dataset.accion + ":" + closest(b, "tr").dataset.id : "nada";
+};
+console.log([icono, boton, fila, fuera].map(manejar).join(","));
+```
+
+<Respuesta>
+
+```text
+borrar:7,borrar:7,nada,nada
+```
+
+Desde el icono, `closest` sube un nivel y encuentra el botón. Desde el botón, se encuentra a sí
+mismo (la búsqueda empieza en el propio elemento). La fila está **por encima** del botón, no por
+debajo, así que su búsqueda de un botón sube y no encuentra ninguno. El párrafo suelto no tiene
+ancestros.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="delegacion-closest-target" />
+
+### Cuidado con el "por encima"
+
+La palabra clave es **ancestro**: `closest` solo busca hacia arriba, nunca hacia abajo. Para
+buscar hacia abajo está `querySelector`. Tenlo presente cuando diseñes los selectores: si
+el aviso nace en la fila pero tu botón está en una celda hija, `closest("button")` desde la fila
+no lo encuentra.
+
+El ticket #703, entonces, se arregla sin tocar nada más que una línea:
+
+<Pregunta id="delegacion-target-svg" />
+
+---
+
+## Datos en el HTML: data-*
+
+El portero sabe ya **qué puerta** es. Le falta saber **qué hacer** y **con qué**. La forma más
+cómoda de pasarle esa información es el propio HTML, con **atributos `data-*`**:
+
+```html
+<tr data-id="7">
+  <td>Pedido #7</td>
+  <td>
+    <button data-accion="editar">Editar</button>
+    <button data-accion="borrar">Borrar</button>
+  </td>
+</tr>
+```
+
+Cualquier atributo que empiece por `data-` es tuyo: el navegador no le da significado, solo lo
+guarda. Desde JavaScript se lee con `elemento.dataset`, un objeto cuyas claves son el nombre sin
+el prefijo y **con los guiones convertidos a camelCase**: `data-id-fila` es `dataset.idFila`.
+Los valores son siempre **cadenas de texto**: `data-id="7"` da `"7"`, no `7`. Si necesitas un
+número, conviértelo tú.
+
+<Pregunta id="delegacion-dataset-camel" />
+
+Con `data-id` en la fila y `data-accion` en el botón, el escucha delegado se vuelve casi
+mecánico: busca el botón con `closest("[data-accion]")`, busca la fila con
+`closest("[data-id]")` y despacha. Para no escribir un `if` por acción, un objeto o un `Map` hace de
+tabla de despacho:
+
+```js
+const acciones = {
+  editar: (id) => abrirEditor(id),
+  borrar: (id) => borrarPedido(id),
+};
+
+tabla.addEventListener("click", (evento) => {
+  const boton = evento.target.closest("[data-accion]");
+  const fila = boton?.closest("[data-id]");
+  if (!boton || !fila) return;
+  acciones[boton.dataset.accion]?.(fila.dataset.id);
+});
+```
+
+El `?.()` final hace que una acción desconocida se ignore sin lanzar un error.
+
+<Pregunta id="delegacion-tabla-despacho" />
+
+<Callout type="nota">
+Los datos que ponen los atributos `data-*` son **visibles** para quien inspeccione la página. No
+metas ahí nada que deba ser secreto, y no confíes en ellos como si fueran fiables: el usuario puede
+editarlos desde las herramientas del navegador. La validación de verdad se hace siempre en el
+servidor, como en cualquier otra entrada.
+</Callout>
+
+---
+
+## Los límites de la delegación
+
+Hasta aquí todo funciona porque el mensajero **sube**. Eso fija los límites, y conviene
+conocerlos antes de que te muerdan.
+
+### 1. Comprueba que el elemento es de tu contenedor
+
+`closest` no sabe dónde está tu escucha: sube hasta donde haga falta, **incluso fuera** de tu
+contenedor. Si tu tabla está dentro de una tarjeta que también cumple el selector (por ejemplo,
+otra cosa con `data-accion`), un clic en el hueco entre filas puede resolverse con un elemento de
+fuera.
+
+La defensa es una línea: comprobar que el elemento encontrado pertenece al contenedor con
+`contenedor.contains(elemento)`.
+
+```js
+const elemento = evento.target.closest(selector);
+if (!elemento || !contenedor.contains(elemento)) return;
+```
+
+<AntesDeSeguir>
+
+Una lista dentro de un `li` externo, que también cumple el selector. ¿Qué devuelve cada variante
+al hacer clic en el texto de un elemento y al hacer clic en la propia lista?
+
+```js
+const nodo = (tag, padre = null) => ({ tag, padre });
+const closest = (n, tag) => {
+  for (; n; n = n.padre) if (n.tag === tag) return n;
+  return null;
+};
+const contiene = (a, b) => {
+  for (; b; b = b.padre) if (b === a) return true;
+  return false;
+};
+
+const externo = nodo("li");
+const lista = nodo("ul", externo);
+const item = nodo("li", lista);
+const texto = nodo("span", item);
+
+const nombre = (n) => (n === externo ? "externo" : n === item ? "item" : String(n));
+const sinComprobar = (t) => closest(t, "li");
+const comprobando = (t) => {
+  const el = closest(t, "li");
+  return el && contiene(lista, el) ? el : null;
+};
+
+const a = [texto, lista].map((t) => nombre(sinComprobar(t))).join(",");
+const b = [texto, lista].map((t) => nombre(comprobando(t))).join(",");
+console.log(a + "|" + b);
+```
+
+<Respuesta>
+
+```text
+item,externo|item,null
+```
+
+El texto resuelve bien en las dos variantes. Pero un clic en la lista, sin comprobar, sube hasta el
+`li` externo, que **no es de la lista**. Con la comprobación se descarta. En el DOM real, el
+método es `contenedor.contains(elemento)`, que devuelve `true` también si el elemento es el propio
+contenedor.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="delegacion-limite-contenedor" />
+
+### 2. Algunos eventos no burbujean
+
+Como todo depende del burbujeo, los eventos que **no burbujean** no se pueden delegar sin más:
+`focus`, `blur`, `mouseenter` y `mouseleave` no suben. Pero casi siempre hay una versión hermana
+que sí: **`focusin` y `focusout`** para el foco, **`mouseover` y `mouseout`** para el ratón.
+
+<Pregunta id="delegacion-mouseover-mouseenter" />
+
+### 3. `stopPropagation` en un hijo te deja a oscuras
+
+Si algún descendiente corta la propagación, el clic **nunca llega** a tu portero. Es el mismo
+efecto lateral de la lección anterior, visto desde el otro lado: quien cortó el viaje no solo quitó
+el aviso a otros escuchas de más arriba, también a tu escucha delegado.
+
+<Pregunta id="delegacion-stoppropagation-hijo" />
+
+<Profundiza titulo="Capturar en lugar de burbujear">
+
+Si no puedes evitar que un hijo corte la propagación (por ejemplo, un componente de terceros),
+puedes registrar tu escucha en la **fase de captura**, con la opción `{ capture: true }`.
+La captura va de fuera hacia dentro y ocurre **antes** de que el hijo tenga
+ocasión de cortar nada. Con la captura, `focus` y `blur` también se pueden delegar, aunque no
+burbujeen.
+
+La contrapartida: tu escucha se ejecuta antes que los de los hijos y cualquiera que llame a
+`stopPropagation` en la captura sí corta lo que viene después. No es una solución mágica; úsala
+cuando sepas por qué la necesitas.
+
+</Profundiza>
+
+---
+
+## ¿Y el rendimiento?
+
+El ticket #701 decía que mil escuchas hacían lenta la tabla. Conviene ser honesto con lo que la
+delegación da y lo que no.
+
+**Lo que da, con seguridad:** un registro en lugar de mil, menos objetos en memoria, nada que
+volver a enganchar cuando el DOM cambia y nada que limpiar fila a fila cuando se eliminan.
+
+**Lo que suele exagerarse:** que mil escuchas "colapsan" la página. Registrar un escucha es
+barato y los navegadores lo manejan bien: lo más probable es que en el ticket #701 el tiempo se
+vaya en **crear 500 filas** y pintarlas, no en registrar escuchas. Y delegar no es gratis: cada
+clic hace un `closest` y alguna comprobación.
+
+El criterio útil: delega porque simplifica el código con elementos que aparecen y desaparecen, no
+porque lo hayas leído como "regla de rendimiento". Si algo va lento, **mide primero**.
+
+<Pregunta id="delegacion-rendimiento" />
+
+---
+
+## Y en React
+
+En un componente de React escribes `onClick` en cada `<li>` y nadie te dice que delegues. Es
+porque **React ya delega por ti**: desde la versión 17 registra sus escuchas nativos **una sola
+vez**, en el contenedor raíz (el elemento donde llamas a `createRoot`). Cuando llega un evento, mira
+qué componentes están en el camino del `target` y llama a sus manejadores, en el orden de captura y
+burbujeo que te esperas.
+
+```jsx
+function Pedidos({ pedidos, onBorrar }) {
+  return (
+    <tbody>
+      {pedidos.map((p) => (
+        <tr key={p.id}>
+          <td>{p.nombre}</td>
+          <td>
+            <button onClick={() => onBorrar(p.id)}>Borrar</button>
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  );
+}
+```
+
+Ese `onClick` por fila es perfectamente razonable: no son 500 `addEventListener`. Y las filas que
+llegan con "Cargar más" tampoco necesitan que vuelvas a enganchar nada: es el mismo mecanismo que el
+del ticket #702, resuelto por el framework.
+
+<Pregunta id="delegacion-react-onclick" />
+
+Eso no significa que el patrón sea inútil en React. Aparece cuando trabajas fuera de React (un
+widget, una página con HTML que viene del servidor, un script de analítica) o cuando necesitas un
+único escucha en `document` para un efecto global.
+
+---
+
+## Los tres tickets, resueltos
+
+**#701, la tabla lenta.** Sustituimos los mil escuchas por uno solo en el `<tbody>`. Habrá algo
+menos de memoria y el código de arranque se simplifica, pero lo importante es que lo que tarda es,
+probablemente, la creación de las filas: el escucha delegado no era la causa de la lentitud, solo
+un coste más. Medir antes de prometer una mejora.
+
+**#702, las filas nuevas.** El escucha estaba pegado a los botones que existían al cargar. El
+escucha delegado vive en el `<tbody>`, que sigue ahí aunque cambien las filas: cada clic que sube
+por él se resuelve en el momento con `closest`.
+
+**#703, el icono.** `evento.target` es el elemento más profundo bajo el puntero, el `<svg>`.
+`closest("[data-accion]")` sube hasta el botón, que es el que lleva el atributo.
+
+<Callout type="clave">
+Delegar es **un escucha en el padre + `closest(selector)` sobre `evento.target` + comprobar que
+el elemento está dentro del contenedor**. Los datos viajan en `data-*` y se leen con `dataset`
+(siempre cadenas). Solo funciona con eventos que burbujean (`focusin` en lugar de `focus`) y se
+rompe si un hijo llama a `stopPropagation`.
+</Callout>
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Leer `evento.target.dataset` sin `closest`: falla en cuanto el elemento tiene hijos.
+- Olvidar la comprobación `contains` y reaccionar a un ancestro de fuera del contenedor.
+- Delegar `focus`, `blur` o `mouseenter`: no burbujean.
+- Pensar que `data-id="7"` da el número `7`: da la cadena `"7"`.
+- Vender la delegación como una optimización mágica sin medir.
+- Poner un `stopPropagation` en un hijo sin pensar en los escuchas delegados de más arriba.
+</Callout>
+
+---
+
+## Práctica: la tabla de pedidos, por fin
+
+Empezamos por la pieza reutilizable: el helper que escribirías una vez y usarías en todo el
+proyecto. Es el patrón de jQuery `.on("click", selector, fn)` en unas pocas líneas.
+
+<Ejercicio id="delegacion-helper-delegar" />
+
+Con el patrón en la mano, resuelve el ticket #702 entero: la tabla de pedidos con sus acciones por
+`data-accion`, que debe funcionar también con las filas que llegan después y cuando el clic cae en
+un icono.
+
+<Ejercicio id="delegacion-tabla-acciones" />
+
+Un caso donde la comprobación de pertenencia importa de verdad: un menú dentro de una tarjeta que
+también lleva `data-valor`.
+
+<Ejercicio id="delegacion-menu-anidado" />
+
+Y para cerrar, el caso en el que el evento "normal" no sirve: resaltar el campo con foco con
+escuchas delegados en el formulario.
+
+<Ejercicio id="delegacion-foco-formulario" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves la tabla de 500 filas como lo que es: un escucha por puerta cuando bastaba un portero en
+el portal. Puedes explicar por qué eso cubre las filas que llegan después, por qué `target` falla
+cuando hay un icono dentro del botón y `closest` lo arregla, por qué hay que comprobar que el
+elemento encontrado es del contenedor, qué eventos se pueden delegar y cuáles necesitan su versión
+hermana, y por qué un `stopPropagation` ajeno deja ciego a tu escucha. También sabes qué parte del
+ahorro es real y qué parte es leyenda, y por qué React te lo da hecho.
+
+Queda un hueco: hasta ahora los eventos han sido clics y teclas sueltos. La mayor parte de la
+interacción real de una web ocurre en **formularios**: leer lo que escribe el usuario, validarlo y
+enviarlo sin recargar la página. Eso es lo siguiente, y reutilizará todo lo que has aprendido aquí:
+un escucha de `submit` en el formulario y datos que llegan en `FormData`.

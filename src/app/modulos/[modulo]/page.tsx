@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { getConcept, getModuleBySlug, modules } from "@/content/curriculum";
 import { lessonsForModule } from "@/content/lessons";
+import { getProjectGuide } from "@/content/projects";
 import type { ConceptStatus, LessonDef, ModuleDef } from "@/content/types";
 import { cn } from "@/lib/cn";
 import { lessonState, type LessonState } from "@/lib/progress/study";
@@ -10,6 +11,7 @@ import { getCurrentUser } from "@/lib/auth/current-user";
 import { getBookmark, getCompletedLessons, getConceptStatuses, getStartedLessons } from "@/lib/data/progress";
 import { Card } from "@/components/ui/card";
 import { StatusBadge, StatusLegend } from "@/components/status";
+import { ProjectGuideView } from "@/components/project-guide";
 
 export function generateStaticParams() {
   return modules.map((m) => ({ modulo: m.slug }));
@@ -77,6 +79,17 @@ async function Module({ params }: Pick<PageProps<"/modulos/[modulo]">, "params">
           <Card key={p.id} className="space-y-1">
             <h3 className="font-medium">{p.title}</h3>
             <p className="text-sm text-muted">{p.description}</p>
+            {(() => {
+              const guide = getProjectGuide(p.id);
+              return guide ? (
+                <details>
+                  <summary className="cursor-pointer pt-2 text-sm font-medium">Ver guía y rúbrica</summary>
+                  <ProjectGuideView guide={guide} />
+                </details>
+              ) : (
+                <p className="pt-1 text-xs text-muted">La guía de este proyecto llega con el módulo.</p>
+              );
+            })()}
           </Card>
         ))}
       </section>
