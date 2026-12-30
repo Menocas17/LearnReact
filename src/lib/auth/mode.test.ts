@@ -20,6 +20,14 @@ describe("getAuthMode", () => {
     vi.stubEnv("DATABASE_URL", "postgres://x");
     expect(getAuthMode()).toBe("github");
   });
+
+  it("en Vercel siempre exige GitHub, aunque pidan local", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("AUTH_MODE", "local");
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("VERCEL", "1");
+    expect(getAuthMode()).toBe("github");
+  });
 });
 
 describe("isEmailAllowed", () => {

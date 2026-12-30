@@ -6,8 +6,21 @@ import { getDbUnsafe } from "@/db";
 import * as schema from "@/db/schema";
 import { isEmailAllowed } from "./mode";
 
+/** Origen público fijo (BETTER_AUTH_URL): evita inferirlo de la petición. Sin definir, Better Auth usa su valor por defecto. */
+function configuredOrigin(): string | undefined {
+  const url = process.env.BETTER_AUTH_URL?.trim();
+  if (!url) return undefined;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
 function createAuth() {
+  const origin = configuredOrigin();
   return betterAuth({
+    ...(origin ? { baseURL: origin, trustedOrigins: [origin] } : {}),
     database: drizzleAdapter(getDbUnsafe(), { provider: "pg", schema }),
     socialProviders: {
       github: {
@@ -19,7 +32,8 @@ function createAuth() {
       user: {
         create: {
           // La plataforma es personal: solo se crean cuentas de la lista permitida.
-          before: async (newUser) => (isEmailAllowed(newUser.email) ? undefined : false),
+          before: async (newUser) =>
+            newUser.emailVerified && isEmailAllowed(newUser.email) ? undefined : false,
         },
       },
     },

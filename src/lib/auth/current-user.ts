@@ -37,7 +37,7 @@ export const getSessionUser = cache(async (): Promise<CurrentUser | null> => {
   const requestHeaders = await headers();
   await getDb();
   const session = await getAuth().api.getSession({ headers: requestHeaders });
-  if (!session || !isEmailAllowed(session.user.email)) return null;
+  if (!session || !session.user.emailVerified || !isEmailAllowed(session.user.email)) return null;
   return {
     id: session.user.id,
     name: session.user.name,
