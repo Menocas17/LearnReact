@@ -1,0 +1,482 @@
+## El carrito que no se entera de nada
+
+Es jueves y llegan tres tickets seguidos sobre la misma tienda online.
+
+> **#612 — "El número del carrito no sube".** En la ficha de producto pulso "Añadir" y el
+> producto entra en el carrito (si abro `/carrito` está), pero el globito del header sigue
+> en 0 hasta que recargo la página.
+
+El código es el que alguien escribió el primer día, cuando "solo había que guardar una lista":
+
+```jsx
+// carrito.js
+export const carrito = { items: [] };
+export function agregar(item) {
+  carrito.items.push(item);
+}
+
+// Header.jsx
+function Globito() {
+  return <span>{carrito.items.length}</span>;
+}
+```
+
+`agregar` cambia el dato, pero nadie **avisa** al `Globito`. React solo se entera de un
+cambio si pasa por su propio estado (o por un almacén al que el componente se haya suscrito), y aquí nada de eso ha ocurrido.
+Un compañero lo arregla con un `EventTarget` y un `useEffect`:
+
+```jsx
+useEffect(() => {
+  carritoEventos.addEventListener("cambio", () => setCantidad(carrito.items.length));
+}, []);
+```
+
+El globito se actualiza. Dos semanas después, el segundo ticket:
+
+> **#613 — "La web se va poniendo lenta cuanto más navego".** Tras ir y volver de la ficha de producto
+> unas cuantas veces, cada vez que añado algo hay un parpadeo. En las herramientas de rendimiento, cada
+> "Añadir" dispara decenas de funciones.
+
+Y el tercero, de otro equipo que consume el carrito:
+
+> **#614 — "El total no cuadra".** Un componente de "regalos" hizo `carrito.items.push(...)`
+> directamente, saltándose `agregar`. El carrito tiene el producto, pero el globito no lo sabe y el
+> total no se recalculó.
+
+Tres síntomas, una misma familia de causas: **quién tiene el dato, quién se entera cuando
+cambia, y quién puede tocarlo**. Al final de la lección vas a poder responder:
+
+1. ¿Cómo hace un objeto para **avisar** a quien le interesa sin conocerlo? ¿Y cómo se
+   **desuscribe** uno?
+2. ¿Por qué el arreglo del ticket #612 provocó el #613, y qué es exactamente una "fuga" aquí?
+3. ¿Cómo se esconde el estado para que nadie pueda saltarse las reglas (#614), con una **factory**
+   y con una **clase**?
+4. ¿Qué tiene todo esto que ver con Redux, Zustand y `useSyncExternalStore`?
+
+---
+
+## Un patrón con mucha historia y poco misterio
+
+El problema de "avisar a quien le interese cuando algo cambia" aparece en cuanto hay interfaces
+gráficas, y la solución tiene nombre propio: el patrón **Observer** (observador), también llamado
+**publicar/suscribirse** (*pub-sub*). Un objeto, el **sujeto**, guarda una lista de interesados;
+cuando cambia, recorre la lista y llama a cada uno. El sujeto no sabe quién es cada interesado ni qué hace: solo
+sabe que es una función a la que puede llamar.
+
+Lo has usado desde el primer día sin darle nombre. Un `addEventListener("click", ...)` es
+exactamente esto: el botón es el sujeto y tu función es el observador. En Node existe
+`EventEmitter` con la misma idea. Y cuando Redux, Zustand o cualquier librería de estado te
+ofrecen un `subscribe`, es el mismo patrón con otro envoltorio. React también lo tiene como pieza
+oficial: el hook `useSyncExternalStore` está hecho para conectar un componente con un almacén
+externo que ofrece `subscribe`.
+
+La ventaja es el **desacoplamiento**: `agregar` no necesita saber que existe un `Globito`.
+
+---
+
+## La emisora de radio
+
+Para el resto de la lección, una sola imagen. Piensa en **una emisora de radio**.
+
+La emisora (el **store**) tiene un estado: lo que está sonando ahora. Los oyentes no llaman
+cada minuto a preguntar "¿qué suena?" (eso sería *polling*): **se sintonizan** y reciben lo que se emite.
+Sintonizar es `subscribe`. Cuando la emisora cambia de canción, **emite** a todos los sintonizados (es
+`setState` y el recorrido de oyentes). Y quien apaga la radio se **da de baja**: en JavaScript, la forma
+idiomática es que `subscribe` te devuelva la función para apagarla.
+
+Esta es la emisora completa, y cabe en una pantalla:
+
+```js
+function crearStore(inicial) {
+  let estado = inicial;
+  const oyentes = new Set();
+
+  return {
+    getState: () => estado,
+    setState(siguiente) {
+      estado = siguiente;
+      oyentes.forEach((fn) => fn(estado));
+    },
+    subscribe(fn) {
+      oyentes.add(fn);
+      return () => oyentes.delete(fn);
+    },
+  };
+}
+```
+
+Mira bien dónde viven `estado` y `oyentes`: **dentro de la función**, no en el objeto que devuelve.
+Son los controles internos de la emisora, y desde fuera solo se ve la antena (`getState`,
+`setState`, `subscribe`). Esto es un cierre (*closure*), y volverá cuando hablemos de ocultar
+el estado.
+
+Ponlo a prueba:
+
+<Pregunta id="observer-orden-y-desuscripcion" />
+
+Dos detalles de diseño que ya estaban en ese código:
+
+- **`subscribe` devuelve la baja.** Es el patrón de Redux (`const unsubscribe = store.subscribe(listener)`,
+  según su documentación) y es cómodo porque quien se suscribe ya tiene a mano cómo darse de baja, sin
+  guardar el oyente aparte.
+- **Un `Set` y no un array.** Un `Set` descarta duplicados y quitar un elemento no necesita
+  buscarlo con un recorrido. Veamos qué pasa con los duplicados, porque `addEventListener` hace
+  algo parecido y tiene una trampa:
+
+<Pregunta id="observer-duplicados" />
+
+---
+
+## Cuando alguien se suscribe en medio del aviso
+
+Aquí hay un caso límite que se ve poco y se paga caro. ¿Qué pasa si un oyente se suscribe (o se
+da de baja) **mientras** la emisora está avisando?
+
+Con nuestro `Set` la respuesta es sutil. Según MDN, `Set.prototype.forEach` visita también los
+valores que se añaden antes de que termine el recorrido. Es decir, un oyente nuevo se avisa **en el
+mismo aviso**. En el peor caso, un oyente que se suscribe a sí mismo en cada aviso nunca deja que el
+bucle termine.
+
+<Pregunta id="observer-suscribir-durante-emision" />
+
+La solución es avisar sobre una **copia** (`[...oyentes].forEach(...)`). Es lo que hace Redux, y
+lo documenta con precisión: las suscripciones se capturan justo antes de cada `dispatch`, y si
+alguien se suscribe o se da de baja durante los avisos, eso no afecta al `dispatch()` en
+curso, pero sí al siguiente.
+
+El `EventTarget` nativo tiene su propia versión de la misma regla: un escucha añadido durante el
+procesamiento del evento **no** se dispara para ese evento.
+
+<Pregunta id="observer-eventtarget-durante-dispatch" />
+
+<Callout type="nota">
+El resultado sorprende porque dos estructuras que parecen iguales (un `Set` recorrido en vivo y un
+`EventTarget`) tienen **reglas distintas** sobre los cambios durante el recorrido. Cuando construyas
+algo así, decide la regla (¿instantánea o en vivo?) y escribe un test para ella. Eso es lo que harás
+en el primer ejercicio.
+</Callout>
+
+---
+
+## EventTarget: la emisora que ya viene instalada
+
+No siempre hace falta escribir la emisora a mano. `EventTarget` es la interfaz que implementan
+los elementos del DOM, pero se puede crear sola con `new EventTarget()`. MDN indica que su
+constructor es raro de llamar directamente, porque se suele extender, aunque funciona; en Node está
+disponible como global desde la versión 15, así que los snippets de esta lección se ejecutan tal
+cual.
+
+Lo que necesitas saber, según MDN:
+
+- `dispatchEvent` invoca los escuchas **de forma síncrona** y antes de volver: el código que
+  llama espera hasta que todos terminan.
+- Una misma función registrada dos veces con los mismos parámetros solo se añade una vez; dos
+  funciones anónimas "iguales" son dos funciones distintas y no se pueden quitar luego sin haber
+  guardado su referencia.
+- La opción `{ once: true }` quita el escucha tras su primera ejecución.
+- La opción `{ signal }` quita el escucha cuando se llama a `abort()` en el `AbortController`
+  dueño de esa señal. Con **una** señal se pueden dar de baja muchos escuchas de golpe.
+
+<Pregunta id="observer-once-y-signal" />
+
+`EventTarget` no guarda un "estado": solo avisa de eventos. Para eso es mejor un store como el
+de arriba, que además te dice cuál es el valor actual con `getState()`. La combinación habitual es
+elegir uno u otro según si lo que se transmite son **eventos** ("se hizo clic", "terminó la subida") o
+un **valor que cambia** ("el carrito tiene tres cosas").
+
+---
+
+## Las fugas: el ticket #613
+
+Ahora puedes explicar el ticket #613. El arreglo del #612 tenía este aspecto:
+
+```jsx
+useEffect(() => {
+  carritoEventos.addEventListener("cambio", () => setCantidad(carrito.items.length));
+}, []);
+```
+
+Cada vez que el usuario entra en la ficha, el componente se **monta** y el efecto añade un
+oyente. Cuando sale, el componente se **desmonta**, pero nadie ha dado de baja el oyente, y como
+es una función anónima, ni siquiera se podría quitar a posteriori sin la referencia. El
+`EventTarget` mantiene una referencia al oyente, y el oyente mantiene (por el cierre) a
+`setCantidad` y a todo lo que capture. Resultado: tras diez visitas hay diez oyentes vivos, y
+cada "Añadir" llama a los diez, incluidos los de componentes que ya no existen. Eso es una **fuga**:
+memoria y trabajo que no se liberan porque algo sigue apuntándolos.
+
+<AntesDeSeguir>
+
+Simula tres montajes de un componente que se suscribe en un efecto: primero sin devolver la baja y
+después devolviéndola. ¿Cuántos oyentes quedan vivos en cada caso?
+
+```js
+const oyentes = new Set();
+const suscribir = (fn) => {
+  oyentes.add(fn);
+  return () => oyentes.delete(fn);
+};
+
+function montar(devuelveLimpieza) {
+  const baja = suscribir(() => {});
+  return devuelveLimpieza ? baja : undefined;
+}
+
+for (let i = 0; i < 3; i++) montar(false)?.(); // "desmonta" llamando a la limpieza, si hay
+const sinLimpieza = oyentes.size;
+
+oyentes.clear();
+for (let i = 0; i < 3; i++) montar(true)?.();
+
+console.log(sinLimpieza + " " + oyentes.size);
+```
+
+<Respuesta>
+
+```text
+3 0
+```
+
+Sin limpieza no hay nada que llamar al desmontar: los tres oyentes se quedan. Con limpieza, cada
+desmontaje llama a la baja y el conjunto vuelve a estar vacío. En React esa "baja" es la función que
+**devuelves desde el efecto**: React la ejecuta cuando el componente se desmonta (y antes de volver a ejecutar
+el efecto si sus dependencias cambian).
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La versión correcta del efecto:
+
+```jsx
+useEffect(() => {
+  const control = new AbortController();
+  carritoEventos.addEventListener(
+    "cambio",
+    () => setCantidad(carrito.items.length),
+    { signal: control.signal },
+  );
+  return () => control.abort();
+}, []);
+```
+
+<Pregunta id="observer-fuga-en-effect" />
+
+<Callout type="cuidado">
+Qué hacer con las fugas de suscripciones:
+
+- **Toda suscripción tiene su baja**, y se llama cuando quien se suscribió deja de existir (en
+  React, la devuelves desde el efecto).
+- Un `AbortController` por componente y `{ signal }` permite limpiar varios escuchas con una sola línea.
+- En Node, un `EventEmitter` avisa de que puede haber una fuga cuando un mismo evento acumula más
+  de 10 oyentes (por defecto): es un aviso, no un error, y puedes subir el límite, pero casi siempre
+  es una pista de que algo no se está dando de baja.
+</Callout>
+
+---
+
+## El estudio cerrado: módulos y factories
+
+El ticket #614 va de otra cosa: **cualquiera podía hacer `carrito.items.push(...)`**. El dato
+estaba expuesto, así que las reglas (avisar a los oyentes, validar la cantidad) eran un favor que
+el resto del código podía o no hacer.
+
+Volvamos a la emisora. Su estudio tiene la puerta cerrada: los oyentes pueden **sintonizar** y
+la emisora puede **emitir**, pero nadie entra a mover los controles. Eso es **encapsulamiento**, y en JavaScript hay
+varias formas de lograrlo.
+
+### El módulo
+
+Un archivo ES (un **módulo**) tiene su propio ámbito. Según MDN, lo que declaras en un módulo no
+es visible fuera de él salvo que lo exportes explícitamente, y los módulos funcionan en modo
+estricto por defecto. Así que la forma más simple de ocultar es **no exportar**:
+
+```js
+// carrito.js
+const items = []; // privado: no se exporta
+
+export function agregar(item) {
+  items.push(item);
+  avisar();
+}
+export function contar() {
+  return items.length;
+}
+```
+
+Antes de que existieran los módulos, la forma de lograr lo mismo era una función invocada al
+momento (IIFE) que devolvía solo la parte pública; MDN lo describe como el **patrón módulo** y lo usa para
+explicar que las closures permiten emular métodos y estado privados.
+
+### La factory
+
+El módulo simple tiene una limitación: es **uno**. ¿Y si quieres un carrito por usuario, o un
+store por pantalla? Ahí entra la **factory**: una función que, cada vez que la llamas, crea un
+estudio nuevo con su propio estado cerrado. `crearStore` de arriba ya lo era.
+
+```js
+function crearContador() {
+  let n = 0; // privado, uno por llamada
+  return {
+    inc() {
+      n++;
+      return n;
+    },
+    actual: () => n,
+  };
+}
+
+const a = crearContador();
+const b = crearContador(); // otra emisora, otro estado
+```
+
+Hay dos trampas en las factories que se ven mucho. La primera es **exponer una copia en lugar de
+un acceso**:
+
+<Pregunta id="factory-copia-vs-getter" />
+
+La segunda es que, como las funciones de la factory no usan `this`, **funcionan sueltas**. Eso
+las hace cómodas como callbacks, y es una diferencia real con las clases:
+
+<Pregunta id="factory-this-perdido" />
+
+### ¿Y las clases?
+
+Las clases ofrecen privacidad "de verdad" con campos `#privados`: según MDN, el propio lenguaje la
+hace cumplir, y referirse a un `#nombre` desde fuera de la clase es un error de sintaxis.
+
+```js
+class Carrito {
+  #items = [];
+  agregar(item) {
+    this.#items.push(item);
+  }
+}
+```
+
+¿Cuál usar? Ninguna gana siempre. La factory evita el problema del `this` y no necesita `new`; la clase
+comparte los métodos en el prototipo, mientras que, como recuerda MDN, las funciones definidas
+dentro de otra función se crean una vez **por cada llamada**, lo cual importa si creas miles de
+instancias. Para un store que existe una vez por pantalla, esa diferencia es irrelevante; elige por
+ergonomía.
+
+<Pregunta id="factory-vs-clase-privado" />
+
+<Profundiza titulo="Y el estado compartido entre módulos">
+
+Si un módulo declara `const items = []` a nivel de módulo, **todo el código que importe ese módulo
+comparte esa variable** (la misma instancia, mientras sea el mismo módulo cargado). Es cómodo para
+un "store global" del navegador, pero tiene un coste: es estado compartido y oculto, difícil de
+reiniciar en los tests. La factory lo evita: cada test llama a `crearStore()` y obtiene uno limpio.
+Dónde se ejecuta el módulo importa en Next.js (servidor frente a cliente), y es un tema para la
+lección de Server y Client Components, no para esta.
+
+</Profundiza>
+
+---
+
+## Los stores de verdad son esto
+
+Reúne las dos mitades: una **factory** (estado cerrado) que ofrece una **suscripción** (avisos).
+Eso es, en esencia, lo que hay dentro de las librerías de estado:
+
+- Un store de **Redux** expone `getState()`, `dispatch(action)` y `subscribe(listener)`, y
+  `subscribe` devuelve la función que da de baja el oyente, justo como el nuestro.
+- Un store vanilla de **Zustand** expone `getState`, `setState` y `subscribe`, y `setState`
+  **fusiona** el estado parcial con el actual (con un segundo argumento se puede reemplazar). Con
+  `create` obtienes además un hook para usarlo en componentes.
+
+Y falta cómo se conecta con React. El hook oficial es `useSyncExternalStore(subscribe, getSnapshot)`:
+
+```jsx
+function Globito() {
+  const cantidad = useSyncExternalStore(
+    carrito.subscribe,
+    () => carrito.getState().cantidad,
+  );
+  return <span>{cantidad}</span>;
+}
+```
+
+La documentación de React fija las reglas, y todas son consecuencias de lo que has visto:
+
+- `subscribe` **debe devolver la función que cancela la suscripción** (si no, hay fuga). React la
+  llama por ti al desmontar.
+- `getSnapshot` debe devolver **el mismo valor** mientras el store no haya cambiado (las llamadas
+  repetidas dan lo mismo), y la instantánea debe ser **inmutable**. React la compara con `Object.is`.
+- Si la función `subscribe` cambia entre renderizados, React se vuelve a suscribir: por eso se
+  declara fuera del componente o el store ofrece una única.
+- Si el componente se renderiza en el servidor (por ejemplo, un Client Component en Next.js), hay
+  que pasar también `getServerSnapshot` como tercer argumento: sin él, el renderizado en el servidor
+  lanza un error. El ejemplo de arriba solo vale para código que se ejecuta en el navegador.
+
+La segunda regla explica por qué **los stores no mutan su estado**: si mutas el mismo objeto, la
+identidad no cambia y nadie lo nota.
+
+<Pregunta id="observer-instantanea-y-mutacion" />
+
+Y por eso `setState` de nuestro store de ejemplo creará un objeto nuevo cada vez, como el estado
+inmutable que viste con React.
+
+<Pregunta id="observer-usesyncexternalstore" />
+
+<Callout type="clave">
+Un store es una **factory** (estado privado en una closure) con tres operaciones: `getState`,
+`setState` (que crea un estado **nuevo** y avisa) y `subscribe` (que devuelve la **baja**). Las
+fugas vienen de suscribirse sin darse de baja. Y la identidad del estado es lo que permite a React
+saber que algo cambió.
+</Callout>
+
+---
+
+## Los tres tickets, resueltos
+
+**#612, el globito que no sube.** `agregar` cambiaba el dato pero nadie avisaba. Con un store, el
+cambio pasa por `setState` y este recorre a los suscritos. El `Globito` se suscribe con
+`useSyncExternalStore` y se vuelve a pintar cuando su valor cambia.
+
+**#613, la lentitud al navegar.** El arreglo del #612 se suscribía sin darse de baja. Cada visita a la
+ficha dejaba un oyente vivo y cada cambio los llamaba a todos. Con la baja devuelta desde el efecto
+(o `useSyncExternalStore`, que la gestiona), no queda nada colgado.
+
+**#614, el total que no cuadra.** El carrito estaba expuesto y cualquiera lo mutaba sin pasar por
+las reglas. Con una factory, el estado queda en la closure, la única manera de cambiarlo es el
+método (que valida y avisa) y quien lo lea recibe una **copia** o una instantánea inmutable.
+
+---
+
+## Práctica: construye las piezas
+
+Primero la emisora genérica, con todas las reglas que has visto: bajas idempotentes, sin duplicados
+y avisos sobre una instantánea.
+
+<Ejercicio id="observer-crear-emisor" />
+
+Ahora el store con estado, al estilo de Zustand: actualizaciones inmutables, la identidad del
+estado como señal de cambio y avisos con el estado anterior.
+
+<Ejercicio id="observer-crear-store" />
+
+Un componente rara vez quiere enterarse de **todos** los cambios. Con tu store en la mano, construye
+la suscripción a una porción del estado, que es lo que hacen los selectores.
+
+<Ejercicio id="observer-suscribir-con-selector" />
+
+Y para cerrar el ticket #614, el carrito como una factory con estado privado: copias al leer,
+validación al escribir, avisos a quien esté sintonizado.
+
+<Ejercicio id="factory-carrito-privado" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves el patrón Observer en todas partes: en `addEventListener`, en `EventEmitter`, en
+Redux, en Zustand y en `useSyncExternalStore`. Sabes escribir una emisora con closures, por qué
+`subscribe` devuelve una baja, por qué un `Set` es mejor que un array para los oyentes, qué
+pasa cuando alguien se suscribe en medio de un aviso y por qué una suscripción sin baja es una
+fuga. Sabes esconder el estado con módulos, con factories y con clases, qué ventajas tiene cada
+uno, y por qué los stores actualizan creando un objeto nuevo.
+
+Con esto y la memoización de la lección anterior tienes las piezas de las que se alimenta el
+proyecto del módulo: una versión mínima de React donde un `useState` casero **recuerda** su valor
+en una closure y **avisa** al renderizador cuando cambia.

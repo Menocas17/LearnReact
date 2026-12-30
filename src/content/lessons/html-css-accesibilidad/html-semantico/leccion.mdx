@@ -1,0 +1,429 @@
+## La tienda que no se podía recorrer
+
+Una tienda de zapatillas lleva meses con una página de producto bonita, rápida y que pasa todas las
+pruebas visuales. Un lunes llegan tres tickets el mismo día, de tres personas distintas.
+
+> **#801 — "No hay forma de ir al contenido".** Uso un lector de pantalla. En cada página de
+> producto tengo que escuchar la cabecera y los cuarenta enlaces del menú antes de llegar a la
+> ficha. No encuentro ningún atajo.
+
+> **#802 — "El botón de comprar no se puede usar con teclado".** Con Tab paso por el menú, por los
+> filtros y de repente estoy en el pie de página. "Añadir al carrito" no recibe el foco.
+
+> **#803 — "No entiendo la tabla de tallas".** El lector me lee `42, 27, 10, 38, 24, 9`, sin decirme
+> qué es cada número.
+
+Nadie ha tocado un solo bug de JavaScript. En los tres casos el navegador hace exactamente lo que se
+le pide: el problema es **lo que el marcado le dice** a quien no ve la pantalla. Al terminar vas a
+poder responder:
+
+1. ¿Qué "ve" un lector de pantalla que el ojo no ve, y cómo se lo declaro con HTML?
+2. ¿Por qué `<div onclick>` parece un botón pero no lo es, y qué trae gratis `<button>`?
+3. ¿Cuándo un `<header>` es un landmark y cuándo es solo una cabecera?
+
+---
+
+## De dónde viene el problema
+
+El HTML nació para describir **documentos**: títulos, párrafos, listas, enlaces. Cada elemento decía qué
+era una cosa, no cómo se veía. Con el tiempo, el diseño visual se hizo con CSS, y CSS puede conseguir que
+cualquier cosa **parezca** cualquier otra: un `<div>` con borde, fondo y esquinas redondeadas es
+visualmente idéntico a un botón.
+
+Pero CSS cambia el aspecto, no el significado. De ahí viene el nombre popular de **"div soup"**: páginas
+hechas de `<div>` y `<span>`, elementos genéricos que no dicen nada de lo que contienen. Para un ojo
+da igual; para un programa que lee la página (un lector de pantalla, un rastreador, tu propio
+script) es una masa sin estructura.
+
+El HTML5 añadió elementos pensados para las zonas de una página: `<main>`, `<header>`, `<footer>`,
+`<aside>`, `<nav>`. La guía de accesibilidad de web.dev lo resume así: cuando hay duda, usa el
+elemento semántico, porque en la mayoría de casos el HTML funciona bien tal cual y no necesita ARIA
+(la familia de atributos `role` y `aria-*` que ya verás en la siguiente lección).
+
+<Callout type="nota">
+Se repite mucho que el HTML semántico "mejora el SEO". La documentación oficial de HTML y de WCAG
+no promete nada sobre posicionamiento, así que aquí no lo afirmamos. Lo que sí está documentado, y es
+suficiente motivo, es el efecto sobre la accesibilidad y sobre el teclado.
+</Callout>
+
+---
+
+## El edificio con señalización
+
+Imagina la página como **un edificio público**. Un ojo humano ve la fachada y las puertas. Una persona
+ciega entra con un plano y con la **señalización**: rótulos de planta, carteles en cada sala,
+pomos que se giran.
+
+- Los **landmarks** (`<header>`, `<nav>`, `<main>`, `<aside>`, `<footer>`) son los **rótulos de planta**:
+  permiten saltar a "la zona principal" sin recorrerlo todo.
+- Los **encabezados** (`<h1>`–`<h6>`) son los **carteles de cada sala** y, juntos, el **índice** del edificio.
+- Los **controles nativos** (`<button>`, `<a href>`) son **puertas con pomo**: se abren con cualquier mano
+  (ratón, teclado, voz). Un `<div onclick>` es **el dibujo de una puerta** en la pared.
+- Las **tablas** y las **imágenes** necesitan su **leyenda**: sin `<th>` ni `alt`, el plano muestra
+  casillas vacías.
+
+Esta es la imagen que vamos a ampliar capa por capa. La regla de fondo es el criterio 1.3.1 de WCAG
+(nivel A): la información, la estructura y las relaciones que se transmiten por la presentación
+visual **deben poder determinarse programáticamente** o estar disponibles en texto.
+
+---
+
+## Capa 1: los rótulos de planta (landmarks)
+
+Un landmark es una zona de la página que un lector de pantalla puede listar y a la que puede saltar. La
+Guía de Prácticas de ARIA (APG) lo explica así: los lectores de pantalla usan los landmarks para dar
+navegación por teclado a las secciones importantes, y también sirven como destino de "skip links"
+(enlaces de salto). Es una de las técnicas que el W3C documenta para el criterio 2.4.1, "evitar
+bloques" repetidos: justo lo que pedía el ticket #801.
+
+| Elemento | Landmark | Condición |
+|---|---|---|
+| `<header>` | banner | Solo si su contexto es `<body>` |
+| `<nav>` | navigation | Siempre |
+| `<main>` | main | Siempre |
+| `<aside>` | complementary | Salvo que esté dentro de contenido de sección y no tenga nombre |
+| `<footer>` | contentinfo | Solo si su contexto es `<body>` |
+| `<section>` | region | Solo si tiene nombre accesible (`aria-label`, `aria-labelledby`) |
+
+Tres reglas que se olvidan:
+
+**`<main>` solo una vez.** Un documento no debe tener más de un `<main>` que no esté oculto con el
+atributo `hidden`. Es el caso de las pestañas: puedes tener el `<main>` de cada vista, pero solo uno
+visible. Su contenido debe ser único del documento: lo repetido en todas las páginas (menú, pie)
+queda fuera.
+
+**`<header>` y `<footer>` dependen del contexto.** Si cuelgan de `<body>`, son el banner y el pie de la
+página. Si están dentro de `<main>`, `<article>`, `<section>`, `<nav>` o `<aside>`, pasan a ser
+simplemente la cabecera o el pie **de esa sección** y dejan de ser landmark. Por eso puedes tener un
+`<header>` por artículo sin llenar la página de banners.
+
+**Si repites un landmark, ponle nombre.** Según la APG, si una página tiene más de un landmark del
+mismo tipo, cada uno debe tener una etiqueta única. El caso típico es tener dos `<nav>`: el menú
+principal y las migas. `<nav aria-label="Principal">` y `<nav aria-label="Migas de pan">` se distinguen
+en la lista de landmarks.
+
+<AntesDeSeguir>
+
+Estas son las reglas de arriba escritas como código. ¿Qué elementos son landmark?
+
+```js
+const CONTENEDORES_DE_CABECERA = ["article", "aside", "main", "nav", "section"];
+const CONTENIDO_DE_SECCION = ["article", "aside", "nav", "section"];
+
+function esLandmark(etiqueta, ancestros, nombre) {
+  if (etiqueta === "header" || etiqueta === "footer") {
+    return !ancestros.some((a) => CONTENEDORES_DE_CABECERA.includes(a));
+  }
+  if (etiqueta === "section") return Boolean(nombre);
+  if (etiqueta === "aside") return Boolean(nombre) || !ancestros.some((a) => CONTENIDO_DE_SECCION.includes(a));
+  return etiqueta === "nav" || etiqueta === "main";
+}
+
+const casos = [
+  ["header", ["body"], ""],
+  ["header", ["body", "article"], ""],
+  ["section", ["body", "main"], ""],
+  ["section", ["body", "main"], "Ofertas"],
+  ["aside", ["body", "main", "article"], ""],
+  ["aside", ["body", "main", "article"], "Notas"],
+  ["nav", ["body"], ""],
+];
+console.log(casos.map((c) => esLandmark(...c)).join(","));
+```
+
+<Respuesta>
+
+```text
+true,false,false,true,false,true,true
+```
+
+El `header` de `body` es banner; el de dentro de un `article`, no. Una `section` solo es región si
+tiene nombre. El `aside` dentro de un `article` sin nombre pierde su rol de landmark, pero con nombre
+lo recupera. `nav` es siempre landmark.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="semantica-header-landmark-contexto" />
+
+<Pregunta id="semantica-main-unico" />
+
+<Pregunta id="semantica-section-sin-nombre" />
+
+### Un `section` no es un `div` con ínfulas
+
+Es tentador envolver cada bloque en `<section>` "por semántica". Sin nombre accesible no añade
+landmarks (es un contenedor genérico), así que si solo necesitas agrupar para dar estilo, el
+`<div>` es la herramienta honesta. `<section>` vale la pena cuando el bloque tiene un tema propio y
+un encabezado que lo titule; `<article>`, cuando el contenido tiene sentido por sí solo (una tarjeta de
+noticia, una reseña, una entrada de blog).
+
+<Profundiza titulo="Por qué header y footer 'cambian' según dónde están">
+
+En HTML, `<header>` y `<footer>` son elementos de **grupo de introducción** y **pie** de lo que
+tengan alrededor. Cuando lo que tienen alrededor es el documento (`<body>`), esa introducción es la de
+toda la página y por eso se mapea al landmark banner (y el pie, a contentinfo). Cuando lo que tienen
+alrededor es un artículo o una sección, la introducción es solo la de esa parte.
+
+MDN lo explica así: dentro de `<main>` o de un elemento de sección, el `<header>` tiene el rol
+`sectionheader` y deja de considerarse landmark; los navegadores y las tecnologías de asistencia pueden
+no exponer ese rol si el elemento no tiene nombre accesible, no es focusable y no lleva atributos ARIA
+globales.
+
+</Profundiza>
+
+---
+
+## Capa 2: los carteles y el índice (encabezados)
+
+Los `<h1>`–`<h6>` hacen dos trabajos: **titulan** una zona y, mirados todos juntos, forman el **índice**
+de la página. Quien ve la página recorre los títulos con la mirada; el criterio 1.3.1 pide que esa
+estructura exista también en el marcado, y entre las técnicas que el W3C documenta para lograrlo
+están usar elementos HTML semánticos para identificar las regiones de la página (H101) y los encabezados
+para marcar los títulos.
+
+Eso fija tres reglas (todas recogidas por MDN):
+
+- **No uses un encabezado por su tamaño.** Para cambiar el tamaño del texto, usa CSS (`font-size`).
+  El nivel del encabezado expresa jerarquía, no tamaño.
+- **No saltes niveles.** Empieza en `<h1>`, sigue con `<h2>`, y así. Bajar de `<h2>` a `<h4>` deja un
+  hueco en el índice. Subir de nivel para abrir una sección nueva (de `<h4>` a `<h2>`) es normal.
+- **Un `<h1>` por página.** El estándar HTML permite varios `<h1>` si no están anidados, pero la buena
+  práctica es uno solo que describa la página, como hace el `<title>`.
+
+<Callout type="nota">
+Estas tres son recomendaciones de buena práctica, no un criterio WCAG de nivel A que suspenda por sí
+solo. Lo que sí exige WCAG (2.4.6) es que los encabezados y las etiquetas **describan el tema o el
+propósito** de su sección: un `<h2>Más</h2>` cumple la forma pero no el fondo.
+</Callout>
+
+<AntesDeSeguir>
+
+Un encabezado es un dato con un nivel y un texto. Si las dos cosas están bien, el índice sale solo.
+¿Qué imprime?
+
+```js
+const encabezados = [["h1", "Tienda"], ["h2", "Ofertas"], ["h3", "Zapatillas"], ["h2", "Contacto"]];
+const indice = encabezados.map(([etiqueta, texto]) => "  ".repeat(Number(etiqueta[1]) - 1) + texto);
+console.log(indice.join("|"));
+```
+
+<Respuesta>
+
+```text
+Tienda|  Ofertas|    Zapatillas|  Contacto
+```
+
+El nivel es la sangría: `h1` a la izquierda, `h2` con dos espacios, `h3` con cuatro. Así se
+ve el índice de la página. Si el nivel se elige por el tamaño y no por la jerarquía, el índice sale
+torcido, y eso es exactamente lo que verá quien navega por encabezados.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="semantica-saltos-de-nivel" />
+
+<Pregunta id="semantica-h1-unico" />
+
+Hasta aquí ya puedes auditar la estructura de una página a mano. Mejor aún, con una función: este es
+el primer ejercicio.
+
+<Ejercicio id="semantica-auditar-encabezados" />
+
+---
+
+## Capa 3: las puertas con pomo (controles nativos)
+
+Vuelve al ticket #802. La causa: el botón estaba escrito así.
+
+```html
+<div class="btn" onclick="anadir()">Añadir al carrito</div>
+```
+
+`onclick` funciona en cualquier elemento, así que el ratón lo atiende y todo "parece" correcto. Pero un
+`<div>` no es focusable, de modo que Tab pasa de largo; no se activa con Enter ni con Espacio; y no
+le dice a la tecnología de asistencia que es un botón. MDN lo advierte: un componente interactivo
+construido con elementos no interactivos no aparece como tal en el árbol de accesibilidad.
+
+`<button type="button">`, en cambio, trae todo eso de serie: foco con Tab, activación con Enter y
+Espacio, y el rol de botón. El criterio 4.1.2 de WCAG (nombre, rol y valor) es explícito en que los
+controles HTML estándar, usados según la especificación, ya lo cumplen.
+
+<Callout type="clave">
+Puedes parchear el div con `tabindex="0"`, `role="button"` y manejadores de teclado. Pero es
+reimplementar a mano lo que `<button>` ya hace. La primera regla de ARIA del W3C lo dice: si existe un
+elemento HTML nativo con la semántica y el comportamiento que necesitas, úsalo en lugar de reutilizar
+un elemento y añadirle ARIA. Lo verás en detalle en la siguiente lección.
+</Callout>
+
+<Pregunta id="semantica-boton-vs-div" />
+
+### Enlace o botón: la pregunta de "¿adónde?"
+
+Los dos son focusables por defecto, pero significan cosas distintas. Un **enlace** (`<a href>`) lleva
+**a algún sitio**: otra página, un ancla, un archivo. Un **botón** hace **algo** en la página actual:
+enviar, abrir un diálogo, borrar. De ahí vienen los extras que usa la gente sin pensar: abrir un enlace en
+una pestaña nueva, copiar su dirección, guardarlo como favorito. Todo eso se rompe cuando un enlace es
+en realidad un botón disfrazado (`<a href="#" onclick="…">`): MDN advierte de comportamientos
+inesperados al copiar o arrastrar el enlace, al abrirlo en otra pestaña, y cuando el script aún no ha
+cargado o falla.
+
+<Pregunta id="semantica-enlace-vs-boton" />
+
+Dentro de un `<form>`, un `<button>` sin `type` actúa como botón de envío; si no debe enviar nada,
+escribe `type="button"`.
+
+---
+
+## Capa 4: las leyendas (tablas, imágenes, idioma)
+
+### Tablas: cabeceras de verdad
+
+El ticket #803 (el lector que lee números sueltos) se resuelve declarando **qué celdas son cabecera**.
+Una tabla accesible usa `<caption>` para el título y `<th>` para las cabeceras; el atributo
+`scope` indica si el `<th>` encabeza una columna (`col`) o una fila (`row`):
+
+```html
+<table>
+  <caption>Guía de tallas de la zapatilla Aire</caption>
+  <thead>
+    <tr>
+      <th scope="col">Talla</th>
+      <th scope="col">Largo (cm)</th>
+      <th scope="col">Ancho (cm)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><th scope="row">38</th><td>24</td><td>9</td></tr>
+    <tr><th scope="row">42</th><td>27</td><td>10</td></tr>
+  </tbody>
+</table>
+```
+
+La negrita de un `<td><b>` es solo presentación y no transmite la relación. Los `<th>` sí.
+
+<AntesDeSeguir>
+
+Tratado como datos, el efecto de las cabeceras es poder reconstruir de qué es cada número. ¿Qué
+imprime?
+
+```js
+const columnas = ["Talla", "Largo (cm)", "Ancho (cm)"];
+const filas = [["38", 24, 9], ["42", 27, 10]];
+
+function anunciar(fila, columna, conCabeceras) {
+  const celda = filas[fila][columna];
+  return conCabeceras ? filas[fila][0] + ", " + columnas[columna] + ": " + celda : String(celda);
+}
+console.log([anunciar(1, 1, false), anunciar(1, 1, true)].join(" | "));
+```
+
+<Respuesta>
+
+```text
+27 | 42, Largo (cm): 27
+```
+
+Sin cabeceras, el lector solo puede decir "27". Con las cabeceras de fila y de columna, puede situarlo
+("talla 42, largo: 27"). Es una simulación: cómo lo diga cada lector de pantalla concreto depende
+del programa y de su configuración.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="semantica-tabla-cabeceras" />
+
+### Imágenes: el atributo alt
+
+El criterio 1.1.1 (nivel A) pide que todo contenido no textual tenga una alternativa de texto que
+cumpla el **propósito equivalente**. Eso da tres casos:
+
+- **Informativa:** el `alt` dice lo mismo que la imagen. `alt="Ventas de 2026: crecen de 12 a 19 millones"`.
+- **Decorativa:** `alt=""`. MDN: un alt vacío indica que la imagen no es parte clave del contenido y
+  que los navegadores no visuales pueden omitirla. Es una declaración, no un olvido.
+- **Con función:** si la imagen está dentro de un enlace o botón, el `alt` describe la acción o el
+  destino, no la imagen.
+
+El error más común no es olvidar el atributo, sino rellenarlo con lo que sea: `alt="imagen"` o el
+nombre del archivo no sirven a nadie. Y el error contrario: **un alt ausente no es lo mismo que uno
+vacío**. Sin el atributo, el navegador no sabe si es decorativa o si te olvidaste.
+
+<Pregunta id="semantica-alt-vacio-vs-ausente" />
+
+<Pregunta id="semantica-alt-informativo" />
+
+<Ejercicio id="semantica-auditar-imagenes" />
+
+### Idioma y viewport: dos líneas en el `<head>`
+
+Para el criterio 3.1.1 (nivel A) el idioma de la página debe poder determinarse programáticamente, y en
+HTML eso es `<html lang="es">`. Este mismo proyecto lo hace en su layout raíz. Cuando un pasaje va en otro
+idioma, el 3.1.2 (AA) pide marcarlo con su propio `lang`.
+
+El `<meta name="viewport" content="width=device-width">` (la forma recomendada por MDN) hace que
+la página se ajuste al ancho del dispositivo. En Next.js se configura con el export `viewport`. Y una
+advertencia: **no desactives el zoom** con `user-scalable=no`, porque impide leer a quien tiene baja
+visión; MDN recuerda que WCAG exige poder escalar al menos 2×.
+
+<Pregunta id="semantica-lang-pagina" />
+
+---
+
+## Resolver el caso
+
+Con las tres capas en la mano, los tres tickets tienen la misma solución: **decir con el marcado lo que
+ya se decía con el diseño**.
+
+**#801, ir al contenido.** La cabecera pasa a `<header>`, el menú a `<nav aria-label="Principal">`, la
+ficha a `<main>` y el pie a `<footer>`. Un lector de pantalla puede listar los landmarks y saltar a
+`main`; además se puede añadir un enlace de salto al principio.
+
+**#802, el botón.** `<div class="btn" onclick>` pasa a `<button type="button">`. El estilo se conserva (CSS
+es independiente de la etiqueta), y aparecen el foco, el Enter, el Espacio y el rol.
+
+**#803, la tabla.** `<caption>` más `<th scope="col">` y `<th scope="row">`: cada número vuelve a
+tener su cabecera.
+
+<Ejercicio id="semantica-auditar-landmarks" />
+
+Para cerrar el círculo, el camino inverso: en lugar de auditar, **generar** marcado correcto. Una
+tarjeta de noticia es el caso de libro, porque mezcla un artículo, un enlace, una imagen y una fecha.
+
+<Ejercicio id="semantica-tarjeta-articulo" />
+
+<Callout type="clave">
+El HTML semántico se resume en **declarar la estructura con el elemento que ya la tiene**: landmarks
+para las zonas, `<h1>`–`<h6>` sin saltos para el índice, `<button>` para acciones y `<a href>` para
+destinos, `<table>` con `<caption>` y `<th scope>`, `alt` pensado para cada imagen y `lang` en `<html>`.
+Todo eso es gratis; ARIA es para lo que HTML no ofrece.
+</Callout>
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Un `<div>` o `<span>` con `onclick` en lugar de un `<button>`.
+- Un `<a href="#">` que hace de botón.
+- Elegir el nivel del encabezado por su tamaño en pantalla.
+- `alt` ausente (cuando debería ser descriptivo o vacío), o relleno con `imagen` o el nombre del archivo.
+- Más de un `<main>` visible, o `<section>` sin nombre convertida en la única estructura de la página.
+- Tablas de datos hechas con `<div>`, o con `<td>` en negrita en lugar de `<th>`.
+- Olvidar el `lang` del `<html>`, o desactivar el zoom con el viewport.
+</Callout>
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves una página como la ve un programa: zonas (landmarks), un índice (encabezados), controles que
+se pueden alcanzar y activar (button y a), tablas con cabeceras e imágenes con una alternativa de texto
+pensada. Puedes explicar por qué un `<div onclick>` pierde foco, teclado y rol, cuándo un `<header>` es
+banner y cuándo es solo la cabecera de un artículo, por qué `alt=""` y un `alt` ausente son cosas
+distintas y por qué la mayor parte de la accesibilidad se consigue gratis eligiendo bien la etiqueta.
+
+Queda la parte donde más se rompe esa promesa: los **formularios**. Un campo sin etiqueta, un error que
+solo se ve en rojo, un foco que desaparece. En la siguiente lección verás cómo el HTML nativo valida y
+describe los campos, cómo se mide el contraste con la fórmula oficial de WCAG, y cuándo, y solo
+entonces, hace falta ARIA.

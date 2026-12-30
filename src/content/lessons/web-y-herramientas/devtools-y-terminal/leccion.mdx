@@ -1,0 +1,400 @@
+## Tres tickets que no se arreglan mirando el código
+
+Un martes cualquiera, tres mensajes en el canal del equipo.
+
+> **#1311 — "El botón 'Pagar' no hace nada en producción."** En tu máquina funciona. El código es
+> el mismo. Nadie ve ningún error en pantalla.
+
+> **#1318 — "En mi portátil nuevo, `pnpm` no existe."** Un compañero ha instalado pnpm hace cinco
+> minutos y la terminal le responde que no encuentra el comando. En su script de despliegue, además,
+> las rutas se rompen cuando alguien escribe `../` o una barra de más.
+
+> **#1322 — "La app arranca en mi terminal pero no en la de mi compañero."** Dice que la variable
+> `API_URL` "desaparece". Otro día, `DEBUG=false` dejó activado el modo depuración.
+
+En los tres casos, **leer el código no basta**: la información está fuera, en la conversación con el
+servidor, en el entorno donde se ejecuta tu programa o en la forma en que el sistema encuentra los
+comandos. Para esto existen dos herramientas que todo desarrollador necesita dominar: las
+**DevTools** del navegador y la **terminal**. Al final vas a poder responder:
+
+1. ¿Qué panel de DevTools enseña si la petición del botón llegó a salir, qué respondió el
+   servidor y dónde se fue el tiempo?
+2. ¿Qué hace la terminal cuando escribes `pnpm`, por qué puede decir que no existe, y por qué la
+   misma variable de entorno vale en una terminal y no en otra?
+3. ¿Qué cambia entre bash, zsh y PowerShell, y qué puedes dar por supuesto en todos?
+
+---
+
+## De dónde vienen estas herramientas
+
+La terminal no es lo que parece. MDN lo distingue con precisión: **un terminal es un programa que
+arranca y se conecta a un shell**, y el **shell** es el que lee tus comandos y los ejecuta. Por eso
+puedes tener la misma terminal con bash, zsh o PowerShell dentro. Linux y macOS traen una terminal
+tipo Unix por defecto; en Windows, MDN señala que el `cmd` clásico tiene menos paridad con las
+herramientas Unix y recomienda instalar WSL para trabajar al estilo Unix.
+
+La filosofía de las herramientas de Unix explica por qué los comandos son tan pequeños: cada una
+hace una cosa, **imprime texto** en la salida estándar (*STDOUT*) y puede **leer texto** de la
+entrada estándar (*STDIN*). Eso permite encadenarlas con tuberías y construir cosas grandes con
+piezas pequeñas. Lo verás en acción en unos párrafos.
+
+Las DevTools resuelven lo contrario de adivinar. En vez de imprimir mensajes y suponer, el navegador te enseña por dentro lo que carga, lo que ejecuta y lo que pinta. Aquí
+usamos la documentación de **Chrome DevTools**; otros navegadores traen herramientas análogas.
+
+---
+
+## El taller
+
+Una sola imagen para toda la lección: **un taller mecánico**.
+
+Las **DevTools** son el **banco de diagnóstico**: abres el capó con el motor en marcha y cada
+instrumento mide algo distinto (el panel Network mide el flujo, Performance mide el rendimiento,
+Sources te deja parar el motor en un instante exacto). No arreglas el coche mirando la carrocería.
+
+La **terminal** es el **mostrador**: en vez de señalar con el dedo (la interfaz gráfica), hablas con
+el mecánico con **frases precisas**: un verbo (el comando), unos complementos (los argumentos) y
+unos matices (las opciones o *flags*). Y el mecánico trabaja en su entorno: tiene un cuaderno de
+variables (entorno), una lista de estantes donde busca herramientas (PATH) y unas llaves que decide
+a quién dar (permisos).
+
+---
+
+## DevTools: el banco de diagnóstico
+
+Se abren con **F12** o **Ctrl+Mayús+I** (**Cmd+Opción+I** en Mac), según la documentación de Chrome. La
+documentación oficial las organiza en pestañas, cada una con su trabajo:
+
+| Panel | Para qué sirve |
+|---|---|
+| **Elements** | Ver y cambiar el DOM y el CSS |
+| **Console** | Ver mensajes y ejecutar JavaScript |
+| **Sources** | Depurar JavaScript (breakpoints), guardar fragmentos y sobrescribir contenido |
+| **Network** | Ver y depurar la actividad de red |
+| **Performance** | Encontrar mejoras de carga y de rendimiento en ejecución |
+| **Application** | Inspeccionar los recursos cargados y el almacenamiento (localStorage, cookies, bases de datos) |
+| **Memory** | Encontrar problemas de memoria, como fugas |
+
+### Elements y Console
+
+En **Elements** ves el DOM vivo: el árbol que construyó el navegador (el que viste en la lección
+anterior), no el HTML que llegó por la red. Puedes editar un nodo o una regla de CSS y ver el
+efecto al instante. Lo que cambias vive en esa copia en memoria: es ideal para probar, pero no
+modifica tu código fuente.
+
+**Console** muestra los mensajes de `console.log` y compañía, con niveles de gravedad que sirven de
+filtro (`log` es información, `warn` aviso, `error` error con su traza de pila), `console.table`
+para ver un array de objetos como tabla y `console.group` para agrupar mensajes. También es un
+lugar donde ejecutar JavaScript en la página que tienes abierta.
+
+### Network: leer una petición
+
+Este es el panel que resuelve el ticket #1311. Con DevTools abiertas **antes** de recargar, cada
+petición que hace la página aparece como una fila. Los controles que más usarás:
+
+- **Disable cache**: la documentación lo describe como la forma de emular cómo vive tu sitio un
+  usuario que lo visita por primera vez. Hazlo cuando quieras comprobar lo que descarga *sin*
+  la ayuda de la caché que viste en la lección anterior.
+- **Preserve log**: conserva las peticiones entre cargas de página. Imprescindible cuando la
+  navegación o una redirección borra el registro justo antes de que pudieras verlo.
+- **Throttling**: simula conexiones lentas (4G rápido, 4G lento, 3G) o perfiles personalizados.
+- **Filtros por tipo**, como **Fetch/XHR** para ver solo las llamadas a APIs.
+
+Al hacer clic en una petición se abren sus pestañas:
+
+- **Headers**: las cabeceras, en secciones *General* (URL, método, estado), *Request Headers* y
+  *Response Headers*. Aquí confirmas `Cache-Control`, `Set-Cookie`, `Content-Type`…
+- **Payload**: lo que envió la petición, es decir, los parámetros de consulta y los datos de
+  formulario.
+- **Preview** y **Response**: el cuerpo de la respuesta (Preview es una vista renderizada, útil sobre
+  todo para imágenes; Response muestra el cuerpo).
+- **Timing**: el desglose de tiempos.
+- **Cookies**: las cookies que viajaron en la petición.
+
+La columna **Status** te da el código de estado (los de la lección anterior) y, cuando la
+petición ni siquiera pudo completarse, algo distinto: `CORS error`, `(failed)` con el motivo, o
+`(blocked:origin)` si hay cabeceras mal configuradas. La tabla resalta en rojo las peticiones
+bloqueadas.
+
+La pestaña **Timing** reparte el tiempo en fases, que encajan con el recorrido del URL al píxel:
+
+1. **Queueing**: la petición espera (hay otras de mayor prioridad, o ya hay seis conexiones TCP abiertas
+   con ese origen en HTTP/1.x).
+2. **DNS lookup**: resolver la IP, si hacía falta una consulta nueva.
+3. **Initial connection**: establecer la conexión, con los handshakes de TCP y la negociación TLS.
+4. **Waiting for server response (TTFB)**: esperar el primer byte de la respuesta.
+5. **Content download**: recibir la respuesta.
+
+Una barra enorme en la fase de espera significa "el tiempo se fue antes de que llegara nada", que
+es muy distinto de una descarga lenta. Distinguirlo es justo lo que no puedes hacer leyendo código.
+
+<Pregunta id="devtools-panel-peticion" />
+
+<Pregunta id="devtools-timing-ttfb" />
+
+Por último, **Copy as cURL** (clic derecho en la petición, *Copy*) te da un comando para repetir
+exactamente esa petición desde la terminal, con sus cabeceras. Es el puente entre las dos mitades
+de esta lección.
+
+<Callout type="clave">
+
+Ante un "no hace nada": abre **Network** y comprueba, por este orden, **(1)** ¿salió la petición?
+**(2)** ¿qué estado devolvió? **(3)** ¿qué dice el cuerpo de la respuesta? **(4)** ¿dónde se fue el
+tiempo? Cada respuesta descarta mitad del problema.
+
+</Callout>
+
+Esa misma lectura se puede automatizar. Cuando el registro de red es largo, conviene resumirlo en código:
+cuántas peticiones fallaron, cuál fue la más lenta, qué se descargó de verdad y qué pesa demasiado. En este
+ejercicio analizas un registro simplificado, parecido a lo que exporta el panel Network.
+
+<Ejercicio id="devtools-analizar-registro-red" />
+
+### Sources: parar el tiempo
+
+El panel **Sources** te deja ver los archivos que cargó la página, editar CSS y JavaScript y,
+sobre todo, **depurar**: poner puntos de parada, avanzar línea a línea e inspeccionar variables. La
+documentación enumera los tipos de breakpoint:
+
+- **De línea**: pausa en una línea concreta.
+- **De línea condicional**: pausa en esa línea solo si se cumple una condición. Ideal para un bucle
+  de miles de iteraciones donde falla una.
+- **Logpoint**: imprime un mensaje en la consola **sin pausar**; sustituye a los `console.log`
+  temporales sin tocar el código.
+- **De cambio en el DOM**: pausa cuando se elimina un nodo o cambian sus atributos o hijos.
+- **XHR/fetch**: pausa donde se envía una petición cuya URL contiene un texto.
+- **De escucha de evento**: pausa en el código del escucha cuando se dispara un evento, como un clic.
+
+<Pregunta id="devtools-breakpoint-condicional" />
+
+Y desde el propio código puedes pausar con la sentencia `debugger`, como un breakpoint escrito a
+mano. Un detalle de MDN que conviene saber:
+
+<AntesDeSeguir>
+
+Si un visitante abre tu página sin DevTools, ¿qué pasa al llegar a `debugger`?
+
+```js
+function sumar(a, b) {
+  debugger;
+  return a + b;
+}
+console.log(sumar(2, 3));
+```
+
+<Respuesta>
+
+```text
+5
+```
+
+Según MDN, la sentencia invoca la funcionalidad de depuración disponible y, **si no hay ninguna,
+no tiene efecto**. El código se ejecuta con normalidad. Pero con DevTools abiertas, la ejecución se
+detiene en esa línea: por eso un `debugger` olvidado es un fallo, aunque casi nadie lo note.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="devtools-debugger-sin-depurador" />
+
+### Performance y Application
+
+**Performance** graba cómo se comporta la página **mientras corre**. Pulsas *Record*, interactúas y
+pulsas *Stop*; el resultado incluye la gráfica de llamas del **hilo principal**: el eje horizontal
+es el tiempo, cada barra un evento, y las barras más anchas son las que más tardaron. Las apiladas
+verticalmente son llamadas anidadas. Cuando una tarea es demasiado larga, el panel la marca con un
+triángulo rojo (y sombrea en rojo la parte que supera los 50 ms), una pista de que algo bloquea el hilo (la lección anterior explicaba
+por qué: un `<script>` o una función pesada impide pintar). Es la herramienta que usarás cuando
+algo se sienta lento aunque la red esté bien.
+
+**Application** es la ventana a lo que la página guarda: almacenamiento local, cookies y bases de
+datos. Si en la lección anterior leíste un `Set-Cookie`, aquí ves el resultado con sus atributos.
+
+---
+
+## La terminal: el mostrador
+
+Una instrucción en la terminal tiene tres partes: un **comando** (la acción), **argumentos** (sobre
+qué) y **opciones** o *flags* (cómo). Por ejemplo, en `ls -lah /tmp`: comando `ls`, opciones
+`-lah` (MDN explica que normalmente varias opciones cortas se pueden juntar tras un solo guion) y argumento
+`/tmp`.
+
+### Dónde estás y a dónde vas
+
+La terminal siempre tiene un **directorio de trabajo actual**. Las rutas pueden ser **absolutas**
+(empiezan por `/` y no dependen de dónde estés) o **relativas** (se cuentan desde donde estás).
+`..` significa "el directorio padre". MDN muestra `cd Desktop` para entrar y `cd ..` para subir, y
+`cd` no es un programa aparte sino una orden interna (*builtin*) del shell; según el manual de bash,
+al cambiar con éxito de directorio actualiza la variable `PWD`.
+
+Aquí empiezan las diferencias entre sistemas, y conviene tenerlas claras:
+
+| Tarea | bash / zsh (macOS, Linux, WSL, Git Bash) | Windows `cmd` | PowerShell |
+|---|---|---|---|
+| Listar | `ls` | `dir` | `dir` y, en Windows, también `ls` (alias de `Get-ChildItem`) |
+| Entrar en una carpeta | `cd carpeta` | `cd carpeta` | `cd carpeta` (alias de `Set-Location`) |
+| Separador de carpetas en PATH | `:` | `;` | `;` en Windows, `:` en Linux y macOS |
+
+MDN indica además que en Windows se escriben las rutas con barras invertidas (`cd Desktop\project\src`), y que `ls` no funciona en el `cmd` por defecto y que su equivalente es `dir`. La
+documentación de PowerShell dice que `ls` y `dir` son alias de `Get-ChildItem`; es un cmdlet con
+sus propios parámetros, así que no asumas que acepta las mismas opciones que el `ls` de Unix. Para ver
+cualquier alias, ejecuta `Get-Alias`. La regla práctica: **si tu equipo mezcla sistemas, escribe
+los scripts para un shell concreto y dilo**, o usa Node (que tiene `path` y `process.env` iguales
+en todas partes).
+
+### Archivos, tuberías y redirecciones
+
+Los comandos básicos (MDN): `mkdir` crea una carpeta, `touch` un archivo vacío, `cp` copia, `mv`
+mueve o renombra, `cat` imprime un archivo, `grep` busca texto, `man` abre la ayuda de un comando.
+Con `rm` ten cuidado: borra **sin papelera**, y `rm -r` borra carpetas enteras, algo que MDN
+califica de peligroso.
+
+La tubería `|` es la pieza que hace de la terminal algo especial: la salida estándar de un comando
+se conecta con la entrada estándar del siguiente. `ls | wc -l` cuenta las líneas que imprime
+`ls`, es decir, cuántos archivos hay. La redirección `>` envía la salida a un archivo (lo crea, o
+lo **vacía** si ya existía) y `>>` añade al final.
+
+<Pregunta id="terminal-pipe-redireccion" />
+
+### Rutas: la parte que más se rompe
+
+El segundo problema del ticket #1318 eran las rutas con `..` y barras de más. Las reglas de
+resolución son las mismas que usa el módulo `path` de Node (usa `path.posix` para tener siempre el
+estilo Unix):
+
+- `join` une segmentos y normaliza (resuelve `..` y `.`).
+- `resolve` procesa los segmentos **de derecha a izquierda** hasta construir una ruta absoluta; si
+  aún no lo es, usa el directorio de trabajo.
+
+Esto último sorprende: en `resolve("/app/src", "../data", "/tmp", "x.txt")`, el segmento `/tmp` es
+absoluto y descarta todo lo que había antes.
+
+<Pregunta id="terminal-rutas-posix" />
+
+Los ejercicios te harán implementar esa lógica con funciones puras.
+
+### Variables de entorno
+
+Cada proceso lleva consigo un **entorno**: un conjunto de pares nombre-valor que hereda de quien lo
+lanzó. Node lo expone como `process.env`, y tiene reglas que debes tener presentes (están en su
+documentación):
+
+- Los valores son **siempre cadenas**. `process.env.PORT` es `"3000"`, nunca el número.
+- Cambiar `process.env` desde Node afecta solo a ese proceso y a sus hijos, no al shell que lo lanzó.
+- `delete process.env.NOMBRE` elimina la variable; asignar `undefined` no lo hace, la convierte en la
+  cadena `"undefined"` (y la documentación avisa de que asignar valores que no son cadenas está
+  obsoleto).
+- En Windows los nombres no distinguen mayúsculas; en macOS y Linux sí.
+
+Y la sintaxis para fijarlas depende del shell:
+
+| Shell | Fijar `API_URL` en la sesión actual |
+|---|---|
+| bash / zsh | `export API_URL=https://api.dev.test` |
+| PowerShell | `$Env:API_URL = "https://api.dev.test"` |
+
+En bash, según su manual, `export` marca el nombre para que pase al entorno de los comandos
+**ejecutados después**. En PowerShell, la documentación dice que el cambio afecta solo a la sesión
+actual. En ambos casos, **otra terminal abierta no lo ve**. Para que persista hay que escribirlo en
+un archivo de inicio de tu shell (por ejemplo `~/.bashrc` o `~/.zshrc`; en PowerShell, tu perfil `$PROFILE`) o
+en la configuración del sistema.
+
+<Pregunta id="terminal-env-ambito" />
+
+<Pregunta id="terminal-env-cadenas" />
+
+### PATH: dónde busca el sistema
+
+Cuando escribes `pnpm`, el shell no recorre todo el disco: busca un ejecutable con ese nombre en las
+carpetas listadas en la variable **`PATH`**, **en orden**. La documentación de Node lo expresa para
+los comandos que lanza: la búsqueda usa `PATH`. En PowerShell, `$Env:PATH` es "una lista de
+carpetas que el sistema operativo recorre para buscar ejecutables", separadas por `;` en Windows y
+por `:` en el resto. En Windows, además, `PATHEXT` lista las extensiones que se consideran
+ejecutables.
+
+Dos consecuencias prácticas:
+
+- **El orden manda.** Si hay dos `node` en carpetas distintas de PATH, se ejecuta el de la primera.
+- **"Command not found" no significa que no esté instalado**, sino que no está en ninguna carpeta
+  de PATH. Se arregla añadiendo su carpeta a PATH, no copiando archivos.
+
+<Pregunta id="terminal-path-busqueda" />
+
+<Pregunta id="terminal-command-not-found" />
+
+### Permisos
+
+En sistemas tipo Unix, cada archivo tiene permisos de **lectura (r)**, **escritura (w)** y
+**ejecución (x)**, para tres clases: propietario, grupo y otros. `ls -l` los muestra como nueve
+caracteres tras el tipo (`-rw-r--r--` es un archivo normal que el dueño puede leer y escribir y los
+demás solo leer). El permiso `x` es el que permite ejecutar un archivo; en una carpeta, `x`
+significa poder entrar o buscar en ella. En modo numérico, `r` vale 4, `w` vale 2 y `x` vale 1, y
+cada dígito suma las clases: `755` es `rwxr-xr-x`.
+
+Por eso un script descargado no se ejecuta hasta que le das el permiso: `chmod 755 despliegue.sh`.
+Windows tiene un modelo de permisos distinto, y PowerShell añade además una *execution policy*
+(directiva de ejecución) para decidir qué scripts puede correr.
+
+<Pregunta id="terminal-permiso-ejecucion" />
+
+---
+
+## Los tres tickets, resueltos
+
+- **#1311, el botón mudo.** Abre **Network** con *Preserve log* activado y pulsa el botón. Caben tres
+  desenlaces. No aparece ninguna fila: la petición nunca salió, el problema está en el código del
+  cliente (y **Sources**, con un breakpoint de escucha de evento, te dice si el clic llega al
+  manejador). Aparece con estado `500` o `401`: mira *Response* y *Headers*, el problema está en el
+  servidor o en la sesión. Aparece `(failed)` o `CORS error`: es la red o la configuración del
+  servidor, no el código del botón. En los tres casos has pasado de "no hace nada" a una hipótesis
+  comprobable.
+- **#1318, `pnpm` no existe.** La carpeta de pnpm no está en `PATH` de esa sesión: se añade, se
+  abre una terminal nueva y se comprueba. Y las rutas del script se arreglan dejando de concatenarlas
+  y usando funciones de rutas (`join`, `resolve`), que resuelven `..` y duplicados.
+- **#1322, la variable que desaparece.** Se definió con `export` o `$Env:` en una sesión, y la otra
+  terminal tiene su propio entorno. La solución duradera es un archivo de configuración leído al
+  arrancar y una función que **convierta y valide** las variables (son texto: `"false"` es
+  verdadero, `"3000"` no es un número). Eso es lo que construirás en el último ejercicio.
+
+---
+
+## Práctica
+
+Los cuatro ejercicios salen de los tickets. No hay terminal real en este entorno: son funciones
+puras, con el sistema de archivos y el entorno simulados, que es justo como se prueban estas
+cosas en un proyecto serio.
+
+Primero, las rutas del script de despliegue: normalizar, unir y resolver.
+
+<Ejercicio id="terminal-rutas-puras" />
+
+Una terminal convierte la línea que escribes en un array de textos. Escribe un pequeño intérprete de
+argumentos como el que tienen las herramientas de línea de comandos.
+
+<Ejercicio id="terminal-parse-args" />
+
+Y ahora el ticket del `command not found`: busca un comando en PATH como lo haría el shell, con
+estilo Unix y con estilo Windows.
+
+<Ejercicio id="terminal-which-path" />
+
+Para cerrar, el ticket de las variables de entorno: lee la configuración, conviértela a sus tipos y
+avisa de todos los problemas a la vez.
+
+<Ejercicio id="terminal-env-config" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves las DevTools como un banco de diagnóstico con instrumentos distintos: Network para saber
+si salió la petición y dónde se fue el tiempo, Sources para parar la ejecución en el punto exacto,
+Elements y Console para tocar el DOM y probar código, Performance para lo que se siente lento. Y ves
+la terminal como un mostrador donde hablas con frases precisas: puedes explicar qué hace el shell
+cuando escribes un comando, por qué `PATH` y su orden importan, por qué el entorno es
+por sesión y siempre son cadenas, qué significa `rwx`, y qué debes comprobar cuando una guía asume
+un shell que no es el tuyo.
+
+Con estas dos herramientas ya puedes investigar cualquier cosa de la web que se comporte de forma
+rara. Lo siguiente es **guardar tu trabajo con seguridad**: Git. Todo lo que has visto de la
+terminal (rutas, comandos, opciones, entorno) es el terreno donde Git vive.

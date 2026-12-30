@@ -1,0 +1,583 @@
+## El registro que nadie puede enviar
+
+La tienda de zapatillas ya tiene su página de producto con landmarks y botones de verdad. Ahora toca el
+registro de clientes, y el lunes siguiente llegan tres tickets.
+
+> **#811 — "No puedo enviar el formulario".** Uso un lector de pantalla. Al llegar a los campos solo
+> oigo "edición" y "edición", sin saber qué escribir en cada uno. Cuando por fin envío algo, la página no
+> me dice qué ha salido mal; mi compañera dice que "se pone un borde rojo".
+
+> **#812 — "El texto de ayuda no se lee".** Tengo baja visión. El texto gris claro bajo cada campo se
+> me pierde. Y al navegar con teclado, el foco desaparece: no sé dónde estoy.
+
+> **#813 — "El orden de Tab es un salto de rana".** Con teclado paso del correo al botón de enviar y
+> luego vuelvo a la contraseña.
+
+De nuevo, nada de esto es un bug de JavaScript. El formulario "funciona" para quien lo ve con un ratón.
+Al terminar la lección podrás responder:
+
+1. ¿Qué le falta a un campo con solo un `placeholder` para tener nombre, y cómo se lo doy?
+2. ¿Cómo valida el navegador por sí solo, y cómo comunico un error a quien no ve el borde rojo?
+3. ¿Cómo se mide de verdad el contraste, y cuándo es ARIA la herramienta adecuada (y cuándo no)?
+
+---
+
+## Por qué el navegador ya sabe de formularios
+
+Los formularios son una parte central de HTML y el navegador trae mucho resuelto: controles que
+funcionan con teclado, foco, envío y **validación por restricciones**, es decir, atributos como
+`required`, `type="email"`, `pattern`, `min` o `minlength` que el navegador comprueba antes de enviar.
+Cada atributo tiene su bandera de violación en el objeto `ValidityState` (`valueMissing`,
+`typeMismatch`, `patternMismatch`, `tooShort`…), que verás enseguida.
+
+La accesibilidad llegó de otro sitio: las **Pautas de Accesibilidad para el Contenido Web (WCAG)** del W3C,
+cuya versión 2.2 usamos aquí. WCAG organiza los requisitos en criterios con tres niveles de conformidad
+(A, AA y AAA); en este curso tomamos el nivel **AA** como objetivo.
+Cada criterio tiene una página de apoyo, "Understanding", que explica la intención con ejemplos.
+
+Entre una cosa y otra hay un hecho cómodo: **si usas los controles nativos tal como están definidos, gran
+parte del trabajo ya está hecho**. El criterio 4.1.2 (nombre, rol y valor) lo dice sin rodeos: los controles
+HTML estándar, usados según la especificación, ya lo cumplen. El trabajo del desarrollador es no
+romperlos y completarlos.
+
+---
+
+## La ventanilla con su rótulo
+
+Retomamos el edificio de la lección anterior. Cada campo del formulario es **una ventanilla de
+atención**. Quien la ve sabe cuál es por el rótulo pintado encima; quien no la ve necesita que **el rótulo
+esté asociado a la ventanilla**, no solo pintado cerca. Esa es la imagen que ampliamos en cada capa:
+
+- el **rótulo** de la ventanilla es la `<label>`;
+- las **instrucciones** pegadas al cristal son el texto de ayuda;
+- cuando te rechazan el impreso, **el funcionario te explica de viva voz** qué falla, no solo te
+  devuelve el papel con un sello rojo;
+- la **cola ordenada** es el orden de Tab; y tu **dedo señalando** la ventanilla es el foco.
+
+---
+
+## Capa 1: el rótulo de la ventanilla (label y nombre accesible)
+
+La forma de dar nombre a un campo es `<label>`, asociado con el control de dos maneras equivalentes:
+
+```html
+<!-- explícita: for apunta al id del control -->
+<label for="correo">Correo electrónico</label>
+<input id="correo" name="correo" type="email" />
+
+<!-- implícita: el control va dentro del label -->
+<label>
+  Correo electrónico
+  <input name="correo" type="email" />
+</label>
+```
+
+Esa asociación no es solo cosmética. Según MDN, el texto de la etiqueta queda asociado de forma
+programática, así que un lector de pantalla lo lee cuando el foco entra en el campo; y al pulsar o tocar la
+etiqueta, el navegador pasa el foco al campo, lo que agranda el área para activarlo (útil en pantallas
+táctiles). Un detalle fino: si hay varios elementos con el mismo `id`, cuenta el primero del documento; y
+si el `id` no es de un elemento etiquetable, el atributo `for` no hace nada.
+
+### El placeholder no es una etiqueta
+
+El ticket #811 tenía una causa evidente: los campos solo tenían `placeholder`. MDN es muy claro: el
+placeholder **no es una etiqueta ni debe usarse como sustituto**. Desaparece en cuanto escribes, los
+lectores de pantalla no lo anuncian por defecto (sí anuncian la etiqueta) y se muestra con menos contraste
+que el texto normal. Sirve
+para una pista del formato esperado, no para decir de qué es el campo. El criterio 3.3.2 (nivel A) pide que se
+proporcionen etiquetas o instrucciones cuando el contenido requiere entrada del usuario.
+
+<AntesDeSeguir>
+
+Simulemos la asociación como lo haría un navegador: una etiqueta pertenece a un control si su `para`
+(el `for`) coincide con el `id`, y vale solo si tiene texto. ¿Qué imprime?
+
+```js
+const etiquetas = [
+  { para: "correo", texto: "Correo" },
+  { para: "clave", texto: "" },
+];
+const controles = [
+  { id: "correo", placeholder: "tu@correo.com" },
+  { id: "clave", placeholder: "Contraseña" },
+  { id: "edad" },
+];
+const nombre = (c) => etiquetas.find((e) => e.para === c.id && e.texto)?.texto ?? null;
+console.log(controles.map((c) => c.id + "=" + nombre(c)).join(" "));
+```
+
+<Respuesta>
+
+```text
+correo=Correo clave=null edad=null
+```
+
+Solo el campo del correo tiene nombre. El de la contraseña tiene un `placeholder` y una etiqueta con
+`for` correcto, pero la etiqueta está vacía, así que no da nombre a nadie; el de la edad no tiene
+nada. Es una versión recortada de cómo se calcula el nombre accesible: la especificación real tiene más
+fuentes (`aria-label`, `aria-labelledby`…), pero estas dos conclusiones se mantienen: una etiqueta
+vacía no vale y el placeholder no la sustituye.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="formularios-label-y-nombre" />
+
+Cuando no hay un texto visible que sirva de etiqueta (un campo de búsqueda con una lupa, por ejemplo)
+existen `aria-label` y `aria-labelledby`, que dan al control un nombre accesible. Pero primero se intenta
+con una `<label>` visible: es lo que usa todo el mundo, incluidas las personas con baja visión que se
+benefician de ver el texto.
+
+Para detectar controles sin nombre puedes escribir una auditoría. Es el primer ejercicio: recorre un
+formulario y marca los controles y botones que no tienen nombre.
+
+<Ejercicio id="formularios-auditar-nombres" />
+
+---
+
+## Capa 2: tipos de input, validación nativa y la API
+
+### El tipo elige el teclado y la validación
+
+`<input type="email">`, `url`, `number`, `tel`, `date`… cada tipo enseña un teclado adecuado en móviles y,
+en varios casos, añade su propia validación. Para `email` y `url`, un valor que no tiene la sintaxis
+correcta activa la bandera `typeMismatch` (MDN). Un detalle del correo: la especificación de HTML
+define el formato válido con una expresión regular deliberadamente simple, y reconoce que es "una
+violación voluntaria" del RFC 5322, que es a la vez demasiado estricto, demasiado vago y demasiado
+laxo para el uso práctico. Una consecuencia: `ana@localhost` es un correo válido para HTML (el dominio
+no necesita punto).
+
+### Las banderas de ValidityState
+
+Cada restricción tiene su bandera. Las más usadas:
+
+| Atributo | Bandera | Cuándo se activa |
+|---|---|---|
+| `required` | `valueMissing` | Campo obligatorio sin valor |
+| `type="email"`, `type="url"` | `typeMismatch` | La sintaxis no es correcta |
+| `pattern` | `patternMismatch` | El valor no coincide con el patrón |
+| `minlength` | `tooShort` | Menos caracteres que el mínimo |
+| `maxlength` | `tooLong` | Más caracteres que el máximo |
+| `min` / `max` | `rangeUnderflow` / `rangeOverflow` | Número o fecha fuera de rango |
+| `setCustomValidity(texto)` | `customError` | Mensaje propio; vacío = sin error |
+
+Además existen `stepMismatch` y `badInput`, y `valid`, que es `true` solo si ninguna restricción falla.
+Con el valor vacío, de las restricciones de la tabla solo `required` puede fallar: las demás no se aplican a una cadena vacía.
+
+Cuatro detalles que se escapan:
+
+- **El `pattern` se ancla.** El navegador lo envuelve como `^(?:patrón)$`: debe coincidir con **todo**
+  el valor, no con una parte. No se escriben barras alrededor, y un patrón inválido se ignora.
+- **`minlength` y `maxlength` cuentan unidades de código UTF-16**, no caracteres percibidos: según MDN
+  eso a menudo coincide con el número de caracteres, pero no siempre (un emoji ocupa dos unidades).
+- **`minlength` y `maxlength` solo se comprueban con la entrada del usuario.** Si tu código asigna
+  `campo.value = "abc"`, no se evalúan, ni siquiera llamando a `checkValidity()` o `reportValidity()`.
+- **Cuidado con el servidor.** Desde las herramientas del navegador o desde una petición a mano se
+  puede saltar cualquier restricción. MDN lo remarca: valida siempre también en el servidor (en este
+  proyecto, con Zod en las Server Actions).
+
+<AntesDeSeguir>
+
+`setCustomValidity` tiene una trampa que MDN subraya. Simulemos un campo con ese método. ¿Qué imprime?
+
+```js
+const campo = {
+  mensaje: "",
+  setCustomValidity(m) {
+    this.mensaje = m;
+  },
+  get customError() {
+    return this.mensaje !== "";
+  },
+};
+
+campo.setCustomValidity("Ese usuario ya existe");
+const antes = campo.customError;
+campo.setCustomValidity("");
+console.log(antes + " " + campo.customError);
+```
+
+<Respuesta>
+
+```text
+true false
+```
+
+Mientras el mensaje no esté vacío, el campo sigue en error y el formulario no se envía. Por eso MDN
+insiste en que hay que volver a llamar a `setCustomValidity("")` cuando el valor ya es correcto: si no,
+el campo se queda bloqueado para siempre.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="formularios-type-email" />
+
+<Pregunta id="formularios-minlength-programatico" />
+
+### Dos funciones para comprobar y mostrar
+
+`checkValidity()` devuelve si el control cumple sus restricciones; `reportValidity()` hace lo mismo y,
+además, muestra el mensaje nativo. Al enviar un formulario con un control inválido, el navegador
+enseña el mensaje del primero que falla y no envía. Si quieres gestionar tú los mensajes, el atributo
+`novalidate` del formulario desactiva la validación nativa al enviar; entonces los mensajes son
+**tu responsabilidad**, y de eso trata la capa siguiente.
+
+<Pregunta id="formularios-validez-campo" />
+
+Para ver las banderas funcionando, el segundo ejercicio reproduce la Constraint Validation sobre
+objetos simples: sin DOM, solo la lógica.
+
+<Ejercicio id="formularios-validar-campo" />
+
+### Autocomplete y grupos de campos
+
+`autocomplete` indica qué dato recoge cada campo con valores estándar (`given-name`, `family-name`,
+`email`, `username`, `new-password`, `current-password`…). Los navegadores y gestores de contraseñas
+pueden rellenarlos, y WCAG lo pide en el criterio 1.3.5 (nivel AA): el propósito de los campos que
+recogen datos del usuario debe poder determinarse programáticamente.
+
+Para grupos de controles relacionados (un conjunto de botones de radio, una dirección), el elemento es
+`<fieldset>` con un `<legend>` como título del grupo.
+
+```html
+<fieldset>
+  <legend>Método de envío</legend>
+  <input type="radio" id="estandar" name="envio" value="estandar" />
+  <label for="estandar">Estándar</label>
+  <input type="radio" id="express" name="envio" value="express" />
+  <label for="express">Exprés</label>
+</fieldset>
+```
+
+<Pregunta id="formularios-autocomplete-criterio" />
+
+---
+
+## Capa 3: el funcionario que explica el rechazo (errores)
+
+Volvemos al ticket #811: "la página no me dice qué ha salido mal". El criterio 3.3.1 (nivel A) es
+claro: si el error se detecta automáticamente, hay que **identificar el campo con error y describir el
+error en texto**. El color o un icono pueden acompañar, pero no pueden ser lo único: los
+documentos de apoyo aclaran que lo importante es que quien es ciego, tiene baja visión o no distingue
+colores pueda saber que hubo un error.
+
+El patrón básico tiene tres piezas:
+
+```html
+<label for="correo">Correo electrónico</label>
+<input
+  id="correo"
+  name="correo"
+  type="email"
+  aria-invalid="true"
+  aria-describedby="correo-ayuda correo-error"
+/>
+<p id="correo-ayuda">Te avisaremos del envío.</p>
+<p id="correo-error">Escribe un correo con formato nombre@dominio.</p>
+```
+
+- **El texto del error** vive en un elemento con `id`: dice qué pasa y cómo corregirlo.
+- **`aria-describedby`** lista los `id` de los elementos que describen al campo. Se pueden pasar varios,
+  separados por espacios, como la ayuda y el error del ejemplo.
+- **`aria-invalid="true"`** indica que el valor no cumple el formato esperado. Los valores válidos son
+  `true`, `false`, y también `grammar` y `spelling`; si falta, vale `false`.
+
+Un matiz que MDN señala: no marques `aria-invalid="true"` en un campo obligatorio **vacío** antes de que
+el usuario intente enviar el formulario. Aún puede estar rellenándolo. Marca el error como respuesta a la
+validación.
+
+<AntesDeSeguir>
+
+`aria-describedby` apunta a elementos por su `id`. Simulemos cómo se resuelve la lista. ¿Qué imprime?
+
+```js
+const doc = {
+  "correo-ayuda": "Te avisaremos del envío.",
+  "correo-error": "Falta la arroba.",
+};
+const describir = (atributo) =>
+  atributo
+    .split(" ")
+    .map((id) => doc[id])
+    .filter(Boolean)
+    .join(" ");
+
+console.log(describir("correo-ayuda correo-error") + "|" + JSON.stringify(describir("otro-id")));
+```
+
+<Respuesta>
+
+```text
+Te avisaremos del envío. Falta la arroba.|""
+```
+
+Los `id` se resuelven en orden y se unen; un `id` que no existe no aporta nada. Por eso importa que el
+elemento exista en la página y que el `id` coincida exactamente. El orden de los `id` en el atributo es el
+orden en que se asocia la descripción.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="formularios-error-accesible" />
+
+El tercer ejercicio es el generador de este patrón: un campo con su etiqueta, su ayuda y su error,
+con los ids bien enlazados y los textos escapados.
+
+<Ejercicio id="formularios-campo-con-error" />
+
+<Callout type="nota">
+Si construyes el formulario con React, la idea es la misma. `htmlFor` en lugar de `for`, y un `id` por
+campo que no se repita entre instancias: para eso existe el hook `useId`, pensado según la documentación
+de React para generar IDs únicos que se pasan a atributos de accesibilidad. No lo llames dentro de
+bucles ni condiciones.
+
+```jsx
+import { useId } from "react";
+
+function Campo({ etiqueta, error, ...props }) {
+  const id = useId();
+  const errorId = id + "-error";
+  return (
+    <>
+      <label htmlFor={id}>{etiqueta}</label>
+      <input
+        id={id}
+        aria-invalid={error ? "true" : undefined}
+        aria-describedby={error ? errorId : undefined}
+        {...props}
+      />
+      {error && <p id={errorId}>{error}</p>}
+    </>
+  );
+}
+```
+</Callout>
+
+---
+
+## Capa 4: la cola ordenada y el dedo señalando (foco y teclado)
+
+Quien no usa ratón avanza con **Tab** por los elementos focusables, y debe poder ver dónde está. WCAG
+lo recoge en dos criterios:
+
+- **2.4.3 Orden del foco (A):** si la página se puede recorrer en secuencia, los componentes reciben
+  el foco en un orden que conserva el significado y la operabilidad.
+- **2.4.7 Foco visible (AA):** toda interfaz operable por teclado tiene un modo en el que el indicador
+  del foco es visible.
+
+Los controles nativos (`<a href>`, `<button>`, `<input>`…) ya son focusables y siguen el orden del
+documento. El ticket #813 viene de otra causa: alguien puso `tabindex` positivos. MDN lo advierte: usa
+**solo `0` y `-1`**; los valores mayores que 0 y los CSS que reordenan visualmente (como cambiar el
+orden de los elementos de un flexbox) rompen el orden esperado. La solución es escribir el HTML en un
+orden lógico.
+
+- `tabindex="0"`: entra en la tabulación según su posición en el documento.
+- `tabindex="-1"`: no es alcanzable con Tab, pero se le puede dar el foco por código (por ejemplo, al
+  abrir un diálogo).
+- `tabindex` positivo: salta la cola. No lo uses.
+
+Y el #812: quitar el indicador de foco sin sustituirlo por otro deja a la persona sin referencia. El
+indicador suele ser un contorno o un borde, y entonces también cuenta como contenido no textual del
+criterio 1.4.11, del que hablamos en la capa siguiente.
+
+<AntesDeSeguir>
+
+Simulemos el orden de Tab con la regla de MDN: primero los `tabindex` positivos, de menor a mayor
+(con empate, por orden del documento), luego los de `0`; el `-1` se queda fuera. ¿Qué imprime?
+
+```js
+const elementos = [
+  { id: "correo", tabindex: 0 },
+  { id: "ayuda", tabindex: -1 },
+  { id: "enviar", tabindex: 1 },
+  { id: "clave", tabindex: 0 },
+];
+const positivos = elementos.filter((e) => e.tabindex > 0).sort((a, b) => a.tabindex - b.tabindex);
+const ceros = elementos.filter((e) => e.tabindex === 0);
+console.log([...positivos, ...ceros].map((e) => e.id).join(" > "));
+```
+
+<Respuesta>
+
+```text
+enviar > correo > clave
+```
+
+El botón "enviar" tenía `tabindex="1"` y, por eso, recibe el foco **primero**, antes que el correo.
+Es exactamente el ticket #813. Quitando el `tabindex` del botón, vuelve a quedar el orden del documento:
+`correo > clave > enviar`. El elemento con `-1` no aparece, y la ayuda no se lee con Tab.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="formularios-orden-de-tabulacion" />
+
+<Profundiza titulo="El tamaño de los objetivos (WCAG 2.5.8)">
+
+WCAG 2.2 añadió el criterio 2.5.8, Tamaño del objetivo (mínimo), de nivel AA: el objetivo de las
+entradas de puntero debe medir al menos 24 por 24 píxeles CSS, salvo excepciones (por ejemplo, objetivos
+más pequeños que dejen suficiente espacio alrededor, o enlaces dentro de una frase). Es una de las
+novedades de la versión 2.2 y relevante en móviles.
+
+</Profundiza>
+
+---
+
+## Capa 5: la letra pequeña que se lee (contraste)
+
+El ticket #812 también hablaba del gris claro. WCAG fija umbrales de **ratio de contraste**:
+
+| Qué | Mínimo | Criterio |
+|---|---|---|
+| Texto normal | 4,5:1 | 1.4.3 (AA) |
+| Texto grande: al menos 18pt, o 14pt en negrita | 3:1 | 1.4.3 (AA) |
+| Componentes de interfaz y partes de gráficos necesarias para entenderlos | 3:1 | 1.4.11 (AA) |
+
+El texto grande son 18pt o 14pt en negrita; la página de Understanding aclara que equivalen a unos 24px
+y 18,5px. Quedan fuera del 1.4.3 el texto de componentes inactivos, la pura decoración, el texto
+invisible, el que forma parte de una imagen con mucho otro contenido, y los logotipos. Y el criterio es
+tajante con el redondeo: **no se redondea** (4,499:1 no cumple 4,5:1).
+
+### La fórmula
+
+No hay que adivinar. WCAG define la **luminancia relativa** de un color sRGB como
+`L = 0,2126·R + 0,7152·G + 0,0722·B`, donde cada canal se linealiza a partir de su valor de 8 bits entre
+0 y 1: si `c <= 0,04045`, `c / 12,92`; si no, `((c + 0,055) / 1,055) ^ 2,4`. El **ratio de contraste** es
+`(L1 + 0,05) / (L2 + 0,05)`, con `L1` la luminancia del color más claro y `L2` la del más oscuro; va de
+1:1 a 21:1. (Hasta mayo de 2021 el umbral escrito era 0,03928 y no 0,04045; la propia nota de WCAG
+aclara que no tiene efecto práctico.)
+
+```js
+const canal = (v) => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+const luminancia = ([r, g, b]) => 0.2126 * canal(r) + 0.7152 * canal(g) + 0.0722 * canal(b);
+```
+
+Con ella, el gris `#767676` sobre blanco da 4,54:1 (cumple) y `#777777` da 4,48:1 (no cumple, por
+una décima). Son valores calculados con la fórmula, no un dato oficial: compruébalos con el ejercicio.
+
+<Pregunta id="formularios-ratio-de-contraste" />
+
+<Pregunta id="formularios-contraste-umbral" />
+
+<Ejercicio id="formularios-calcular-contraste" />
+
+---
+
+## Capa 6: ARIA, la última herramienta
+
+ARIA (*Accessible Rich Internet Applications*) añade roles, estados y propiedades que HTML no ofrece. Pero
+tiene una regla de oro y la guía del W3C "Using ARIA" la formula como la **primera regla de ARIA**: si
+puedes usar un elemento o atributo nativo de HTML con la semántica y el comportamiento que necesitas,
+úsalo en lugar de reutilizar otro elemento y añadirle un rol o estado ARIA. La web.dev lo resume
+igual: ante la duda, HTML semántico.
+
+Las cuatro reglas, resumidas:
+
+1. **Usa HTML nativo** si existe lo que necesitas.
+2. **No cambies la semántica nativa** salvo que no haya más remedio.
+3. **Todos los controles ARIA deben usarse con teclado.** Un `role="button"` debe recibir el foco y
+   activarse con Enter y Espacio: el rol no pone nada de eso.
+4. **No uses `role="presentation"` ni `aria-hidden="true"` en un elemento focusable**: la persona
+   enfocaría "nada".
+
+La Guía de Prácticas de Autoría de ARIA (APG) añade dos principios que dan el tono: "un rol es una
+promesa" (si pones `role="button"`, el elemento tiene que comportarse como un botón) y "ningún ARIA es
+mejor que un mal ARIA".
+
+<Pregunta id="formularios-aria-primera-regla" />
+
+`aria-describedby` y `aria-invalid`, que usaste arriba, son un buen ejemplo del uso legítimo: HTML no
+tiene una forma nativa de enlazar un control con el texto que lo describe, así que ARIA completa lo que
+falta sin cambiar el elemento.
+
+### Animaciones: prefers-reduced-motion
+
+Una última preferencia del usuario que conviene respetar. La media query `prefers-reduced-motion`
+detecta si la persona ha activado en su sistema el ajuste para reducir el movimiento no esencial.
+Admite dos valores: `no-preference` y `reduce`. Está pensada para quienes sienten molestias vestibulares
+con escalados o desplazamientos grandes.
+
+```css
+.tarjeta {
+  transition: transform 300ms ease;
+}
+.tarjeta:hover {
+  transform: scale(1.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tarjeta {
+    transition: none;
+  }
+  .tarjeta:hover {
+    transform: none;
+  }
+}
+```
+
+<Callout type="nota">
+El criterio WCAG que la respalda, 2.3.3 (animación a partir de interacciones: se puede desactivar el
+movimiento disparado por una interacción, salvo que sea esencial), es de nivel **AAA**, no AA. Respetar
+la preferencia es una buena práctica, aunque no sea necesaria para cumplir AA.
+</Callout>
+
+<Pregunta id="formularios-prefers-reduced-motion" />
+
+---
+
+## Los tres tickets, resueltos
+
+**#811, el formulario que no se envía.** Cada campo pasa a tener una `<label for>` visible; el placeholder
+queda como pista de formato. Los errores se escriben en un elemento con `id`, el campo recibe
+`aria-invalid="true"` y `aria-describedby`, y se genera el mensaje en texto (criterio 3.3.1). Se añade
+`autocomplete` a los campos de datos personales (1.3.5).
+
+**#812, contraste y foco.** El gris de la ayuda se sube a un valor con ratio de al menos 4,5:1 calculado con
+la fórmula de WCAG, y se restituye un indicador de foco visible (2.4.7) con un contraste de al menos 3:1
+(1.4.11).
+
+**#813, el orden de Tab.** Se eliminan los `tabindex` positivos y se reordena el HTML para que el orden
+del documento sea el orden lógico.
+
+<Callout type="clave">
+Un formulario accesible empieza por **HTML nativo bien usado**: `<label>` para cada control,
+`type`, `required`, `pattern` y compañía para validar, `<fieldset>` y `<legend>` para agrupar,
+`autocomplete` para los datos del usuario y el orden del documento como orden de Tab. ARIA completa lo
+que falta (el enlace entre un campo y su error); no lo reemplaza. Y la validación del cliente nunca sustituye
+a la del servidor.
+</Callout>
+
+<Callout type="cuidado">
+Errores comunes:
+
+- Un `placeholder` como única etiqueta, o una `<label>` sin `for` ni control dentro.
+- Un error que solo se comunica con el color del borde, o con un mensaje genérico que no dice qué campo falla.
+- Marcar `aria-invalid="true"` en campos que aún no se han tocado.
+- Dar por buena una validación de `minlength` hecha con `campo.value = …` desde JavaScript.
+- `tabindex` mayor que 0, o quitar el contorno del foco sin poner otro indicador.
+- Redondear el contraste: 4,499 no es 4,5.
+- `role="button"` en un `<div>` sin foco ni teclado, o cualquier `role` donde ya hay un elemento nativo.
+</Callout>
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un formulario con dos pares de ojos: el de quien lo ve y el de quien lo recorre con el teclado
+o con un lector. Puedes explicar por qué `label for` y no `placeholder`, qué banderas activa cada
+restricción y por qué `minlength` no se comprueba si lo asigna un script, cómo se enlaza un mensaje de
+error con su campo con `aria-describedby` y `aria-invalid`, qué órdenes de Tab produce un `tabindex`
+positivo, cómo se calcula el ratio de contraste con la fórmula oficial y por qué la primera regla de
+ARIA es no usarla cuando HTML ya lo resuelve.
+
+Con esto cierras la base de HTML y accesibilidad. Lo que sigue es el otro lado del navegador: **CSS**,
+la cascada que decide qué regla gana, el modelo de caja y los layouts con flexbox y grid. Ahí el
+contraste y el foco que has aprendido a medir se convertirán en propiedades que ya sabes cómo
+verificar.

@@ -1,0 +1,475 @@
+## Un ticket que parecía de cinco minutos
+
+Es martes y te asignan un ticket que parece de maquetación básica:
+
+> **#611 — "El botón de pagar sale gris y el formulario se sale en el móvil".** En la página de
+> checkout, el botón principal debería ser azul y se ve gris. Y en pantallas de 360px el campo del
+> correo sobresale por la derecha y aparece scroll horizontal.
+
+El botón es tuyo. Tu regla es de una línea y no tiene pérdida:
+
+```css
+.btn-primary {
+  background: #0a58ca;
+}
+```
+
+Pero la página del checkout arrastra una hoja de estilos antigua, de una época en la que se
+estilaba todo con ids:
+
+```css
+#checkout button {
+  background: #ddd;
+}
+```
+
+Tu regla se escribió **después** y aun así pierde. Pruebas con `!important` y "funciona", pero un
+compañero te avisa de que eso es una deuda: la próxima vez que alguien necesite sobrescribir el
+botón, tendrá que escribir otro `!important` más fuerte. Y el formulario:
+
+```css
+.campo {
+  width: 100%;
+  padding: 16px;
+  border: 1px solid #999;
+}
+```
+
+`width: 100%` debería ajustarse al contenedor, ¿no? Entonces, ¿por qué sobra?
+
+Cuatro preguntas que esta lección va a responder:
+
+1. ¿Por qué `#checkout button` le gana a `.btn-primary` aunque esté escrito antes?
+2. ¿Qué hace realmente `!important`, y qué usan los equipos modernos en su lugar?
+3. ¿Por qué `width: 100%` más `padding` se sale del contenedor?
+4. ¿Qué significan `rem`, `em`, `%` y `vw`, y cuándo conviene cada una?
+
+Las dos primeras son de la **cascada**. Las dos últimas, del **modelo de caja**. Juntas explican
+casi todos los "el CSS no hace lo que escribí".
+
+---
+
+## Por qué existe una "cascada"
+
+CSS nació en los años noventa con una idea poco habitual: que una misma página pudiera recibir
+estilos de **varias fuentes a la vez**. Las del navegador (el aspecto por defecto de un `<h1>` o de
+un enlace), las que el propio usuario podía configurar, y las que escribe el autor de la página. Si
+tres hojas distintas dicen cosas distintas sobre el mismo `color`, alguien tiene que decidir. La
+"C" de CSS, *Cascading*, es esa decisión: un procedimiento fijo para elegir **un único valor** por
+propiedad y por elemento.
+
+Ese procedimiento está definido y es el mismo en todos los navegadores. No es "el último gana".
+Hay un orden de criterios, y el orden de escritura es el último de la lista.
+
+## El paquete con etiquetas contradictorias
+
+Para el resto de la lección piensa en un **almacén de paquetería**.
+
+**Cada elemento de la página es un paquete.** Tiene una caja, con su contenido, su relleno de
+protección, su cartón y su separación en la estantería: eso lo veremos en el segundo acto.
+
+Pero antes de moverlo, al paquete le han pegado **etiquetas con instrucciones** ("frágil", "este
+lado hacia arriba", "no apilar"). Cada propiedad CSS es una instrucción, y a veces hay varias
+etiquetas que se contradicen: una de la empresa de transporte, otra del cliente, otra que alguien
+pegó encima. El mozo de almacén no se queda con la última que ve: sigue un **protocolo de
+desempate**, de la regla más importante a la menos.
+
+> Cuando varias declaraciones compiten por la misma propiedad de un elemento, la cascada las
+> compara criterio a criterio y **para en el primero que distingue a una ganadora**.
+
+Los criterios, en orden, según la documentación de MDN y la especificación:
+
+1. **Relevancia.** Solo compiten las reglas cuyo selector coincide con el elemento y cuyo
+   contexto (por ejemplo, un `@media`) se cumple.
+2. **Origen e importancia.** Quién escribió la regla (navegador, usuario, autor) y si lleva
+   `!important`.
+3. **Contexto y estilos en línea.** El contexto de Shadow DOM (que aquí no tratamos) y el atributo
+   `style` del elemento, que gana a las hojas de estilo.
+4. **Capas** (`@layer`), dentro de cada origen.
+5. **Especificidad** del selector.
+6. **Proximidad de ámbito** (`@scope`, que tampoco tratamos).
+7. **Orden de aparición**: la última gana.
+
+Por eso tu `.btn-primary`, escrito después, perdió: el orden de aparición es el último criterio y
+ya había un ganador en el quinto criterio. Lo vemos en dos pasos.
+
+### Especificidad: tres columnas
+
+La especificidad se expresa como **tres números** que se comparan de izquierda a derecha, columna
+por columna:
+
+| Columna | Suma 1 por cada… |
+|---|---|
+| ids | selector de id (`#checkout`) |
+| clases | clase (`.btn`), atributo (`[type="radio"]`) o pseudoclase (`:hover`) |
+| elementos | selector de tipo (`button`) o pseudoelemento (`::before`) |
+
+`#checkout button` es **1-0-1**. `.btn-primary` es **0-1-0**. Se mira primero la columna de ids: 1
+frente a 0, y ahí se acaba la comparación. Cuántas clases haya da igual: **las columnas no se
+acarrean**. Tampoco importa que 150 selectores de tipo se junten: nunca superan a una clase.
+
+El selector universal `*` y los combinadores (espacio, `>`, `+`, `~`) no suman nada. Un estilo
+puesto en el atributo `style` del elemento (en línea) gana a cualquier regla normal de hoja de
+estilos (las animaciones CSS lo superan, pero no las vemos aquí) y, entre declaraciones de autor, solo lo
+supera un `!important`.
+
+<AntesDeSeguir>
+
+¿Quién gana, y por qué? Un `<a>` dentro de `<footer class="legal">`:
+
+```css
+footer a { color: blue; }
+.legal a { color: green; }
+```
+
+<Respuesta>
+
+Gana el **verde**. `footer a` es 0-0-2 (dos elementos) y `.legal a` es 0-1-1 (una clase y un
+elemento). La columna del medio decide: 1 frente a 0. Que `footer a` tenga más piezas no le sirve:
+las columnas no se mezclan.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="css-cascada-id-vs-clases" />
+
+### Los selectores que "no pesan": :where, :is, :not, :has
+
+Hay selectores funcionales cuya especificidad no sale de la lista de reglas que parece obvia, y
+son una fuente clásica de errores:
+
+- `:where(...)` vale **siempre 0-0-0**, también lo que lleva dentro. Por eso es la herramienta
+  para escribir estilos base **fáciles de sobrescribir**.
+- `:is(...)`, `:not(...)` y `:has(...)` no suman nada por sí mismos: su peso es el del **selector
+  más específico** de su lista de argumentos, coincida o no.
+
+```css
+p                          /* 0-0-1 */
+:is(p)                     /* 0-0-1 */
+div:not(.inner) p          /* 0-1-2 */
+:is(p, #fakeId)            /* 1-0-0: manda el más específico de la lista */
+p:not(#fakeId)             /* 1-0-1 */
+:where(#defaultTheme) a    /* 0-0-1: el id de dentro del where no cuenta */
+```
+
+<Pregunta id="css-cascada-where-empate" />
+
+<Pregunta id="css-cascada-is-especificidad" />
+
+### !important: la etiqueta roja
+
+`!important` sube la declaración a otro nivel: una declaración importante gana a las normales del
+mismo origen y capa, sin importar la especificidad. Si dos declaraciones importantes chocan,
+decide otra vez la especificidad. Resuelve tu ticket en cinco segundos, y por eso es peligroso:
+no arregla el problema de fondo (selectores demasiado pesados) sino que escala la guerra. El
+siguiente que quiera sobrescribirlo tendrá que usar otro `!important` con un selector más
+específico o escrito después.
+
+<Callout type="cuidado">
+
+Reserva `!important` para casos concretos (utilidades que deben ganar siempre, o ajustes de
+accesibilidad del usuario). Si lo necesitas para "ganar a tu propio CSS", el problema es de
+especificidad: baja el peso del selector antiguo o usa capas.
+
+</Callout>
+
+### Capas: el remedio moderno contra las guerras de especificidad
+
+`@layer` (cascade layers) te deja **declarar un orden entre bloques de CSS** que vale por encima de
+la especificidad. Es Baseline "ampliamente disponible", soportado por todos los navegadores
+principales desde marzo de 2022.
+
+```css
+@layer reset, base, components, utilities;
+
+@layer components {
+  .btn-primary { background: #0a58ca; }
+}
+@layer utilities {
+  .bg-gray { background: #ddd; }
+}
+```
+
+La primera línea fija el orden: `reset` es la capa de menor prioridad y `utilities` la de mayor. Para
+declaraciones **normales** ocurre esto:
+
+- Una capa declarada más tarde gana a las anteriores, aunque su selector sea mucho menos específico.
+- Todo lo que está **fuera de cualquier capa** gana a todo lo que está dentro de capas.
+- Volver a escribir `@layer components { ... }` más abajo añade reglas a esa misma capa, sin
+  cambiar su posición en el orden.
+
+Con `!important` el orden se **invierte**: gana la capa declarada primero, y lo que está en capa
+gana a lo que está fuera. (En la tabla completa de la especificación, las animaciones CSS quedan
+por encima de las declaraciones normales y las transiciones por encima de todo, incluso de
+`!important`; no los necesitas para el día a día.)
+
+La solución limpia a tu ticket sería meter la hoja antigua en una capa baja (por ejemplo
+`@import "legacy.css" layer(legacy);`) y dejar tu CSS fuera de capa: tu `.btn-primary` ganaría sin
+tocar `!important` ni el selector.
+
+<Pregunta id="css-cascada-capas-orden" />
+
+<Pregunta id="css-cascada-sin-capa-gana" />
+
+<Pregunta id="css-cascada-important-capas" />
+
+<Profundiza titulo="Origen: navegador, usuario y autor">
+
+Los estilos tienen tres orígenes: el **navegador** (user-agent), el **usuario** (por ejemplo, un
+ajuste de accesibilidad) y el **autor** (tú). Para declaraciones normales gana el autor sobre el
+usuario y este sobre el navegador. Con `!important` el orden se invierte entre orígenes: gana el
+navegador, luego el usuario y por último el autor. La idea es que un ajuste "importante" del usuario
+(letra grande, alto contraste) no pueda ser aplastado por la página.
+
+Y como el origen se compara **antes** que la especificidad, un `p { color: blue }` del autor gana a
+un `:root p { color: red }` del usuario, aunque el selector de este sea más específico.
+
+</Profundiza>
+
+---
+
+## Herencia: lo que se pasa solo
+
+No todo hay que declararlo en cada elemento. Algunas propiedades **se heredan** del padre: `color`,
+`font-family`, `font-size`, `font-weight`, `line-height`, `letter-spacing`, `text-align`,
+`visibility`, `cursor`. Otras no: `margin`, `padding`, `border`, `background`, `display`, `width`,
+`height`, `position`. La razón es práctica: si `border` se heredara, cada hijo de una caja con borde
+dibujaría el suyo.
+
+Cuando una propiedad no tiene valor declarado por la cascada y es heredable, el elemento toma el
+valor calculado de su padre; si no es heredable, toma su valor inicial. Cuatro palabras clave te
+permiten forzarlo:
+
+| Palabra clave | Qué hace |
+|---|---|
+| `inherit` | Toma el valor calculado del padre, también en propiedades que no se heredan |
+| `initial` | Vuelve al valor inicial que define la especificación de esa propiedad |
+| `unset` | Se comporta como `inherit` si la propiedad se hereda de forma natural y como `initial` si no |
+| `revert` | Vuelve al valor que daría la hoja de estilos del navegador (o la del usuario, si existe) |
+
+`revert-layer` es el hermano pequeño de `revert`: deshace lo que se declaró en la capa actual y deja
+que decida la siguiente capa inferior.
+
+<Pregunta id="css-cascada-unset" />
+
+<Callout type="nota">
+
+`initial` y `revert` se confunden mucho. `margin: initial` da 0 (el valor inicial de la propiedad), pero
+`margin: revert` restaura el margen que el navegador pone a un `<p>`. Para un `<button>`, por ejemplo,
+`all: revert` descarta tus estilos y deja los que el navegador da por defecto a ese elemento, que no es lo mismo que `initial`.
+
+</Callout>
+
+---
+
+## El caso, primera mitad
+
+Ya puedes responder las dos primeras preguntas del ticket.
+
+**¿Por qué `#checkout button` ganó?** Porque 1-0-1 pesa más que 0-1-0 y el orden de escritura es el
+último criterio, no el primero. **¿Qué hace `!important`?** Cambia de nivel la declaración y esquiva el
+problema, pero lo agrava. **¿Y la salida buena?** Capas: ordenas los bloques de CSS y dejas de
+depender del peso de cada selector.
+
+Ahora, el formulario que se sale.
+
+---
+
+## Segundo acto: la caja
+
+Volvemos al almacén. Cada elemento es una caja con cuatro capas concéntricas:
+
+- el **contenido** (el producto),
+- el **padding** (el relleno de protección dentro de la caja),
+- el **border** (el cartón),
+- el **margin** (el espacio libre que se deja en la estantería, **fuera** de la caja).
+
+Ahora la pregunta importante: cuando escribes `width: 300px`, ¿a cuál de esas capas te refieres?
+Esa respuesta la decide `box-sizing`:
+
+- **`content-box`** (el valor inicial): `width` y `height` son el tamaño del **contenido**. El padding
+  y el borde se **suman** por fuera.
+- **`border-box`**: `width` y `height` son el tamaño de la caja hasta el **borde** (contenido +
+  padding + borde). El margen nunca está incluido, en ninguno de los dos modelos.
+
+Un ejemplo de la documentación de MDN: `width: 160px; height: 80px; padding: 20px; border: 8px solid`.
+En `content-box` la caja mide 216 x 136px. En `border-box`, 160 x 80px y el contenido se queda en
+104 x 24px.
+
+<Pregunta id="css-box-model-ancho-total" />
+
+Y esto resuelve la pregunta 3 del ticket. `.campo` tiene `width: 100%` (el ancho del contenedor),
+más 2 x 16 de padding y 2 x 1 de borde, que con `content-box` se suman **por fuera**: 34px de más.
+En un contenedor de 360px, el campo mide 394px y sobresale. El arreglo es una línea:
+
+```css
+.campo {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 16px;
+  border: 1px solid #999;
+}
+```
+
+Con `border-box`, ese `100%` incluye el padding y el borde. Por eso casi todas las hojas de estilo
+modernas empiezan por un reset que lo aplica a todo, por ejemplo
+`*, *::before, *::after { box-sizing: border-box; }`. Ten en cuenta que, de fábrica, el navegador ya usa
+`border-box` en algunos controles, como `<button>`, `<select>` y varios tipos de `<input>`: otra razón por
+la que cajas "iguales" se comportan distinto.
+
+<AntesDeSeguir>
+
+Con `box-sizing: border-box`, un elemento tiene `width: 40px` y `padding: 30px` por cada lado. ¿Cuánto mide
+su caja y cuánto su contenido?
+
+<Respuesta>
+
+La **caja** mide 60px (padding de 30 + 30), no 40: el contenido no puede ser negativo, así que se
+queda en 0 y la caja se hace tan grande como el padding y el borde. El contenido mide 0px. MDN
+indica que el contenido no puede ser negativo y se limita a 0, así que no se puede usar `border-box`
+para hacer desaparecer un elemento.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Márgenes que se fusionan (colapsan)
+
+Otra rareza del modelo de caja: los **márgenes verticales** de bloques en flujo normal pueden
+**colapsar**. Si un `<div>` tiene `margin-bottom: 32px` y el siguiente `margin-top: 16px`, la separación no
+es 48px, sino **32px**: el mayor de los dos. Pasa en tres situaciones:
+
+1. entre **hermanos** adyacentes,
+2. entre un **padre y su primer o último hijo**, si no hay borde ni padding que los separen (y, en el
+   margen inferior, siempre que el padre no tenga `height` ni `min-height` definidos),
+3. en un bloque **vacío**, cuyo margen superior e inferior se fusionan.
+
+Con márgenes positivos queda el mayor; con uno positivo y otro negativo, se suman (mayor positivo +
+más negativo); con todos negativos, el más negativo. Sucede solo en vertical.
+
+Y no colapsan: en un contenedor `display: flex` o `grid` (sus hijos), en elementos flotados o con
+posición absoluta, ni entre un padre que crea un nuevo contexto de formato de bloque y sus hijos
+(`display: flow-root` sirve para eso).
+
+<Pregunta id="css-box-model-margenes-colapsan" />
+
+### display: block, inline e inline-block
+
+`display` decide cómo una caja se comporta en el flujo:
+
+- `block`: ocupa su propia línea, antes y después. Acepta `width`, `height` y márgenes verticales.
+- `inline`: fluye dentro del texto, sin saltos de línea antes ni después. **`width` y `height` no se
+  aplican** a los elementos en línea no reemplazados (`span`, `a`, `em`).
+- `inline-block`: una caja de bloque (acepta tamaño) que fluye como un elemento en línea.
+
+<Pregunta id="css-box-model-inline-width" />
+
+<Profundiza titulo="display con dos valores">
+
+`display` en realidad describe dos cosas: cómo se comporta la caja **por fuera** (en el flujo del
+padre) y cómo organiza a sus hijos **por dentro**. `display: block` es `block flow`; `display: flex`
+es `block flex`; `display: inline-flex` es `inline flex`. Esta sintaxis de dos valores permite leer
+todos los `display` con la misma lógica, aunque en el código cotidiano seguirás escribiendo el valor
+de una palabra.
+
+</Profundiza>
+
+---
+
+## Unidades: cuándo usar cada una
+
+Falta la pregunta 4. Las unidades de longitud se dividen en **absolutas** y **relativas**, y la
+elección importa por una razón: la relatividad es lo que hace que una interfaz respete la
+configuración del usuario y se adapte a pantallas distintas.
+
+| Unidad | Relativa a | Úsala para |
+|---|---|---|
+| `px` | Un píxel CSS (1/96 de pulgada) | Bordes finos, sombras, valores que no deben escalar |
+| `rem` | `font-size` del elemento raíz (`html`), 16px por defecto en la mayoría de navegadores | Tipografía y espaciado que deben respetar la preferencia de tamaño del usuario |
+| `em` | `font-size` del **propio** elemento (en `font-size`: el del padre) | Espaciado que debe escalar con el texto del componente (padding de un botón) |
+| `%` | Depende de la propiedad. En `width`, el ancho del bloque contenedor | Anchos fluidos dentro de un contenedor |
+| `vw` / `vh` | 1 % del ancho / alto del viewport | Secciones que ocupan la pantalla; tipografías fluidas |
+| `ch` | El ancho del glifo "0" en la fuente del elemento | Limitar la longitud de línea de texto (por ejemplo `max-width: 65ch`) |
+
+`rem` es la unidad "segura" para texto: si alguien configura su navegador con letra más grande, todo
+lo que está en `rem` crece con ella. Fijar el `font-size` del `html` en `px` puede anular esa preferencia. Y `em`
+tiene el efecto **bola de nieve** que verás en la pregunta siguiente: se compone en cada nivel de
+anidación.
+
+<Pregunta id="css-box-model-em-compuesto" />
+
+### El truco de 100vh en móvil
+
+`100vh` en un móvil mide la altura del viewport "grande", como si la barra de direcciones estuviera
+retraída, así que al cargar la página puede quedar tapada por debajo. Las unidades de viewport
+nuevas resuelven esto con tres variantes: `svh` (viewport **pequeño**, con las barras visibles,
+valor estable), `lvh` (viewport **grande**, con las barras retraídas, también estable) y `dvh`
+(viewport **dinámico**, que sigue a las barras cuando suben o bajan). Están disponibles en los
+tres motores de navegador (Chrome y Edge 108, Firefox 101, Safari 15.4, según web.dev). `vh` equivale
+a `lvh`.
+
+Una regla práctica: `min-height: 100svh` si algo debe caber siempre entero; `100dvh` si quieres que se
+ajuste mientras las barras se mueven, sabiendo que, según web.dev, su valor no se actualiza a 60 fps: el navegador
+lo limita mientras las barras suben o bajan.
+
+<Callout type="clave">
+
+Medir en `rem` lo que depende del texto, en `%` o `fr` lo que depende del contenedor, en `vw`/`dvh` lo que
+depende de la pantalla y en `px` lo que no debe escalar. Y `box-sizing: border-box` en todo.
+
+</Callout>
+
+---
+
+## El caso, resuelto
+
+Volvemos al ticket #611.
+
+1. **El botón gris.** `#checkout button` es 1-0-1 y `.btn-primary` es 0-1-0. La cascada compara
+   origen, capas y especificidad antes que el orden de aparición, así que perdía aunque se escribiera después.
+2. **`!important`.** Gana a todo lo normal del mismo origen y capa, y por eso "arregla" el botón. Pero
+   la próxima persona que necesite sobrescribirlo tendrá que escalar con otro `!important`. La
+   salida sostenible: capas, o bajar el peso del selector antiguo (`:where(#checkout) button`).
+3. **El campo que se sale.** Con `content-box`, `width: 100%` es solo el contenido y el padding y el
+   borde se suman por fuera. `box-sizing: border-box` lo resuelve.
+4. **Las unidades.** `rem` para lo que depende del texto, `%` para lo fluido, `vw`/`dvh` para la
+   pantalla, `px` para lo fijo.
+
+---
+
+## Práctica: la caja de herramientas del ticket
+
+Vas a construir cuatro piezas. El runner solo ejecuta JavaScript, así que no hay CSS aquí: cada
+ejercicio **modela** una regla del navegador como una función, lo que obliga a entenderla de
+verdad. Empieza por el peso de un selector.
+
+<Ejercicio id="css-cascada-calculadora-especificidad" />
+
+Con las especificidades calculadas, el siguiente paso es el protocolo completo de desempate:
+importancia, estilo en línea, capas, especificidad y orden.
+
+<Ejercicio id="css-cascada-resolver-propiedad" />
+
+Pasa al segundo acto con la caja de `.campo`: ¿cuánto mide y cuándo se sale?
+
+<Ejercicio id="css-box-model-tamano-caja" />
+
+Y para cerrar, las fórmulas detrás de `rem`, `em`, `%`, `vw` y `vh`.
+
+<Ejercicio id="css-box-model-conversor-unidades" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves el CSS como un procedimiento y no como una lista de reglas sueltas. Puedes explicar por qué un
+selector "escrito después" pierde, cómo se calcula la especificidad y por qué las columnas no se
+acarrean, qué cambian `:where`, `:is` y las capas, por qué `!important` se vuelve una deuda y qué
+hacen `inherit`, `initial`, `unset` y `revert`. Y del lado de la caja, por qué `width: 100%` se sale
+con `content-box`, cuándo colapsan los márgenes, qué ocurre con `width` en un `span` y qué unidad
+elegir para cada cosa.
+
+Con las cajas medidas, queda decidir **dónde se colocan**. Alinear una fila de botones, repartir el espacio
+entre tarjetas o montar el esqueleto de una página son problemas que, hasta hace poco, se resolvían con
+trucos. La siguiente lección usa dos sistemas diseñados para ello: **flexbox** y **grid**.

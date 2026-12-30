@@ -24,6 +24,19 @@ import Observers from "./dom-y-eventos/observers/leccion.mdx";
 import FormulariosYAlmacenamiento from "./dom-y-eventos/formularios-y-almacenamiento/leccion.mdx";
 import DelegacionDeEventos from "./dom-y-eventos/delegacion-de-eventos/leccion.mdx";
 import UiDesdeElEstado from "./dom-y-eventos/ui-desde-el-estado/leccion.mdx";
+import FuncionesPurasYOrdenSuperior from "./funcional-y-patrones/funciones-puras-y-orden-superior/leccion.mdx";
+import ComposicionYCurrying from "./funcional-y-patrones/composicion-y-currying/leccion.mdx";
+import MemoizacionYComplejidad from "./funcional-y-patrones/memoizacion-y-complejidad/leccion.mdx";
+import ObserverYFactory from "./funcional-y-patrones/observer-y-factory/leccion.mdx";
+import HttpYElNavegador from "./web-y-herramientas/http-y-el-navegador/leccion.mdx";
+import DevtoolsYTerminal from "./web-y-herramientas/devtools-y-terminal/leccion.mdx";
+import GitYGithub from "./web-y-herramientas/git-y-github/leccion.mdx";
+import NodeYNpm from "./web-y-herramientas/node-y-npm/leccion.mdx";
+import HtmlSemantico from "./html-css-accesibilidad/html-semantico/leccion.mdx";
+import FormulariosYAccesibilidad from "./html-css-accesibilidad/formularios-y-accesibilidad/leccion.mdx";
+import CascadaYBoxModel from "./html-css-accesibilidad/cascada-y-box-model/leccion.mdx";
+import FlexboxYGrid from "./html-css-accesibilidad/flexbox-y-grid/leccion.mdx";
+import ResponsiveYVariables from "./html-css-accesibilidad/responsive-y-variables/leccion.mdx";
 
 /**
  * Contenido MDX de cada lección, por id. Los imports son estáticos a propósito:
@@ -51,6 +64,19 @@ export const lessonContent: Readonly<Record<string, () => ReactNode>> = {
   "dom-y-eventos/formularios-y-almacenamiento": () => <FormulariosYAlmacenamiento />,
   "dom-y-eventos/delegacion-de-eventos": () => <DelegacionDeEventos />,
   "dom-y-eventos/ui-desde-el-estado": () => <UiDesdeElEstado />,
+  "funcional-y-patrones/funciones-puras-y-orden-superior": () => <FuncionesPurasYOrdenSuperior />,
+  "funcional-y-patrones/composicion-y-currying": () => <ComposicionYCurrying />,
+  "funcional-y-patrones/memoizacion-y-complejidad": () => <MemoizacionYComplejidad />,
+  "funcional-y-patrones/observer-y-factory": () => <ObserverYFactory />,
+  "web-y-herramientas/http-y-el-navegador": () => <HttpYElNavegador />,
+  "web-y-herramientas/devtools-y-terminal": () => <DevtoolsYTerminal />,
+  "web-y-herramientas/git-y-github": () => <GitYGithub />,
+  "web-y-herramientas/node-y-npm": () => <NodeYNpm />,
+  "html-css-accesibilidad/html-semantico": () => <HtmlSemantico />,
+  "html-css-accesibilidad/formularios-y-accesibilidad": () => <FormulariosYAccesibilidad />,
+  "html-css-accesibilidad/cascada-y-box-model": () => <CascadaYBoxModel />,
+  "html-css-accesibilidad/flexbox-y-grid": () => <FlexboxYGrid />,
+  "html-css-accesibilidad/responsive-y-variables": () => <ResponsiveYVariables />,
   "asincronia/event-loop": () => <EventLoop />,
   "asincronia/promesas": () => <Promesas />,
   "asincronia/async-await": () => <AsyncAwait />,

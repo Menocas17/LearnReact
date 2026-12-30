@@ -1,0 +1,416 @@
+## El mismo producto, dos slugs
+
+Es jueves y llega un ticket con aspecto de limpieza:
+
+> **#702 — "El mismo producto aparece con dos URLs distintas".** "  Camiseta   AZUL  " sale como
+> `/p/camiseta-azul` en el listado y como `/p/-camiseta-azul-` en el detalle. Los enlaces
+> compartidos dan 404 según desde dónde se copien.
+
+Abres el código y encuentras que nadie escribió "la función que genera el slug". Hay varias copias
+de una misma idea, cada una con su orden y sus pequeñas variaciones, repartidas en distintos componentes:
+
+```js
+// listado
+const slug = s.trim().toLowerCase().replace(/\s+/g, "-");
+
+// detalle
+const slug = s.toLowerCase().replace(/\s+/g, "-").trim();
+```
+
+Arreglas una copia y, cuando estás a punto de buscar las demás, aparece un segundo ticket, de otro
+tipo:
+
+> **#703 — "El formulario de perfil tiene 12 `onChange` casi idénticos".**
+
+```jsx
+<input onChange={(e) => update("nombre", e.target.value)} />
+<input onChange={(e) => update("apellido", e.target.value)} />
+<input onChange={(e) => update("email", e.target.value)} />
+{/* … nueve más */}
+```
+
+Los dos tickets son el mismo problema visto desde ángulos distintos: **funciones pequeñas que se
+repiten o se pegan a mano**. Tres preguntas:
+
+1. ¿Por qué el *mismo* texto produce slugs distintos, y dónde debería vivir "el" slug?
+2. ¿Cómo construyes una función grande encadenando funciones pequeñas, sin escribir el pegamento
+   a mano cada vez?
+3. ¿Cómo evitas doce handlers casi idénticos sin ocultar qué hace cada uno?
+
+---
+
+## Trasfondo: la composición de las matemáticas, y un apellido
+
+En matemáticas, **componer** dos funciones es hacer que la salida de una sea la entrada de la
+otra: `(f ∘ g)(x) = f(g(x))`. Es la operación natural cuando tus funciones son "recetas puras",
+que es lo que viste en la lección anterior: si una función solo depende de su entrada y no tiene
+efectos, puedes encadenarla con otra sin preocuparte de lo que haya entre medias.
+
+La idea no es exótica: es la de las tuberías de la shell (`cat archivo | grep error | sort`), donde
+la salida de cada programa es la entrada del siguiente. En programación funcional se usan dos
+nombres para lo mismo según el sentido en que se lee: `compose`, que sigue la notación matemática
+(de derecha a izquierda), y `pipe`, que sigue el sentido de lectura (de izquierda a derecha).
+
+El **currying** tiene un nombre curioso: lo recibe de Haskell Curry, aunque la idea se atribuye
+antes a Moses Schönfinkel. Consiste en transformar una función de varios parámetros, `f(a, b, c)`,
+en una cadena de funciones de un solo parámetro, `f(a)(b)(c)`. En JavaScript es posible por una
+razón que ya conoces: las funciones son valores y pueden **devolver funciones** que recuerdan su
+entorno (los cierres de la lección anterior).
+
+---
+
+## Un modelo mental: la línea de montaje
+
+Para esta lección, piensa en una **línea de montaje**.
+
+Cada función es una **estación**: recibe una pieza, la transforma y la pasa a la siguiente. La
+pieza es el dato (un texto, un array, un objeto). **Componer** es colocar las estaciones en fila.
+Dos reglas hacen que la línea funcione:
+
+- Cada estación recibe **una sola pieza** y entrega **una sola pieza**. Lo que sale de una es
+  exactamente lo que entra en la siguiente.
+- **El orden de las estaciones importa.** Pintar y luego lijar no es lo mismo que lijar y luego pintar.
+
+Y para el currying, una tercera idea: una estación se puede **configurar de antemano**. Una prensa
+que se ajusta a 5 mm una vez y después recibe piezas, en lugar de recibir la pieza y el ajuste a la
+vez cada vez.
+
+### Componer a mano y componer con una función
+
+Sin ayuda, encadenar funciones se escribe de dentro hacia fuera, y eso es difícil de leer cuando
+son muchas:
+
+```js
+const slug = guiones(minusculas(trim(texto)));
+```
+
+Hay que leerlo desde la derecha: primero `trim`, luego `minusculas`, luego `guiones`. La función
+`pipe` hace explícito el orden y construye la línea una vez, para usarla muchas:
+
+```js
+const pipe = (...fns) => (x) => fns.reduce((acc, f) => f(acc), x);
+
+const slug = pipe(trim, minusculas, guiones);
+slug("  Camiseta   AZUL  "); // "camiseta-azul"
+```
+
+`pipe` es un `reduce` (el de la lección anterior, con valor inicial `x`) sobre la lista de
+funciones: el acumulador es la pieza que va pasando de estación en estación. `compose` es lo mismo
+con `reduceRight`, y por eso se lee al revés:
+
+```js
+const compose = (...fns) => (x) => fns.reduceRight((acc, f) => f(acc), x);
+```
+
+<AntesDeSeguir>
+
+Con las mismas tres funciones, solo cambia el orden de la línea. ¿Qué imprime?
+
+```js
+const pipe = (...fns) => (x) => fns.reduce((acc, f) => f(acc), x);
+
+const trim = (s) => s.trim();
+const minusculas = (s) => s.toLowerCase();
+const guiones = (s) => s.replace(/\s+/g, "-");
+
+const slug = pipe(trim, minusculas, guiones);
+const slugMalo = pipe(minusculas, guiones, trim);
+
+console.log(JSON.stringify(slug("  Camiseta   AZUL  ")));
+console.log(JSON.stringify(slugMalo("  Camiseta   AZUL  ")));
+```
+
+<Respuesta>
+
+```
+"camiseta-azul"
+"-camiseta-azul-"
+```
+
+Es el bug del ticket. En `slugMalo` los espacios de los extremos se convierten en guiones **antes**
+de que `trim` pueda quitarlos, y `trim` ya no encuentra espacios que recortar. Las dos líneas usan
+las mismas piezas: la diferencia es solo el orden de las estaciones. Por eso la solución al
+ticket no es arreglar copia por copia, sino **definir una vez la línea** y usarla en todos los sitios.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Fíjate en lo que cambió de fondo. Antes, "el slug" no existía como cosa: solo existían varias
+secuencias de llamadas parecidas. Ahora es un valor con nombre, `slug`, que se puede probar con un
+test, importar y reutilizar. Componer funciones es una manera de **dar nombre a un proceso**.
+
+Esta pregunta pone a prueba que distingues el sentido de las dos formas de componer:
+
+<Pregunta id="fp-composicion-pipe-vs-compose" />
+
+Y una pregunta sobre cómo se lee `compose`:
+
+<Pregunta id="fp-composicion-orden-compose" />
+
+---
+
+## Cada estación, una sola pieza
+
+La primera regla de la línea de montaje, "una pieza entra y una pieza sale", se traduce en dos
+condiciones sobre las funciones que quieras componer.
+
+**Primera: cada función recibe un solo valor.** La `pipe` de arriba solo tiene un parámetro `x`: lo
+que devuelve una función es todo lo que le llega a la siguiente. Si metes una función que espera
+más argumentos, los demás no se le pasan:
+
+<Pregunta id="fp-composicion-un-solo-argumento" />
+
+Esta es una de las razones de ser del currying: convertir funciones de varios argumentos en
+funciones de uno para que encajen en una línea. Lo verás enseguida.
+
+**Segunda: cada función devuelve la pieza.** Es la condición más tonta y la que más tickets
+produce. Una función con llaves y sin `return` devuelve `undefined`, y la estación siguiente
+recibe `undefined`:
+
+<Pregunta id="fp-composicion-olvido-return" />
+
+<Callout type="cuidado">
+
+En una tubería, un paso que devuelve `undefined` suele fallar **en la estación siguiente**, la que
+intenta usar su resultado, y no en la que se olvidó del `return`. Cuando una tubería falla con un
+error raro, lo primero es comprobar qué devuelve cada paso por separado.
+
+</Callout>
+
+<Profundiza titulo="¿Y si una estación necesita más de una pieza?">
+
+Es habitual: `(s, max) => s.slice(0, max)`. Hay dos salidas. La primera es **ajustar la estación
+de antemano** (aplicación parcial o currying, lo que viene a continuación): `recortar(10)` es una
+función de un solo argumento que recuerda el `10`. La segunda es que la primera función de la
+tubería reciba un objeto con todos los datos.
+
+</Profundiza>
+
+---
+
+## Configurar la estación: currying
+
+Mira dos formas de escribir lo mismo:
+
+```js
+const multiplicar = (a, b) => a * b;
+multiplicar(2, 21);
+
+const multiplicarCurry = (a) => (b) => a * b;
+multiplicarCurry(2)(21);
+```
+
+La segunda, `multiplicarCurry`, es la versión *curriada*: recibe `a` y **devuelve una función** que
+recuerda `a` (un cierre) y espera `b`. Es la "fábrica de funciones" que ya viste en la lección
+anterior con `makeAdder`: la prensa que se ajusta una vez.
+
+<AntesDeSeguir>
+
+¿Qué imprime?
+
+```js
+const multiplicar = (a) => (b) => a * b;
+const doble = multiplicar(2);
+
+console.log(doble(21), multiplicar(3)(4));
+console.log([1, 2, 3].map(multiplicar(10)).join(","));
+```
+
+<Respuesta>
+
+```
+42 12
+10,20,30
+```
+
+`multiplicar(2)` devuelve una función ya ajustada que recuerda `a = 2`: la guardas en `doble` y
+la usas las veces que quieras. En la segunda línea, `multiplicar(10)` es una función de un solo
+argumento, que es justo lo que `map` espera como callback. Esa es la gracia: el currying convierte
+funciones de varios argumentos en piezas que encajan en `map`, `filter` o `pipe`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+### Currying frente a aplicación parcial
+
+Los dos términos se confunden a menudo y conviene separarlos:
+
+- **Currying** es una *transformación*: convierte `f(a, b, c)` en `f(a)(b)(c)`.
+- **Aplicación parcial** es una *operación*: fijas algunos argumentos de una función y obtienes
+  otra función que espera el resto. No tiene por qué ser de un argumento en un argumento.
+
+Una función curriada hace trivial la aplicación parcial (`multiplicar(2)` ya es una), pero no son
+sinónimos. JavaScript trae la aplicación parcial incorporada en `bind`: sus argumentos tras
+`thisArg` se insertan al principio de los argumentos de la función. MDN lo presenta como una forma de
+crear una función con argumentos iniciales prefijados. La función resultante tiene `name` con el
+prefijo `"bound "` y una `length` igual a la de la original menos los argumentos fijados.
+
+<Pregunta id="fp-currying-bind-parcial" />
+
+<Pregunta id="fp-currying-curry-vs-parcial" />
+
+### Qué congela exactamente
+
+Hay un detalle sutil: al aplicar parcialmente fijas **valores**, no variables.
+
+<Pregunta id="fp-currying-aplicacion-temprana" />
+
+Si esperas que el valor se lea cuando se usa la función y no cuando se configura, hay que
+volver a evaluar la expresión en cada llamada, o pasar una función que lo lea.
+
+---
+
+## Un `curry` automático, y sus límites
+
+Escribir `a => b => c =>` a mano está bien con dos o tres parámetros. Para convertir una función
+cualquiera existe el clásico `curry` genérico, que **mira cuántos parámetros declara la función**
+(`fn.length`) y la ejecuta en cuanto ha acumulado tantos argumentos:
+
+```js
+const curry = (fn) =>
+  function curried(...args) {
+    return args.length >= fn.length
+      ? fn(...args)
+      : (...more) => curried(...args, ...more);
+  };
+
+const suma3 = curry((a, b, c) => a + b + c);
+suma3(1)(2)(3); // 6
+suma3(1, 2)(3); // 6
+```
+
+Funciona porque `Function.length` es "el número de argumentos que espera la función". Pero esa
+definición tiene letra pequeña según MDN: solo cuenta los parámetros anteriores al primero con
+valor por defecto, un patrón de desestructuración cuenta como un parámetro y el parámetro rest no
+cuenta. Es decir, **un `curry` basado en `length` solo es fiable con funciones de parámetros
+simples y fijos**.
+
+<Pregunta id="fp-composicion-longitud-curry" />
+
+La segunda trampa aparece cuando usas funciones curriadas dentro de órdenes superiores. `map`
+llama a su callback con (elemento, índice, array): si la función curriada recibe argumentos de
+sobra, se ejecuta antes de lo que esperabas.
+
+<Pregunta id="fp-currying-map-extra-args" />
+
+<Callout type="clave">
+
+Un curry automático tiene que **adivinar** cuántos argumentos quieres, y puede adivinar mal. Para
+callbacks de `map`, `filter` o `reduce`, que reciben argumentos de más, lo seguro es una función
+envoltorio explícita, `(x) => f(10, x)`, o funciones curriadas **escritas a mano** con aridad
+fija (`(a) => (b) => …`).
+
+</Callout>
+
+<Profundiza titulo="El orden de los argumentos: data-last">
+
+Para que una función curriada encaje en una tubería, la pieza que fluye por la línea tiene que ser
+el **último** argumento: `filter(predicado)(lista)`, `map(fn)(lista)`. Se llama estilo *data-last*:
+primero la configuración (lo que cambia poco), al final el dato (lo que fluye). Es una convención,
+no una regla del lenguaje, y es la que seguirás en los ejercicios. Los métodos nativos de array
+hacen lo contrario: el dato va delante (`lista.map(fn)`; es el `this` del método).
+
+</Profundiza>
+
+---
+
+## Currying en React: la fábrica de handlers
+
+Vuelve al ticket #703. Los doce handlers son la misma estación con un ajuste distinto: el nombre del
+campo. Es exactamente un caso de "configurar la estación":
+
+```jsx
+const handleChange = (campo) => (e) =>
+  setForm((f) => ({ ...f, [campo]: e.target.value }));
+
+<input onChange={handleChange("nombre")} />
+<input onChange={handleChange("apellido")} />
+<input onChange={handleChange("email")} />
+```
+
+`handleChange("nombre")` se ejecuta durante el renderizado y **devuelve** el handler real: la
+función `(e) => …` que React llamará cuando el usuario escriba. React lo resume en una regla:
+las funciones que pasas a un handler se **pasan**, no se llaman. En este caso lo que se pasa es
+lo que devuelve la llamada, que ya es una función.
+
+<Pregunta id="fp-currying-handler-react" />
+
+Un detalle que conecta con la lección anterior: un *event handler* no tiene que ser puro. React lo
+dice expresamente: es el mejor sitio para los efectos secundarios. La **fábrica** de handlers, en
+cambio, sí es pura (devuelve siempre una función nueva y no toca nada), y eso es justo lo que la
+hace fácil de probar.
+
+<Profundiza titulo="Tipar una función de orden superior en TypeScript">
+
+El manual de TypeScript describe las funciones con *function type expressions* (`(a: string) =>
+void`) y relaciona tipos de entrada y de salida con genéricos, como en su ejemplo de `map`. Con
+eso, una `pipe` de dos funciones se escribe así, y TypeScript infiere los tres tipos:
+
+```ts
+function pipe2<A, B, C>(f: (a: A) => B, g: (b: B) => C): (a: A) => C {
+  return (a) => g(f(a));
+}
+
+const longitud = pipe2((s: string) => s.trim(), (s) => s.length);
+// longitud: (a: string) => number
+```
+
+`B` es a la vez la salida de `f` y la entrada de `g`: el compilador **comprueba que las estaciones
+encajan**. Si la segunda función esperara un número, no compilaría. La versión curriada tiene el
+tipo que esperas: `(a: number) => (b: number) => number`. Tipar una `pipe` de cualquier número de
+funciones es bastante más delicado; para este módulo basta con la idea de que los tipos de
+las piezas tienen que encadenar.
+
+</Profundiza>
+
+---
+
+## Los casos, resueltos
+
+**¿Por qué el mismo texto producía slugs distintos?** Porque no había "un" slug: había varias
+secuencias de llamadas con el orden de las estaciones cambiado, y recortar después de sustituir los
+espacios por guiones no recorta nada. **¿Dónde debe vivir?** En una sola línea definida una vez,
+`slug = pipe(trim, minusculas, guiones)`, que todos los sitios importan.
+
+**¿Cómo se encadena sin escribir el pegamento?** Con `pipe` (o `compose`, si prefieres la notación
+matemática), cuidando las dos condiciones de cada estación: un solo argumento y un `return`.
+
+**¿Cómo se evitan doce handlers idénticos?** Con una fábrica curriada: `handleChange("nombre")`
+devuelve el handler ajustado a ese campo.
+
+Tu turno. Primero la línea de montaje en sí, para que los dos tickets puedan resolverse con ella:
+
+<Ejercicio id="fp-composicion-pipe-compose" />
+
+Después, el currying genérico con sus reglas (argumentos en grupos, piezas independientes,
+reutilizables). Fíjate en que la solución usa `fn.length`, así que hereda las limitaciones que viste:
+
+<Ejercicio id="fp-currying-curry" />
+
+Y la aplicación parcial a ambos lados, que es lo que `bind` solo te da por la izquierda:
+
+<Ejercicio id="fp-currying-partial" />
+
+Por último, un caso real que junta todo: un selector de tareas pendientes construido con piezas
+curriadas *data-last* y una tubería. Es, en pequeño, la forma de los selectores que acabarás
+escribiendo para leer el estado de una aplicación.
+
+<Ejercicio id="fp-composicion-selector-pipeline" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora puedes decir por qué `pipe(trim, minusculas, guiones)` y `pipe(minusculas, guiones, trim)` no
+son la misma cosa, y por qué un `return` olvidado explota en el paso siguiente. Sabes que
+componer exige funciones de un argumento que devuelvan su resultado, que el currying convierte
+funciones de varios argumentos en cadenas de funciones de uno, que la aplicación parcial es otra
+cosa (aunque se lleven bien) y que un `curry` basado en `length` puede adivinar mal con parámetros
+por defecto, rest o con callbacks que reciben argumentos de más.
+
+Hay algo que las líneas de montaje todavía no hacen bien: **recordar**. Si una estación pura
+tarda un segundo en calcular y le das la misma pieza mil veces, repetirá el trabajo mil veces,
+aunque el resultado sea siempre el mismo. Las funciones puras son justo las que se pueden cachear
+sin miedo, y ese es el siguiente paso: la memoización.

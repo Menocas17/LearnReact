@@ -1,0 +1,476 @@
+## "Rompí main"
+
+Es tu segunda semana en el equipo de una tienda online. El ticket que te asignan parece trivial: cambiar
+el color del botón de pago. Lo haces, lo pruebas en tu máquina, te parece bien y lo subes. Veinte minutos
+después, en el canal del equipo:
+
+> **#912 — "Producción caída"**. El despliegue de las 17:40 falla en el build. El último commit en
+> `main` es el tuyo (`9f2c`). Tu compañera Marta: "en mi máquina compila perfecto, ¿qué habéis tocado?".
+
+Resulta que en tu "pequeño cambio" se coló un archivo de configuración que no debía subirse, y a la vez
+tu rama se había separado de `main` hace tres días: otro compañero ya había cambiado esas mismas líneas.
+Alguien propone "borrar tu commit del historial y arreglarlo". Otro dice que mejor no. Tú solo quieres
+saber qué estás mirando.
+
+> **#913 — "Funciona en mi máquina"**. Marta no ve el fallo porque su copia local tiene un archivo sin
+> commitear que el repositorio no tiene. Tú tampoco lo ves por otro motivo. El problema es que
+> "lo que hay en mi disco" y "lo que hay en el repositorio" son cosas distintas.
+
+Todo esto se entiende cuando Git deja de ser una caja de comandos. Al final vas a poder responder:
+
+1. ¿Qué es realmente un commit y una rama, y por qué crear una rama cuesta casi nada?
+2. ¿Qué diferencia hay entre `reset` y `revert`, y cuál usas con un commit que ya está en `main`?
+3. ¿Qué es un conflicto, quién lo provoca y cómo se resuelve sin miedo?
+4. ¿Qué añade GitHub encima de Git, y qué parte del flujo (PR, revisión, CI) te protege de tickets como el #912?
+
+---
+
+## De dónde viene
+
+Git es un sistema de **control de versiones**: guarda la historia de un proyecto para poder volver atrás,
+comparar y trabajar varias personas a la vez. Antes de Git ya existían herramientas con esa idea, y varias
+guardaban la información como **una lista de cambios** (diferencias) por archivo.
+
+El manual oficial, Pro Git, subraya que Git piensa de otra manera: guarda **una serie de instantáneas
+(_snapshots_)**, no una serie de cambios. Cada vez que haces un commit, Git guarda una foto del aspecto de
+todos tus archivos en ese momento. Y todo lo que guarda se identifica con una **suma de comprobación**
+(un hash SHA-1 de 40 caracteres hexadecimales, como `24b9da65…`), de modo que es imposible cambiar el
+contenido sin que Git se entere.
+
+**GitHub no es Git.** Git es la herramienta de control de versiones, que funciona en tu ordenador sin
+conexión. GitHub es un servicio que **aloja repositorios Git** y añade lo que Git solo no tiene:
+pull requests, revisiones, permisos, ejecución automática de comprobaciones. Existen otras plataformas
+parecidas, pero los conceptos son los mismos.
+
+---
+
+## El álbum de fotos
+
+La imagen que usaremos toda la lección: **Git es un álbum de fotos fechadas y encadenadas**. Cada commit
+es una foto de todo el proyecto, con una nota ("mensaje") y una **flecha hacia la foto anterior** (su
+padre). Un commit normal tiene un padre; el primero no tiene ninguno; el resultado de una fusión
+tiene más de uno.
+
+Esa cadena de flechas es un **grafo**, no una línea. Así lo vamos a modelar en código, porque un grafo se
+puede escribir como un objeto que dice, para cada commit, quiénes son sus padres:
+
+```js
+const padres = { A: [], B: ["A"], C: ["B"], D: ["B"], E: ["D"] };
+```
+
+Y una **rama** es lo más barato que se te pueda ocurrir: **un puntero móvil a un commit**, "una etiqueta
+pegada a una foto". El libro lo describe como un archivo con el identificador de un commit; por eso crear una
+rama es casi gratis. Hay además un puntero especial, `HEAD`, que dice **en qué rama estás**. Cuando haces
+un commit, la rama en la que estás es la que avanza.
+
+> En los ejemplos de Pro Git la rama por defecto se llama `master`; muchos proyectos y plataformas usan
+> `main`. El nombre no significa nada: el propio libro aclara que no es una rama especial, es como
+> cualquier otra.
+
+<AntesDeSeguir>
+
+Esto modela "crear una rama" y "hacer un commit" con punteros. ¿Qué crees que se mueve y qué se queda?
+
+```js
+const ramas = { main: "C2" };
+let HEAD = "main";
+
+ramas.feature = ramas[HEAD];   // git branch feature
+HEAD = "feature";              // git switch feature
+ramas[HEAD] = "C3";            // git commit (avanza la rama actual)
+
+console.log(ramas.main + " " + ramas.feature + " " + HEAD);
+```
+
+<Respuesta>
+
+```text
+C2 C3 feature
+```
+
+Crear la rama solo copia un puntero. Al hacer commit avanza **la rama en la que estás**, no las demás:
+`main` sigue señalando la foto anterior. Esa es la razón de que se pueda experimentar en una rama sin
+riesgo para `main`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Ahora con el grafo entero: la pregunta que responde `git log main..feature`.
+
+<Pregunta id="git-rama-es-puntero" />
+
+<Pregunta id="git-alcanzables-log" />
+
+El concepto que sostiene todo lo que viene es **alcanzable**: un commit es alcanzable desde una rama si
+puedes llegar a él siguiendo flechas hacia los padres. "Lo que tiene una rama" no es una carpeta de
+archivos: es el conjunto de commits alcanzables desde su puntero. Lo vas a programar enseguida.
+
+<Ejercicio id="git-grafo-alcanzables" />
+
+---
+
+## Tres áreas, no dos
+
+Si Git guarda fotos, ¿cuándo se toma una? Aquí está el primer malentendido que causa tickets como el #912.
+Tus archivos viven en **tres sitios**:
+
+- **El directorio de trabajo** (_working tree_): los archivos tal como los ves y editas en el disco.
+- **El área de preparación** (_staging area_ o _index_): lo que irá en el **próximo** commit.
+- **El repositorio** (el directorio `.git`): la base de datos de commits.
+
+El flujo básico del manual: modificas archivos en el directorio de trabajo, **eliges** qué cambios entran en
+el próximo commit (`git add` los pasa al área de preparación) y **haces el commit**, que guarda lo que había
+preparado como una instantánea permanente.
+
+El área de preparación es la pieza que la gente salta. Permite que un commit sea **una idea completa**
+aunque hayas tocado diez archivos: preparas solo los de una idea y haces commit; luego los de otra. Y hay un
+detalle clave: `git add` prepara **la versión que el archivo tiene en ese momento**.
+
+<AntesDeSeguir>
+
+Preparas un archivo y sigues editando. ¿Qué versión entraría en el commit?
+
+```js
+const index = { "a.js": "1" };
+const trabajo = { "a.js": "2" };
+
+index["a.js"] = trabajo["a.js"];   // git add a.js
+trabajo["a.js"] = "3";             // sigues editando
+
+console.log(index["a.js"] + " " + trabajo["a.js"]);
+```
+
+<Respuesta>
+
+```text
+2 3
+```
+
+El commit tomaría la versión `2`, la que había cuando hiciste `git add`. Tu edición posterior (`3`) está en el
+directorio de trabajo, pero no en el área de preparación. Por eso `git status` muestra el mismo archivo
+**dos veces**: como preparado y como modificado después.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+`git status` no es magia: **compara pares de áreas**. Lo preparado es la diferencia entre el último commit
+y el área de preparación; lo "no preparado" es la diferencia entre esta y el directorio de trabajo; lo
+"sin seguimiento" son archivos del disco que Git aún no conoce.
+
+<Pregunta id="git-status-tres-areas" />
+
+<Ejercicio id="git-status-simulado" />
+
+<Callout type="nota">
+El #913 ("funciona en mi máquina") empieza aquí: lo que hay en tu directorio de trabajo no tiene por qué
+estar en el repositorio. Un archivo sin seguimiento, o una edición sin commitear, hace que tu máquina se
+comporte distinto de la de Marta y de la del servidor. Antes de decir "funciona", mira `git status` y,
+mejor aún, deja que sea el CI quien lo compruebe en otra máquina.
+</Callout>
+
+### Lo que no debe entrar: .gitignore
+
+Con ese mapa, `.gitignore` se entiende en una frase: es la lista de patrones para archivos **sin
+seguimiento** que no quieres ver ni preparar por accidente (`node_modules/`, `*.log`, `.env`). El manual
+detalla las reglas: un patrón sin barra puede coincidir a cualquier nivel por debajo del archivo;
+`*.log` ignora todos los `.log`; una barra final (`build/`) limita el patrón a directorios; `!` vuelve a
+incluir algo que una regla anterior excluyó (y no se puede reincluir un archivo si su directorio padre está
+excluido).
+
+La trampa, y en parte la historia del #912: **solo afecta a archivos sin seguimiento**. Si el archivo ya
+está en el área de preparación o en un commit, añadirlo a `.gitignore` no lo "des-sube".
+
+<Pregunta id="git-gitignore-rastreado" />
+
+---
+
+## Ramas y fusiones
+
+Con ramas baratas, el flujo natural es: una rama por cada cambio, trabajas en ella sin tocar `main` y, cuando
+está lista, la **fusionas**. Pro Git distingue dos situaciones al fusionar, y son la base de todo lo demás.
+
+**Fast-forward.** Si la rama que traes está **directamente por delante** de donde estás (tu commit actual
+es ancestro del suyo), no hay nada que combinar: Git solo mueve tu puntero hacia delante. No se crea
+ningún commit.
+
+**Fusión a tres bandas.** Si las historias **han divergido** (cada una tiene commits que la otra no tiene),
+Git combina las dos puntas con su **ancestro común** y crea un **merge commit**, que tiene más de un padre.
+
+<Pregunta id="git-fast-forward-decision" />
+
+Esas dos preguntas ("¿es ancestro?" y "¿cuál es el ancestro común?") son suficientes para saber, sin
+ejecutar nada, qué hará `git merge`. Vas a programarlas.
+
+<Ejercicio id="git-tipo-de-merge" />
+
+### Merge frente a rebase
+
+Existe otra forma de integrar el trabajo: **rebase**. En lugar de crear un commit de fusión, toma los
+commits que son solo de tu rama y **los vuelve a aplicar, uno por uno, encima** de la otra. El resultado
+parece una historia lineal, "como si todo hubiera ocurrido en serie". El libro insiste en que la **foto
+final es idéntica**: lo único que cambia es la historia.
+
+Pero hay un coste que conviene entender con el álbum: según el libro, rebase abandona los commits
+existentes y **crea otros nuevos, parecidos pero no idénticos**. No mueve tus commits: los copia encima de
+otra base.
+
+<AntesDeSeguir>
+
+Modelamos una fusión y un rebase del mismo trabajo. ¿Qué cambia en los commits de la rama?
+
+```js
+const padres = { A: [], B: ["A"], F1: ["A"], F2: ["F1"] };
+
+// merge: un commit nuevo con dos padres; F1 y F2 siguen igual
+padres.M = ["B", "F2"];
+
+// rebase: copias de F1 y F2 colgando de B, con identificadores nuevos
+padres.F1p = ["B"];
+padres.F2p = ["F1p"];
+
+console.log(padres.M.length + " " + padres.F1p.length + " " + (padres.F1p[0] === padres.F1[0]));
+```
+
+<Respuesta>
+
+```text
+2 1 false
+```
+
+El merge commit tiene dos padres y deja la historia original intacta. El rebase produce commits
+nuevos (`F1p`, `F2p`) con otro padre: parecen lo mismo, pero son otros. Si alguien más había
+construido trabajo sobre `F1`, ahora su historia y la tuya no coinciden.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+De ahí sale la **regla de oro** del libro: *no hagas rebase de commits que existen fuera de tu
+repositorio y sobre los que otros pueden haber basado trabajo*. Rebase para ordenar tu trabajo local antes
+de publicarlo está bien; reescribir lo ya publicado obliga a todos a rehacer su trabajo.
+
+<Callout type="clave">
+Merge conserva la historia tal como ocurrió (con un commit de fusión si hubo divergencia). Rebase la
+reescribe para que sea lineal, creando commits nuevos. Mismo resultado final, historias distintas: elige
+según si el trabajo ya es público.
+</Callout>
+
+---
+
+## Deshacer sin romper a nadie
+
+Ahora el caso #912. Hay dos herramientas principales para "volver atrás" y se confunden fácilmente. El criterio para elegir
+es siempre el mismo: **¿alguien más tiene ya esos commits?**
+
+- **`git revert <commit>`**: según el manual, registra **commits nuevos** que invierten el efecto de otros
+  anteriores. La historia solo crece. Es lo que se usa en una rama compartida.
+- **`git reset <commit>`**: mueve el puntero de la rama (y, según el modo, el área de preparación y el
+  directorio de trabajo) a otro commit. Reescribe lo que la rama considera su historia: el manual avisa de
+  no hacerlo con commits que ya has entregado a alguien.
+
+`reset` tiene tres modos y se entiende perfectamente con las tres áreas: `--soft` solo mueve el commit
+actual y no toca ni el área de preparación ni el trabajo; `--mixed` (el modo por defecto) además hace que
+el área de preparación coincida con el nuevo commit, sin tocar el trabajo; `--hard` sobrescribe también
+el directorio de trabajo, **descartando tus ediciones**.
+
+<Pregunta id="git-reset-modos" />
+
+Y la decisión para el ticket #912:
+
+<Pregunta id="git-revert-o-reset" />
+
+<Callout type="cuidado">
+`git revert` sobre un **merge commit** necesita decirle a Git cuál de los padres es la línea principal
+(`-m 1`, normalmente la rama en la que se fusionó). Además, el manual avisa de que revertir un merge
+declara que no quieres volver a traer los cambios que aportó: una fusión posterior solo traería commits
+que no sean ancestros de la fusión revertida. Puede ser lo que quieres o no; léelo antes.
+</Callout>
+
+### Detached HEAD: la foto sin etiqueta
+
+Hasta ahora `HEAD` apuntaba a una rama. Pero si haces `git checkout <commit>` apuntas `HEAD` **directamente a
+un commit**: es el estado de ***detached HEAD***. Puedes mirar y hasta commitear, pero los commits nuevos
+solo los referencia `HEAD`: ninguna rama los guarda.
+
+<AntesDeSeguir>
+
+¿Se mueve `main` cuando haces commit con `HEAD` suelto?
+
+```js
+const ramas = { main: "C2" };
+let HEAD = "C2";        // detached: apunta a un commit, no a una rama
+HEAD = "C3";            // git commit: solo avanza HEAD
+
+console.log(ramas.main + " " + HEAD);
+```
+
+<Respuesta>
+
+```text
+C2 C3
+```
+
+Sin rama que avance, `C3` solo está señalado por `HEAD`. En cuanto hagas checkout de otra cosa, nada
+apunta a `C3`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+La salida segura, según el manual: **antes de irte**, crea una referencia (`git switch -c nombre` o
+`git branch nombre`, o una etiqueta con `git tag`). Si ya te fuiste, `git reflog` te permite
+encontrar el identificador y crear la referencia mientras no haya pasado la recolección de basura.
+
+<Pregunta id="git-detached-head" />
+
+---
+
+## Conflictos: nadie está roto
+
+Volvamos al #912. Tu rama y la de tu compañero cambiaron **las mismas líneas** de forma distinta. Git no
+puede decidir quién tiene razón y se detiene: eso es un **conflicto**. No es un error: es Git diciendo "aquí
+necesito una persona".
+
+Lo que hace es dejar en el archivo un bloque con tres marcadores:
+
+```text
+<<<<<<< HEAD
+  fondo: "azul",
+=======
+  fondo: "rojo",
+>>>>>>> feature/tema
+```
+
+Lo de arriba (hasta `=======`) es **tu versión**, la de la rama donde estás (`HEAD`); lo de abajo es la de
+la rama que traes. Resolverlo es **editar el archivo hasta que quede el contenido final que quieres** (una
+de las dos, o una mezcla), borrar las tres líneas de marcadores, **preparar el archivo con `git add`**
+(preparar marca el conflicto como resuelto) y concluir con `git commit`. `git status` lista como "unmerged
+paths" lo que sigue sin resolver, y `git mergetool` abre una herramienta gráfica si prefieres.
+
+<Pregunta id="git-marcadores-conflicto" />
+
+<Ejercicio id="git-resolver-conflicto" />
+
+<Callout type="cuidado">
+Resolver no es "elegir la mía y seguir": lee ambos lados, ejecuta los tests y asegúrate de que **no queda
+ningún marcador** en el archivo. Un `<<<<<<<` subido por descuido a `main` es un fallo de build asegurado.
+</Callout>
+
+---
+
+## GitHub: del repositorio al equipo
+
+Todo lo anterior ocurre en tu ordenador. GitHub añade un **remoto**: una copia compartida del repositorio
+donde sube su trabajo todo el equipo. Sobre ese remoto se construye el flujo de trabajo:
+
+1. **Rama**: creas una rama para tu cambio (ya sabes que es gratis).
+2. **Commits** pequeños y con mensaje claro, cada uno con una idea.
+3. **Pull request (PR)**: según la documentación, una PR es una **propuesta para fusionar** cambios en el
+   proyecto, con espacio para discutirlos y revisarlos antes de que se integren. Si el trabajo no está
+   listo, puedes abrirla como **borrador (draft)**: un borrador no se puede fusionar ni pide revisión
+   automática a los responsables del código.
+4. **Revisión**: quien revisa puede dejar un comentario, **aprobar** ("listo para fusionar") o **solicitar
+   cambios** (algo que el autor debe atender antes de fusionar).
+5. **Comprobaciones automáticas (CI)**: GitHub Actions ejecuta **workflows** definidos en archivos YAML dentro
+   de `.github/workflows` del repositorio. Se lanzan por eventos (un push, por ejemplo) y sus **jobs** se
+   ejecutan en un *runner*, una máquina distinta de la tuya: no heredan tus archivos sueltos, que es justo
+   lo que le falta al "funciona en mi máquina".
+6. **Merge** al terminar la revisión y las comprobaciones.
+
+<Callout type="nota">
+No inventes que un workflow "corre en cada PR" por defecto: lo que ejecuta es lo que **tú escribes** en el
+archivo YAML y los eventos que declares. Cómo escribir uno lo verás más adelante en el curso, en la lección
+de CI.
+</Callout>
+
+### Cómo se fusiona una PR
+
+GitHub ofrece tres formas de integrar una PR, y cada una deja una historia distinta en la rama base: **merge
+commit** (conserva todos los commits y añade un commit de fusión), **squash and merge** (todos los commits
+en uno solo) y **rebase and merge** (cada commit se añade uno a uno, sin commit de fusión, con
+identificadores nuevos). Un repositorio puede permitir solo algunos.
+
+<Pregunta id="github-metodos-de-merge" />
+
+### Forks
+
+Un **fork** es una copia **de un repositorio en GitHub** que "empieza" siendo copia del original (el
+_upstream_) pero tiene sus propios ajustes y permisos y sigue conectada a él. Un **clon**, en cambio, es
+una copia local en tu máquina. Se usa fork cuando no tienes permiso de escritura en el repositorio original
+(típico en código abierto): haces los cambios en tu fork y propones la integración mediante una PR.
+
+### Proteger main
+
+La respuesta de equipo al #912 es que **no se pueda llegar a `main` sin pasar por el filtro**. GitHub lo
+resuelve con **ramas protegidas**: se puede exigir un número de revisiones aprobadas y que ciertas
+comprobaciones pasen antes de integrar; por defecto se bloquean los push forzados y el borrado de la rama.
+
+<Pregunta id="github-rama-protegida" />
+
+Las reglas de protección y los tres métodos de fusión se pueden resumir en dos funciones. En este ejercicio
+decides si una PR puede fusionarse con unas reglas simplificadas (borrador, revisiones, checks, rama
+actualizada y conversaciones) y modelas qué deja cada método de merge en la rama base. El enunciado indica
+en qué se aleja de GitHub real.
+
+<Ejercicio id="github-pr-fusionable" />
+
+<Profundiza titulo="¿Fork o rama en el mismo repositorio?">
+
+En un repositorio de empresa donde todos tienen permiso de escritura, lo normal es **una rama por cambio
+en el propio repositorio**, sin forks. Los forks son la vía para colaborar con proyectos donde no eres
+colaborador. En ambos casos, lo que se revisa y se integra es una pull request.
+
+</Profundiza>
+
+---
+
+## El ticket #912, resuelto
+
+**¿Qué es un commit y una rama?** El commit es una foto del proyecto con una flecha a su padre; la rama, un
+puntero móvil a un commit. Por eso crear ramas es casi gratis y por eso "lo que tiene una rama" son los
+commits alcanzables desde su puntero.
+
+**¿Qué hacer con `9f2c` ya en `main`?** Como el equipo ya lo tiene, **`git revert 9f2c`** y subir el commit
+nuevo: la historia compartida solo crece. Borrarlo con `reset --hard` o rebase y empujar con fuerza
+obligaría a todos a reconciliar sus copias.
+
+**¿Qué pasó con el archivo que no debía subirse?** Era un archivo sin seguimiento que se coló al preparar
+con prisa. Con `git status` (las tres áreas) se ve antes del commit, y un `.gitignore` bien hecho lo evita;
+si ya está rastreado, hay que sacarlo del índice con `git rm --cached`.
+
+**¿Y el conflicto?** Era Git pidiendo una decisión humana: editar el bloque, quitar marcadores, preparar y
+hacer commit.
+
+**¿Y el "en mi máquina funciona"?** El remedio de equipo: una PR con CI en otra máquina y una rama
+protegida que exija revisión y comprobaciones en verde.
+
+<Callout type="clave">
+Git es un grafo de fotos (commits) con punteros (ramas, `HEAD`) y tres áreas (trabajo, preparación,
+repositorio). `merge` o `rebase` integran; `revert` deshace sin reescribir lo compartido; `reset` mueve
+punteros y solo es seguro en lo que aún es solo tuyo. GitHub añade el remoto y el proceso: PR, revisión,
+CI y ramas protegidas.
+</Callout>
+
+---
+
+## Práctica
+
+Los ejercicios de esta lección están repartidos arriba, junto al concepto que ponen a prueba: el grafo y
+`git log`, el tipo de fusión, `git status` con las tres áreas, la resolución de conflictos y las reglas
+de fusión de una pull request. Si te saltaste alguno, vuelve a la sección correspondiente.
+
+---
+
+## Lo que ahora puedes explicar
+
+Ahora ves un repositorio como lo que es: fotos encadenadas con etiquetas móviles, y no como una carpeta
+mágica. Puedes explicar por qué una rama no cuesta nada, qué hace `git status` con tres áreas, cuándo un
+merge es fast-forward y cuándo exige un commit de fusión, por qué rebase crea commits nuevos y por qué eso
+exige cuidado con lo ya publicado, qué diferencia hay entre `reset` y `revert`, qué es un conflicto y cómo
+se resuelve, y qué aporta GitHub: PR, revisión, CI y ramas protegidas.
+
+Queda la otra mitad del "funciona en mi máquina": **qué hay instalado** en esa máquina. Un proyecto de
+JavaScript depende de Node y de decenas de paquetes con versiones concretas. Eso es lo siguiente: Node,
+`package.json`, `npm` y las versiones semánticas.

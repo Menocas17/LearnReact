@@ -24,6 +24,19 @@ import { observers } from "./dom-y-eventos/observers/leccion";
 import { formulariosYAlmacenamiento } from "./dom-y-eventos/formularios-y-almacenamiento/leccion";
 import { delegacionDeEventos } from "./dom-y-eventos/delegacion-de-eventos/leccion";
 import { uiDesdeElEstado } from "./dom-y-eventos/ui-desde-el-estado/leccion";
+import { funcionesPurasYOrdenSuperior } from "./funcional-y-patrones/funciones-puras-y-orden-superior/leccion";
+import { composicionYCurrying } from "./funcional-y-patrones/composicion-y-currying/leccion";
+import { memoizacionYComplejidad } from "./funcional-y-patrones/memoizacion-y-complejidad/leccion";
+import { observerYFactory } from "./funcional-y-patrones/observer-y-factory/leccion";
+import { httpYElNavegador } from "./web-y-herramientas/http-y-el-navegador/leccion";
+import { devtoolsYTerminal } from "./web-y-herramientas/devtools-y-terminal/leccion";
+import { gitYGithub } from "./web-y-herramientas/git-y-github/leccion";
+import { nodeYNpm } from "./web-y-herramientas/node-y-npm/leccion";
+import { htmlSemantico } from "./html-css-accesibilidad/html-semantico/leccion";
+import { formulariosYAccesibilidad } from "./html-css-accesibilidad/formularios-y-accesibilidad/leccion";
+import { cascadaYBoxModel } from "./html-css-accesibilidad/cascada-y-box-model/leccion";
+import { flexboxYGrid } from "./html-css-accesibilidad/flexbox-y-grid/leccion";
+import { responsiveYVariables } from "./html-css-accesibilidad/responsive-y-variables/leccion";
 
 /**
  * Registro de lecciones. Cada lección vive en
@@ -50,6 +63,19 @@ export const lessons: readonly LessonDef[] = [
   formulariosYAlmacenamiento,
   delegacionDeEventos,
   uiDesdeElEstado,
+  funcionesPurasYOrdenSuperior,
+  composicionYCurrying,
+  memoizacionYComplejidad,
+  observerYFactory,
+  httpYElNavegador,
+  devtoolsYTerminal,
+  gitYGithub,
+  nodeYNpm,
+  htmlSemantico,
+  formulariosYAccesibilidad,
+  cascadaYBoxModel,
+  flexboxYGrid,
+  responsiveYVariables,
   eventLoop,
   promesas,
   asyncAwait,
@@ -62,7 +88,7 @@ export const lessons: readonly LessonDef[] = [
  * publicado esté cubierto por al menos una lección, una pregunta y un ejercicio.
  * Se añade un módulo aquí cuando está completo.
  */
-export const publishedModules: readonly string[] = ["m02", "m03", "m04", "m05"];
+export const publishedModules: readonly string[] = ["m00", "m01", "m02", "m03", "m04", "m05", "m06"];
 
 export function lessonsForModule(moduleId: string): LessonDef[] {
   return lessons.filter((l) => l.moduleId === moduleId);
