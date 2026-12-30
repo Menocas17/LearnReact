@@ -1,0 +1,706 @@
+## El contador dice 3 y hay 2 productos
+
+La tienda tiene un carrito escrito "a mano", sin framework: un `<span>` con el número de
+productos, una lista, un botón "Vaciar" y un mensaje "Tu carrito está vacío". Cada pieza la
+actualiza el manejador que la necesita. Funcionó bien durante un año. Esta semana llega esto.
+
+```js
+const lista = document.querySelector("#lista");
+const contador = document.querySelector("#contador");
+const vacio = document.querySelector("#vacio");
+let productos = [];
+
+function agregar(nombre) {
+  productos.push(nombre);
+  const li = document.createElement("li");
+  li.textContent = nombre;
+  lista.append(li);
+  contador.textContent = productos.length;
+  vacio.hidden = true;
+}
+
+function quitar(li) {
+  productos = productos.filter((p) => p !== li.textContent);
+  li.remove();
+}
+
+function vaciar() {
+  productos = [];
+  lista.innerHTML = "";
+  vacio.hidden = false;
+}
+```
+
+> **#640 — "El carrito miente".** Añado tres productos, quito uno con la ✕ y el contador sigue
+> diciendo 3 aunque la lista muestra 2. Si quito el último producto con la ✕, no aparece el
+> mensaje "Tu carrito está vacío". A veces, al repetir la secuencia, el total que
+> se cobra no coincide con lo que se ve.
+
+Nadie ha cambiado nada: el código lleva meses igual. Lo que ha cambiado es que ahora hay más
+formas de tocar el carrito, y cada una es una oportunidad de olvidarse de algo. Al final vas a
+poder responder:
+
+1. ¿Por qué el contador y la lista acaban diciendo cosas distintas, si ningún manejador "se equivoca" por separado?
+2. ¿Qué significa que la interfaz sea **una función del estado**, y cómo se escribe eso con el DOM de siempre?
+3. Si reconstruimos todo en cada cambio, ¿qué se pierde, y cómo se evita sin escribir un manejador por cada detalle?
+4. ¿Qué tiene que ver todo esto con `setState`, con las `key` de una lista y con la regla de "no mutar el estado" de React?
+
+---
+
+## Dos fuentes de la verdad
+
+Mira cuántos sitios guardan "cuántos productos hay" en ese código:
+
+- el array `productos`;
+- los nodos `<li>` que cuelgan de la lista (se pueden contar);
+- el texto del `<span>` del contador;
+- el atributo `hidden` del mensaje de carrito vacío.
+
+Son **cuatro copias** del mismo dato, y no hay nada que las mantenga de acuerdo. Cada manejador
+tiene que actualizar *todas las que le afectan*. `agregar` se acuerda de las cuatro; `quitar` se
+olvida del contador y del mensaje; `vaciar` se olvida del contador. Ninguna función es absurda
+por separado. El problema es de **diseño**: el programa depende de que cada manejador recuerde,
+para siempre, una lista de tareas de mantenimiento que no está escrita en ningún sitio.
+
+Y empeora al crecer. Con *n* manejadores y *m* piezas de pantalla hay hasta *n × m* actualizaciones
+que hacer a mano. Cada pieza nueva (un total en euros, un aviso de "envío gratis") obliga a
+revisar todos los manejadores existentes.
+
+<AntesDeSeguir>
+
+Un "DOM" simulado con un objeto. El estado cambia, pero una de las actualizaciones no llama al
+render. ¿Qué imprime?
+
+```js
+let estado = { n: 0 };
+const vista = { texto: "" };
+
+const render = () => {
+  vista.texto = "n=" + estado.n;
+};
+
+const sumar = () => {
+  estado = { n: estado.n + 1 };
+  render();
+};
+
+sumar();
+sumar();
+estado = { n: 10 };
+console.log(vista.texto);
+render();
+console.log(vista.texto);
+```
+
+<Respuesta>
+
+```text
+n=2
+n=10
+```
+
+`sumar` siempre llama a `render`, así que tras dos sumas la vista dice `n=2`. Después el estado
+se reemplaza por `{ n: 10 }` **sin** llamar a `render`: la vista se queda en `n=2`, desfasada.
+Basta un `render()` para que vuelva a coincidir con el estado, sea cual sea la historia previa.
+Fíjate en que `render` no necesita saber *qué* cambió: lo recalcula todo desde el estado.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba que reconoces el síntoma de tener la verdad repartida:
+
+<Pregunta id="ui-dos-fuentes-de-verdad" />
+
+Y una de diseño, para fijar la causa y no el síntoma:
+
+<Pregunta id="ui-una-fuente-de-verdad" />
+
+---
+
+## Trasfondo: de "hacer cambios" a "describir el resultado"
+
+Durante años, programar la interfaz web fue **imperativo**: tu código daba órdenes al DOM
+("busca este nodo, cambia este texto, esconde aquel"). Es lo que hace el carrito de arriba, y
+funciona mientras la cantidad de estados posibles de la pantalla sea pequeña. Cuando una
+aplicación crece, el número de combinaciones (lista vacía o no, cargando o no, con error o sin
+él, producto agotado o no) crece mucho más rápido que el número de manejadores, y se vuelve
+imposible razonar sobre "qué órdenes se ejecutaron y en qué orden".
+
+La respuesta que se impuso fue **declarativa**: en lugar de escribir las órdenes para pasar de
+la pantalla A a la pantalla B, describes cómo debe verse la pantalla para un estado dado, y
+dejas que otra pieza se encargue de transformar el DOM. React, presentado públicamente en 2013,
+popularizó esta forma de trabajar para la interfaz; frameworks anteriores y posteriores
+(con *data binding*, plantillas o *signals*) resuelven el mismo problema con otras técnicas. Lo
+que comparten es la idea de fondo: **la pantalla es una consecuencia del estado, no un segundo
+lugar donde guardar datos**.
+
+En la documentación de React esta idea se enseña como "reaccionar a la entrada con estado": en
+vez de pensar "cuando el usuario haga clic, cambia esto y esto", piensas "para este estado, la
+interfaz es esta". Esta lección la construye **a mano**, con el mismo DOM de la lección anterior,
+para que cuando uses React no parezca magia: es la misma técnica automatizada.
+
+---
+
+## El modelo mental: del plano a la maqueta, con un encargo
+
+En la primera lección el HTML era **el plano** y el DOM, **la maqueta** que el navegador
+construye a partir de él. Vamos a ampliar la imagen con una pieza más, la que faltaba: **el
+encargo**.
+
+Un cliente (el usuario) hace un encargo: "quiero dos productos en el carrito". Alguien tiene que
+traducirlo en un plano y el navegador, en una maqueta. Mientras el encargo no cambie, nada que
+hacer. Pero cuando cambia ("ahora quiero uno"), hay dos maneras de mantener la maqueta fiel:
+
+1. **Retocarla a mano**, pieza por pieza, recordando todo lo que depende de ese cambio. Es el
+   carrito del ticket: cada manejador es un obrero con su lista de retoques.
+2. **Guardar el encargo en un único papel** (el *estado*) y escribir una función que, dado ese
+   papel, produce el plano completo (*render*). Cuando el papel cambia, se vuelve a pedir el plano.
+
+La segunda es **UI = f(estado)**: la interfaz es el resultado de aplicar una función al estado.
+Si dos personas ejecutan `f` con el mismo estado, obtienen la misma maqueta. No importa el
+camino que llevó hasta ahí: ya no hay una "historia de manejadores" que pueda desincronizar nada.
+
+El esquema completo, que iremos construyendo por capas:
+
+```text
+ evento del usuario ─▶ manejador ─▶ nuevo estado ─▶ render(estado) ─▶ DOM
+                       (solo cambia                 (describe la      (la maqueta)
+                        el estado)                   pantalla entera)
+```
+
+Las capas, de abajo arriba, son:
+
+- **Capa 1: el estado es la única fuente de la verdad.** Todo lo que se ve se puede calcular a partir de él.
+- **Capa 2: `render` pinta el estado** (ingenuamente, desde cero).
+- **Capa 3: la reconciliación** reutiliza la maqueta en vez de demolerla.
+- **Capa 4: el estado inmutable** permite saber, barato, si el encargo cambió o no.
+
+---
+
+## Capa 1 y 2: un estado y una función que pinta
+
+Reescribamos el carrito. Primero, el estado: un objeto plano con **solo lo que necesita saber la
+aplicación** (no lo que ya se puede deducir: el contador es `productos.length`, y el mensaje de
+vacío es `productos.length === 0`).
+
+```js
+let estado = { productos: [] };
+```
+
+Después, `render`: una función que recibe el estado y deja el DOM como debe estar, sin preguntarse
+cómo estaba antes.
+
+```js
+const raiz = document.querySelector("#carrito");
+
+function render(estado) {
+  const contador = document.createElement("p");
+  contador.className = "contador";
+  contador.textContent = estado.productos.length + " productos";
+
+  let cuerpo;
+  if (estado.productos.length === 0) {
+    cuerpo = document.createElement("p");
+    cuerpo.textContent = "Tu carrito está vacío";
+  } else {
+    cuerpo = document.createElement("ul");
+    for (const p of estado.productos) {
+      const li = document.createElement("li");
+      li.textContent = p.nombre;
+      cuerpo.append(li);
+    }
+  }
+
+  raiz.replaceChildren(contador, cuerpo);
+}
+```
+
+Fíjate en tres decisiones:
+
+- El texto del usuario (`p.nombre`) entra con `textContent`, no con `innerHTML` (lo viste en la lección *El DOM*).
+- Los dos casos (vacío y con productos) están en **una sola función**, uno al lado del otro. Nadie tiene que acordarse de esconder el mensaje: simplemente no se dibuja.
+- `replaceChildren` vacía la raíz y pone lo nuevo de una vez. Es el "tirar la maqueta y construir otra".
+
+Y los manejadores cambian de oficio: **ya no tocan el DOM**. Solo calculan el estado siguiente y
+avisan:
+
+```js
+function agregar(nombre) {
+  estado = { ...estado, productos: [...estado.productos, { id: crypto.randomUUID(), nombre }] };
+  render(estado);
+}
+
+function quitar(id) {
+  estado = { ...estado, productos: estado.productos.filter((p) => p.id !== id) };
+  render(estado);
+}
+
+function vaciar() {
+  estado = { ...estado, productos: [] };
+  render(estado);
+}
+```
+
+Nota que `agregar` no hace `push`: crea un array nuevo con spread. Por ahora es una elección de
+estilo; en la capa 4 será una necesidad.
+
+Con esto, el ticket #640 **no puede ocurrir**: el contador, la lista y el mensaje salen de la
+misma línea de datos, en la misma función, en el mismo instante. Si mañana hay que mostrar un
+total en euros, se añade en `render` y funciona para los tres manejadores a la vez.
+
+<AntesDeSeguir>
+
+La función `render` de texto de abajo describe la pantalla entera. ¿Qué imprime?
+
+```js
+const render = (estado) =>
+  "<p>" + estado.tareas.length + "</p><ul>" +
+  estado.tareas.map((t) => "<li>" + t + "</li>").join("") + "</ul>";
+
+const estado = { tareas: ["a", "b"] };
+console.log(render(estado) === render(estado));
+console.log(render({ tareas: [] }));
+```
+
+<Respuesta>
+
+```text
+true
+<p>0</p><ul></ul>
+```
+
+La función depende únicamente de su argumento: dos llamadas con el mismo estado dan el mismo
+texto, y con la lista vacía el `map` no produce ningún `<li>`. Una función así se llama **pura**,
+y es lo que permite razonar sobre la pantalla sin conocer lo que pasó antes.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta comprueba que ves el render como una función pura del estado:
+
+<Pregunta id="ui-render-es-funcion-pura" />
+
+Los tres manejadores de arriba son, en el fondo, un **reductor**: una función que recibe el
+estado y una acción y devuelve el estado siguiente. Lo escribirás en la práctica, junto con el
+`render` completo.
+
+<Callout type="clave">
+Los manejadores de eventos **no actualizan la pantalla**: calculan el estado siguiente. Una única
+función, `render`, convierte estado en DOM. Si una parte de la pantalla está mal, hay un solo
+sitio donde buscar.
+</Callout>
+
+---
+
+## Lo que cuesta reconstruirlo todo
+
+Hay un detalle del `render` anterior que quizá te escoció: en cada cambio **tira todos los nodos
+y crea otros nuevos**. Para un carrito de cinco productos es irrelevante en rendimiento. El
+problema es otro, y lo conoces: lo viste en el ticket #522 de la lección *El DOM*. Un nodo nuevo
+no es el nodo de antes con otro texto: es **otro objeto**. Y el nodo viejo cargaba con cosas que
+no están en tu estado:
+
+- el **foco** (el usuario estaba escribiendo en un campo y ese campo ya no existe);
+- el **texto escrito** en un `<input>` o `<textarea>` que no guardaste en el estado;
+- la **posición de scroll** de una lista interna;
+- los **listeners** añadidos con `addEventListener` directamente sobre el nodo;
+- **animaciones y transiciones** en curso, que empiezan de cero en el nodo nuevo;
+- el estado de elementos como `<details>` abierto o un `<video>` reproduciéndose.
+
+<AntesDeSeguir>
+
+Un nodo se modela con un objeto. El usuario escribe en un campo y luego se "re-renderiza", una vez
+reconstruyendo y otra reutilizando. ¿Qué imprime?
+
+```js
+const crearCampo = () => ({ tipo: "input", valor: "" });
+
+const campo = crearCampo();
+campo.valor = "hola";
+
+const reconstruido = crearCampo();
+const reutilizado = campo;
+
+console.log(campo.valor, reconstruido.valor === "", reutilizado === campo);
+```
+
+<Respuesta>
+
+```text
+hola true true
+```
+
+El campo original conserva lo que escribió el usuario (`"hola"`). El reconstruido es un objeto
+distinto, que nace con `valor` vacío: se perdió todo. El reutilizado **es** el campo original,
+con su identidad y su contenido. Con nodos reales, la identidad del nodo es justo lo que
+contiene el foco, la selección y lo escrito.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Esta pregunta pone a prueba la diferencia entre "mismo nodo con datos nuevos" y "nodo nuevo":
+
+<Pregunta id="ui-reconstruir-pierde-nodos" />
+
+Hay dos salidas. La primera es **meter en el estado todo lo que importa** (por ejemplo, el texto
+del campo) y pintarlo en cada render. Es válida y es lo que React llama un *componente
+controlado*, pero no escala a "el foco" o "el scroll". La segunda, más general, es cambiar la
+estrategia: **no tirar la maqueta, retocarla solo donde el estado nuevo difiere del anterior**.
+
+<Profundiza titulo="Por qué innerHTML = '' y replaceChildren no son lo mismo que 'tirar todo'">
+
+`lista.innerHTML = ""` y `lista.replaceChildren()` dejan la lista vacía, pero por caminos
+distintos: el primero pasa por el parser de HTML y el segundo manipula nodos directamente, sin
+interpretar texto. Para vaciar un contenedor, `replaceChildren()` es más claro y no abre la
+puerta al HTML inyectado. En ambos casos los nodos antiguos dejan de estar en el documento y
+nada de su estado interno se traslada a los que pongas después.
+
+Con delegación de eventos (un solo listener en un ancestro que **no** se reconstruye) también se
+evita perder los listeners al re-renderizar los hijos. Es una de las razones por las que la
+delegación y el render desde el estado se llevan tan bien.
+
+</Profundiza>
+
+---
+
+## Capa 3: reconciliar, reutilizar los nodos que siguen siendo los mismos
+
+Reconciliar significa **comparar lo que hay con lo que debería haber y aplicar solo la diferencia**.
+Hacerlo para un árbol completo es difícil; para una lista, no tanto, si cada elemento tiene un
+identificador estable. Esa identificación se llama **clave** (*key*). En nuestro DOM a mano la
+guardamos en `data-id`.
+
+El algoritmo, para una lista de productos con `id`:
+
+1. Crea un `Map` de clave → nodo con los `<li>` que ya existen.
+2. **Quita** los nodos cuya clave ya no está en la lista nueva.
+3. Recorre la lista nueva **en orden**. Para cada elemento: usa el nodo existente con esa clave, o **crea** uno si no hay.
+4. **Actualiza** solo lo que cambió (texto, clase) en ese nodo.
+5. **Colócalo** en su posición. Mover un nodo no lo destruye: conserva su identidad.
+
+```js
+function renderLista(ul, productos) {
+  const porClave = new Map();
+  for (const li of [...ul.children]) porClave.set(li.dataset.id, li);
+
+  const vivas = new Set(productos.map((p) => String(p.id)));
+  for (const [clave, li] of porClave) {
+    if (!vivas.has(clave)) li.remove();
+  }
+
+  for (const p of productos) {
+    const clave = String(p.id);
+    let li = porClave.get(clave);
+    if (!li) {
+      li = document.createElement("li");
+      li.dataset.id = clave;
+    }
+    if (li.textContent !== p.nombre) li.textContent = p.nombre;
+    li.classList.toggle("destacado", Boolean(p.destacado));
+    ul.append(li);
+  }
+}
+```
+
+La última línea es la que sorprende: `ul.append(li)` sobre un nodo que **ya está** dentro del `ul` no lo
+copia ni lo duplica; lo **mueve** (un nodo solo puede tener un padre, como viste en la lección *El DOM*). Recorriendo la lista nueva en orden y haciendo `append` de cada nodo, la lista queda
+ordenada igual que el estado, y los nodos que sobreviven siguen siendo exactamente los mismos
+objetos.
+
+<AntesDeSeguir>
+
+La reconciliación en miniatura, con claves y un `Map` en lugar de nodos. ¿Qué imprime?
+
+```js
+const nodos = new Map([
+  ["a", { id: "a" }],
+  ["b", { id: "b" }],
+]);
+const antesB = nodos.get("b");
+
+const claves = ["b", "c"];
+const nuevo = new Map(claves.map((k) => [k, nodos.get(k) ?? { id: k }]));
+
+console.log(nuevo.get("b") === antesB, nuevo.has("a"), nuevo.size);
+```
+
+<Respuesta>
+
+```text
+true false 2
+```
+
+La clave `"b"` existía, así que se reutiliza **el mismo objeto** (`true`). La `"a"` ya no está en
+la lista nueva, así que se descarta (`false`). La `"c"` no existía y se crea. Esa es la
+reconciliación: identidad conservada para lo que sigue, nodos nuevos solo para lo nuevo y
+descarte para lo que sobra.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Este algoritmo es el que implementarás en la práctica.
+
+### Por qué la clave tiene que ser estable
+
+La clave es lo que dice "este nodo de ahora es el mismo que aquel de antes". Si usas **la
+posición** como clave (el índice), borrar el primer elemento hace que el nodo de la posición 0
+se reutilice para el que ahora es primero, con los datos de otro: el texto escrito en el primer
+campo "se queda" en el elemento equivocado. Por eso la clave debe salir **de los datos**
+(un `id`), no de dónde están en la lista.
+
+Esto es, palabra por palabra, lo que React hace con la prop `key` en una lista. Cuando
+escribes `<li key={p.id}>`, le estás diciendo a React lo que tú le dijiste a tu `Map`.
+
+<Pregunta id="ui-por-que-keys" />
+
+<Profundiza titulo="Mover nodos también tiene un coste">
+
+Mover un nodo es, para el navegador, quitarlo y volver a insertarlo. Un nodo que se mueve puede
+perder el foco o reiniciar algo que dependa de estar montado, y además obliga a recalcular el
+diseño. Por eso las implementaciones serias de reconciliación **mueven lo mínimo**: detectan qué
+nodos ya están en su sitio y solo desplazan los demás, normalmente con `insertBefore` y una
+referencia a su vecino. Nuestro `append` de cada nodo es correcto pero no es el más fino; para
+la lección basta, y el ejercicio lo comprueba por identidad, no por número de movimientos.
+
+</Profundiza>
+
+---
+
+## Capa 4: detectar cambios con referencias
+
+Hasta ahora, `render` se llama en cada acción. Pero muchas acciones **no cambian nada**: quitar
+un producto que ya no está, vaciar un carrito ya vacío, activar un filtro que ya estaba activo.
+¿Cómo sabe el sistema que puede saltarse el render?
+
+Comparando **el estado de antes con el de después**. Comparar el contenido completo (en
+profundidad) sería caro, pero si el estado es **inmutable** basta con una comparación por
+referencia: si la referencia es la misma, no ha cambiado; si es distinta, ha cambiado.
+
+```js
+function createStore(inicial) {
+  let estado = inicial;
+  const suscriptores = new Set();
+
+  return {
+    getState: () => estado,
+    setState(actualizar) {
+      const siguiente = actualizar(estado);
+      if (Object.is(siguiente, estado)) return;
+      estado = siguiente;
+      for (const fn of suscriptores) fn(estado);
+    },
+    subscribe(fn) {
+      suscriptores.add(fn);
+      return () => suscriptores.delete(fn);
+    },
+  };
+}
+
+const store = createStore({ productos: [] });
+store.subscribe((estado) => render(estado));
+```
+
+`Object.is` es la comparación que usa React para saber si el estado cambió (se parece a `===`,
+pero trata `NaN` como igual a `NaN`). Con ella, `setState` es la **única** forma de cambiar el
+estado y `subscribe` la única forma de reaccionar: el DOM y el estado ya no se conocen entre sí.
+
+<AntesDeSeguir>
+
+¿Qué imprime?
+
+```js
+const antes = { n: 1 };
+const despues = antes;
+despues.n = 2;
+
+console.log(antes === despues, Object.is(NaN, NaN), NaN === NaN);
+```
+
+<Respuesta>
+
+```text
+true true false
+```
+
+`despues` **no es una copia**: es el mismo objeto con otro nombre, y mutarlo cambia lo que ve
+`antes`. Comparar `antes === despues` da `true` aunque `n` haya cambiado: la comparación por
+referencia no ve mutaciones. En cuanto a `NaN`: `NaN === NaN` es `false`, pero `Object.is(NaN,
+NaN)` es `true`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+Aquí está el trato que hace posible todo el sistema. **Si comparas por referencia, nunca puedes
+mutar**: una mutación cambia el contenido sin cambiar la referencia, y el sistema concluye que no
+pasó nada. Esta pregunta lo muestra con dos formas de "cambiar" el mismo estado:
+
+<Pregunta id="ui-object-is-mutacion-vs-copia" />
+
+La otra mitad del trato es que **tampoco hay que copiar de más**. Cuando creas un estado nuevo
+con spread, las partes que no cambian se **comparten** con el estado anterior (la misma
+referencia), y solo se crean objetos nuevos para el camino que cambió:
+
+<Pregunta id="ui-spread-comparte-lo-intacto" />
+
+Esa reutilización es la que permite saltarse trabajo en niveles más profundos: si
+`estado.usuario` conserva su referencia, todo lo que solo depende del usuario puede no
+recalcularse. Es exactamente la base de `React.memo` y de las dependencias de `useMemo` y
+`useEffect`, que también comparan con `Object.is`.
+
+Por último, un cuidado: que **parezca** inmutable no basta. Una función como `filter` devuelve
+siempre un array nuevo, aunque no quite nada, así que un reductor que no comprueba si algo cambió
+rompe el "si es la misma referencia, no hay cambios":
+
+<Pregunta id="ui-filter-siempre-copia" />
+
+En la práctica escribirás este `createStore` tú mismo, con sus casos límite.
+
+<Callout type="cuidado">
+Muta el estado y devuelve el mismo objeto, y todo dejará de actualizarse sin ningún error en la
+consola: el sistema, que compara por referencia, no verá cambios. Lo que parece "un bug de
+React" casi siempre es una mutación a mano.
+</Callout>
+
+---
+
+## Lo que React automatiza (y lo que no)
+
+Mira otra vez el esquema con el que empezamos y ponle nombres de React:
+
+```text
+ evento ─▶ manejador ─▶ setState(nuevo) ─▶ render (tu componente) ─▶ comparar ─▶ DOM
+```
+
+Cada pieza de tu carrito a mano tiene su equivalente:
+
+- **El objeto `estado`** es el estado de `useState` (o `useReducer`, que es literalmente el `reducir` del primer ejercicio).
+- **`render(estado)`** es tu componente: una función que recibe datos (props y estado) y devuelve la descripción de la pantalla, en JSX en vez de nodos creados a mano.
+- **La clave en `data-id`** es la prop `key` de las listas.
+- **El `Object.is` del store** es la comprobación con la que React decide si saltarse el render cuando llamas a `setState` con el mismo valor.
+- **Comparar y retocar solo las diferencias** es la reconciliación entre el resultado anterior y el nuevo de tu componente, y su aplicación al DOM en la fase de *commit*.
+
+<AntesDeSeguir>
+
+Esto es lo que ocurre con el "estado" de un componente cuando se muta en lugar de reemplazarse:
+
+```js
+const items = [1];
+const mismoArray = items;
+mismoArray.push(2);
+console.log(Object.is(items, mismoArray), items.length);
+```
+
+¿Qué detectaría React al comparar el valor "anterior" con el "nuevo"?
+
+<Respuesta>
+
+```text
+true 2
+```
+
+El array tiene dos elementos, pero la referencia es la misma, así que `Object.is` dice que no
+cambió: React se saltaría el re-render y la pantalla seguiría mostrando un elemento. La
+corrección es pasar un array nuevo: `setItems([...items, 2])`.
+
+</Respuesta>
+
+</AntesDeSeguir>
+
+<Pregunta id="ui-setstate-misma-referencia" />
+
+Y lo que **no** hace React, que es igual de importante:
+
+- **No sustituye al DOM.** Sigue siendo el mismo DOM de las lecciones anteriores: nodos, atributos y eventos. React solo decide qué cambiar y lo cambia con las mismas operaciones que ya conoces.
+- **No reemplaza el `innerHTML` entero** en cada actualización: justo para evitar eso reutiliza los nodos que siguen siendo los mismos.
+- **No actúa en el instante de `setState`.** Programa un nuevo render, y dentro de ese manejador la variable de estado sigue valiendo lo de antes (cada render ve una "foto" del estado).
+- **No arregla la mutación.** Si mutas, no hay referencia nueva y React no se entera.
+
+<Pregunta id="ui-react-no-es-magia" />
+
+<Profundiza titulo="Qué es el DOM virtual, sin la parte mágica">
+
+Un componente de React no devuelve nodos del DOM, sino **objetos ligeros** que describen la
+interfaz (lo que el JSX produce). Eso es el "DOM virtual": una descripción barata de crear, que
+React compara con la del render anterior. La comparación es el equivalente de nuestros pasos
+"quitar, crear, actualizar, mover", pero sobre un árbol completo y con reglas más finas (por
+ejemplo, un elemento de otro tipo en la misma posición se reemplaza en lugar de reutilizarse).
+
+Lo que React hace al final es llamar a las mismas funciones del DOM que has usado: crear
+elementos, cambiar texto, atributos y clases, insertar y quitar nodos. La diferencia es que lo
+decide una pieza que no se olvida de la lista de retoques.
+
+</Profundiza>
+
+---
+
+## El ticket #640, resuelto
+
+Volvamos al carrito que mentía y respondamos las cuatro preguntas.
+
+**1. ¿Por qué el contador y la lista acaban diciendo cosas distintas?** Porque la información
+"cuántos productos hay" vivía en cuatro sitios y cada manejador tenía que recordar actualizar los
+que le tocaban. `quitar` se olvidó del contador y del mensaje de vacío, y `vaciar` del contador: ninguno estaba
+"mal" por sí solo, el diseño dependía de una memoria que nadie escribió.
+
+**2. ¿Qué significa que la interfaz sea una función del estado?** Que hay **una** fuente de la
+verdad (el objeto `estado`) y una función `render` que, dado ese estado, produce la pantalla
+completa. Los manejadores solo cambian el estado. Con el mismo estado la pantalla es la misma,
+sin importar qué manejadores se ejecutaron antes.
+
+**3. Si reconstruimos todo, ¿qué se pierde, y cómo se evita?** Se pierde todo lo que vive en los
+nodos y no en el estado: foco, texto escrito, scroll, listeners propios y animaciones. Se evita
+reutilizando los nodos mediante **claves estables** (`data-id` en el DOM a mano, `key` en React)
+y retocando solo el texto o la clase que cambió.
+
+**4. ¿Qué tiene que ver con `setState`, las `key` y la regla de no mutar?** Es el mismo mecanismo,
+automatizado. `setState` hace el papel del `setState` de tu store; las `key` son tus claves del `Map`; y la
+regla de "no mutes el estado" existe porque tanto tu store como React deciden **si hay que
+renderizar comparando referencias** con `Object.is`: una mutación no cambia la referencia y se
+vuelve invisible.
+
+---
+
+## Práctica: el carrito, sin desincronizarse nunca más
+
+Los ejercicios de esta lección reconstruyen el carrito pieza a pieza, siguiendo las capas del
+modelo. Siguen usando el **mini DOM** de las lecciones anteriores: escribe el código como en el
+navegador, el `document` global ya viene instalado en los tests.
+
+Primero, las transiciones del estado sin mutar, con las reglas que permiten detectar cambios por
+referencia:
+
+<Ejercicio id="ui-reductor-tareas" />
+
+Luego, el render completo, que solo depende del estado:
+
+<Ejercicio id="ui-render-desde-estado" />
+
+Después, la versión con claves, que conserva la identidad de los nodos que sobreviven:
+
+<Ejercicio id="ui-render-con-claves" />
+
+Y para cerrar, el store que conecta el estado con el render y se salta lo que no cambió:
+
+<Ejercicio id="ui-store-minimo" />
+
+---
+
+## Lo que ahora puedes explicar
+
+Si alguien te dice "en React se actualiza el DOM cuando cambia una variable", sabes matizar: se
+actualiza cuando cambia **el estado** y lo hace una pieza que compara lo de antes con lo de ahora
+y toca lo mínimo. Sabes por qué las `key` tienen que salir de los datos, por qué `setItems(items)`
+tras un `push` no hace nada y por qué la inmutabilidad no es un capricho estilístico sino el
+contrato que hace posible detectar cambios con una comparación barata.
+
+Y tienes la idea que une el DOM con React: la pantalla es una consecuencia de
+los datos, y el DOM es la maqueta que se actualiza para reflejarlos. Queda una pregunta que hemos
+esquivado: ¿qué pasa cuando los datos **no están ahí todavía**, porque hay que pedirlos a un
+servidor y llegan más tarde? Mientras esperas, la interfaz tiene que seguir viva, y el orden en
+el que ocurren las cosas deja de ser evidente. De eso trata el siguiente módulo, **asincronía**:
+callbacks, promesas y el *event loop*.
