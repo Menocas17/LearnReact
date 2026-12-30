@@ -25,6 +25,7 @@
     "better-auth": "^1.7.7",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
+    "linkedom": "^0.18.15",
     "next": "16.4.6",
     "pg": "^8.23.1",
     "react": "19.3.0",
@@ -32,6 +33,7 @@
     "remark-gfm": "^4.0.1",
     "server-only": "^0.0.1",
     "shiki": "^4.5.0",
+    "sucrase": "^3.35.1",
     "tailwind-merge": "^3.7.0",
     "zod": "^4.6.7"
   },

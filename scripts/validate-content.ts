@@ -13,10 +13,11 @@ import { bugs } from "../src/content/bugs";
 import { lessons, publishedModules } from "../src/content/lessons";
 import { projectGuides } from "../src/content/projects";
 import { lessonIdsWithContent } from "./lib/mdx-registry";
-import type { Question } from "../src/content/types";
+import type { ExerciseDef, Question } from "../src/content/types";
 import { checkLessonMdx } from "./lib/check-mdx";
 import { checkGraph, checkQuestion, checkSections, type Problem } from "./lib/checks";
 import { runExerciseVariants } from "./lib/run-exercise";
+import { exampleExercises } from "../src/content/lessons/_ejemplos/ejercicios";
 import { allPassed, runWithBrowserRunner } from "./lib/run-in-browser-runner";
 import { normalizeOutput, runSnippet } from "./lib/run-snippet";
 
@@ -113,13 +114,17 @@ for (const bug of bugs) {
   for (const c of bug.concepts) if (!conceptIds.has(c)) problems.push(`Bug ${bug.id}: concepto inexistente ${c}`);
 }
 const allExercises = [...lessons.flatMap((l) => l.exercises), ...bugs];
+// Vitest solo valida JavaScript puro; los ejercicios con TS/TSX (tests de tipos, React) solo
+// existen en el runner propio, que es el mismo que usa el navegador.
+const usesTsRunner = (ex: ExerciseDef) =>
+  [ex.starter, ex.solution, ex.tests].some((files) => Object.keys(files).some((f) => /\.(?:tsx?|jsx)$/.test(f)));
 const results = await runExerciseVariants(
-  allExercises.flatMap((ex) => [
+  allExercises.filter((ex) => !usesTsRunner(ex)).flatMap((ex) => [
     { key: `${ex.id}--solucion`, files: ex.solution, tests: ex.tests },
     { key: `${ex.id}--inicial`, files: ex.starter, tests: ex.tests },
   ]),
 );
-for (const ex of allExercises) {
+for (const ex of allExercises.filter((e) => !usesTsRunner(e))) {
   if (!results.get(`${ex.id}--solucion`)) problems.push(`Ejercicio ${ex.id}: la solución no pasa los tests`);
   if (results.get(`${ex.id}--inicial`)) problems.push(`Ejercicio ${ex.id}: el código inicial ya pasa los tests`);
 }
@@ -132,6 +137,14 @@ for (const ex of allExercises) {
     problems.push(`Ejercicio ${ex.id}: el código inicial pasa en el runner del navegador`);
 }
 console.log(`  ${lessons.length} lecciones, ${bugs.length} bugs, ${exerciseIds.size} ejercicios verificados (Vitest y runner del navegador)`);
+// Ejemplos de las modalidades TS/TSX (no publicados): protegen las capacidades del runner.
+for (const ex of exampleExercises) {
+  if (!allPassed(await runWithBrowserRunner({ ...ex.solution, ...ex.tests })))
+    problems.push(`Ejemplo ${ex.id}: la solución no pasa en el runner`);
+  if (allPassed(await runWithBrowserRunner({ ...ex.starter, ...ex.tests })))
+    problems.push(`Ejemplo ${ex.id}: el código inicial pasa en el runner`);
+}
+console.log(`  ${exampleExercises.length} ejemplos TS/TSX del runner verificados`);
 
 // 4b. Guías de proyecto ---------------------------------------------------------
 section("Proyectos");
