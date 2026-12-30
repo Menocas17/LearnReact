@@ -1,15 +1,46 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { revealSolution } from "@/app/modulos/actions";
 
 // Sandpack inyecta estilos y un iframe en el cliente: no se renderiza en el servidor.
 const ExerciseSandbox = dynamic(() => import("./exercise-sandbox"), {
   ssr: false,
-  loading: () => <div className="h-72 animate-pulse rounded-md bg-subtle sm:h-80" />,
+  loading: () => <SandboxPlaceholder />,
 });
+
+function SandboxPlaceholder() {
+  return <div className="h-72 animate-pulse rounded-md bg-subtle sm:h-80" />;
+}
+
+/**
+ * Monta el editor solo cuando el ejercicio está cerca del viewport: Sandpack y CodeMirror pesan
+ * varios MB de JS y no hacen falta hasta que el lector llega al ejercicio.
+ */
+function LazySandbox(props: React.ComponentProps<typeof ExerciseSandbox>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return <div ref={ref}>{near ? <ExerciseSandbox {...props} /> : <SandboxPlaceholder />}</div>;
+}
 
 type Props = {
   id: string;
@@ -41,7 +72,7 @@ export function ExerciseClient({ id, title, instructions, starter, tests, hints,
         </div>
       )}
 
-      <ExerciseSandbox id={id} starter={starter} tests={tests} />
+      <LazySandbox id={id} starter={starter} tests={tests} />
 
       {hintCount > 0 && (
         <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
