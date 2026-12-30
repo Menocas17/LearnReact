@@ -21,41 +21,30 @@ export async function getLessonHeadings(lessonId: string): Promise<Heading[]> {
   return headings;
 }
 
-/** Índice de la lección: desplegable en móvil, columna fija en pantallas grandes. */
+import { TocList, TocSummaryLabel } from "./toc-list";
+
+/** Índice de la lección: desplegable en móvil, columna fija (sticky) en pantallas grandes. */
 export function LessonToc({ headings, variant }: { headings: Heading[]; variant: "mobile" | "desktop" }) {
   if (headings.length < 3) return null;
-  const list = (
-    <ol className="space-y-1 text-sm">
-      {headings.map((h) => (
-        <li key={h.id}>
-          <a href={`#${h.id}`} className="block rounded px-2 py-1.5 text-muted hover:bg-subtle hover:text-foreground">
-            {h.title}
-          </a>
-        </li>
-      ))}
-    </ol>
-  );
   if (variant === "mobile") {
     return (
       <details className="group rounded-lg border border-border bg-card xl:hidden">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2 text-sm font-medium">
-          <span>En esta lección · {headings.length} secciones</span>
-          <span aria-hidden className="text-muted transition-transform group-open:rotate-180">
+          <TocSummaryLabel headings={headings} />
+          <span aria-hidden className="shrink-0 text-muted transition-transform group-open:rotate-180">
             ▾
           </span>
         </summary>
         <nav aria-label="Índice de la lección" className="border-t border-border p-2">
-          {list}
+          <TocList headings={headings} mobile />
         </nav>
       </details>
     );
   }
   return (
-    <nav aria-label="Índice de la lección" className="hidden xl:block">
-      <div className="sticky top-20 max-h-[calc(100vh-6rem)] space-y-2 overflow-y-auto">
-        <p className="px-2 text-xs font-semibold tracking-wide text-muted uppercase">En esta lección</p>
-        {list}
-      </div>
+    <nav aria-label="Índice de la lección" className="max-h-[calc(100vh-6.5rem)] space-y-2 overflow-y-auto overscroll-contain">
+      <p className="px-2 text-xs font-semibold tracking-wide text-muted uppercase">En esta lección</p>
+      <TocList headings={headings} />
     </nav>
   );
 }

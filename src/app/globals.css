@@ -12,15 +12,16 @@
   --subtle: #f2f1ec;
   --primary: #3b5bdb;
   --primary-foreground: #ffffff;
-  --dominado: #2f9e44;
-  --fragil: #e08a00;
-  --hueco: #e03131;
+  --dominado: #237a35;
+  --fragil: #a85400;
+  --hueco: #c92a2a;
   --sin-evaluar: #a8a8a2;
   --code-bg: #f6f6f3;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not(.light) {
+    color-scheme: dark;
     --background: #121211;
     --foreground: #ecece8;
     --card: #1a1a19;
@@ -35,6 +36,27 @@
     --sin-evaluar: #6b6b66;
     --code-bg: #1e1e1c;
   }
+}
+
+:root.dark {
+  color-scheme: dark;
+    --background: #121211;
+    --foreground: #ecece8;
+    --card: #1a1a19;
+    --muted: #9a9a94;
+    --border: #2e2e2b;
+    --subtle: #222220;
+    --primary: #748ffc;
+    --primary-foreground: #0b0b0a;
+    --dominado: #51cf66;
+    --fragil: #fcc419;
+    --hueco: #ff6b6b;
+    --sin-evaluar: #6b6b66;
+    --code-bg: #1e1e1c;
+}
+
+:root.light {
+  color-scheme: light;
 }
 
 @theme inline {
@@ -60,6 +82,16 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Foco visible global para cualquier elemento interactivo sin estilo propio. */
+:where(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -69,6 +101,16 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -122,10 +164,15 @@ body {
 }
 
 @media (prefers-color-scheme: dark) {
-  .shiki,
-  .shiki span {
+  :root:not(.light) .shiki,
+  :root:not(.light) .shiki span {
     color: var(--shiki-dark);
   }
+}
+
+:root.dark .shiki,
+:root.dark .shiki span {
+  color: var(--shiki-dark);
 }
 
 /* Bloque marcado como "aquí lo dejé" en una lección. */

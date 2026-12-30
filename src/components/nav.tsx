@@ -94,7 +94,7 @@ export function NavLinks({ variant, pathname }: { variant: "top" | "bottom"; pat
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "rounded-md px-3 py-2 text-sm transition-colors hover:bg-subtle hover:text-foreground",
+                  "rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary hover:bg-subtle hover:text-foreground",
                   active ? "bg-subtle font-medium text-foreground" : "text-muted",
                 )}
               >
@@ -107,7 +107,7 @@ export function NavLinks({ variant, pathname }: { variant: "top" | "bottom"; pat
     );
   }
   return (
-    <ul className="mx-auto grid max-w-lg grid-cols-4">
+    <ul className="mx-auto grid max-w-lg grid-cols-5">
       {navItems.map((item) => {
         const active = isActive(item, pathname);
         return (
@@ -116,7 +116,7 @@ export function NavLinks({ variant, pathname }: { variant: "top" | "bottom"; pat
               href={item.href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors",
+                "flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                 active ? "font-medium text-primary" : "text-muted active:text-foreground",
               )}
             >

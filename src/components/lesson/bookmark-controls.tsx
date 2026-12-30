@@ -72,7 +72,7 @@ export function BookmarkControls({ lessonId, saved }: Props) {
   }
 
   return (
-    <div className="fixed right-4 bottom-4 z-20 flex flex-col items-end gap-2">
+    <div className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 md:bottom-4 flex flex-col items-end gap-2">
       {message && (
         <p role="status" className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background shadow">
           {message}
@@ -83,9 +83,9 @@ export function BookmarkControls({ lessonId, saved }: Props) {
         onClick={mark}
         disabled={pending}
         title="Guarda el párrafo que tienes arriba de la pantalla"
-        className="rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-lg hover:opacity-90 disabled:opacity-60"
+        className="min-h-11 rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-lg hover:opacity-90 disabled:opacity-60"
       >
-        🔖 Marcar aquí
+        <span aria-hidden>🔖 </span>Marcar aquí
       </button>
     </div>
   );

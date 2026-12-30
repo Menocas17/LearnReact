@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import type { AnswerInput } from "@/lib/questions/answer-input";
 import type { AnswerResult, PublicQuestion } from "@/lib/questions/public";
 import { Button } from "@/components/ui/button";
@@ -34,12 +34,29 @@ type Props = {
   footer?: React.ReactNode;
 };
 
-export function QuestionCard({ question, answer, initial, onAnswered, footer }: Props) {
-  const [selected, setSelected] = useState<string | null>(initial?.selected ?? null);
-  const [result, setResult] = useState<AnswerResult | null>(initial?.result ?? null);
+export function QuestionCard({
+  question,
+  answer,
+  initial,
+  onAnswered,
+  footer,
+}: Props) {
+  const [selected, setSelected] = useState<string | null>(
+    initial?.selected ?? null,
+  );
+  const [result, setResult] = useState<AnswerResult | null>(
+    initial?.result ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const predict = question.kind === "predecir";
+  const resultRef = useRef<HTMLDivElement>(null);
+  const answeredHere = useRef(false);
+
+  // Tras responder, el foco pasa al resultado (los radios se deshabilitan y lo perderían).
+  useEffect(() => {
+    if (result && answeredHere.current) resultRef.current?.focus();
+  }, [result]);
 
   function submit(confident: boolean) {
     if (!selected) return;
@@ -50,6 +67,7 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
           answer({ questionId: question.id, optionId: selected, confident }),
           ANSWER_TIMEOUT_MS,
         );
+        answeredHere.current = true;
         setResult(r);
         onAnswered?.(r, selected);
       } catch (e) {
@@ -73,7 +91,7 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
       )}
 
       <fieldset disabled={result !== null || pending} className="space-y-2">
-        <legend className="sr-only">Opciones</legend>
+        <legend className="sr-only">Opciones de respuesta</legend>
         {question.options.map((option) => {
           const isSelected = selected === option.id;
           const isCorrect = result?.correctOptionId === option.id;
@@ -97,11 +115,32 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
                 onChange={() => setSelected(option.id)}
                 className="mt-0.5 size-5 shrink-0 accent-[var(--primary)] sm:mt-1 sm:size-4"
               />
-              {predict ? (
-                <pre className="min-w-0 flex-1 font-mono text-[13px] whitespace-pre-wrap sm:text-sm [overflow-wrap:anywhere]">{option.text}</pre>
-              ) : (
-                <span className="min-w-0 flex-1 text-sm leading-relaxed">{option.text}</span>
-              )}
+              <div className="min-w-0 flex-1">
+                {result && (isCorrect || isWrongPick) && (
+                  <span
+                    className={cn(
+                      "mb-1 block text-xs font-semibold",
+                      isCorrect ? "text-dominado" : "text-hueco",
+                    )}
+                  >
+                    <span aria-hidden>{isCorrect ? "✓ " : "✗ "}</span>
+                    {isCorrect
+                      ? isSelected
+                        ? "Tu respuesta: correcta"
+                        : "Respuesta correcta"
+                      : "Tu respuesta"}
+                  </span>
+                )}
+                {predict ? (
+                  <pre className="font-mono text-[13px] whitespace-pre-wrap sm:text-sm [overflow-wrap:anywhere]">
+                    {option.text}
+                  </pre>
+                ) : (
+                  <span className="block text-sm leading-relaxed">
+                    {option.text}
+                  </span>
+                )}
+              </div>
             </label>
           );
         })}
@@ -112,13 +151,17 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
           <Button disabled={!selected || pending} onClick={() => submit(true)}>
             Responder: estoy seguro
           </Button>
-          <Button variant="secondary" disabled={!selected || pending} onClick={() => submit(false)}>
+          <Button
+            variant="secondary"
+            disabled={!selected || pending}
+            onClick={() => submit(false)}
+          >
             Responder: tengo dudas
           </Button>
         </div>
       )}
       {pending && (
-        <p className="text-sm text-muted" aria-live="polite">
+        <p className="text-sm text-muted" role="status">
           Guardando respuesta…
         </p>
       )}
@@ -128,18 +171,31 @@ export function QuestionCard({ question, answer, initial, onAnswered, footer }: 
         </p>
       )}
 
-      {result && (
-        <div
-          role="status"
-          className={cn(
-            "space-y-2 rounded-md border p-4 text-sm leading-relaxed",
-            result.correct ? "border-dominado/50 bg-dominado/5" : "border-hueco/50 bg-hueco/5",
-          )}
-        >
-          <p className="font-semibold">{result.correct ? "Correcto" : "No es correcto"}</p>
-          <p>{result.explanation}</p>
-        </div>
-      )}
+      <div role="status">
+        {result && (
+          <div
+            ref={resultRef}
+            tabIndex={-1}
+            className={cn(
+              "space-y-2 rounded-md border p-4 text-sm leading-relaxed outline-offset-2 focus-visible:outline-2 focus-visible:outline-primary",
+              result.correct
+                ? "border-dominado/50 bg-dominado/5"
+                : "border-hueco/50 bg-hueco/5",
+            )}
+          >
+            <p className="font-semibold">
+              <span
+                aria-hidden
+                className={result.correct ? "text-dominado" : "text-hueco"}
+              >
+                {result.correct ? "✓ " : "✗ "}
+              </span>
+              {result.correct ? "Correcto" : "No es correcto"}
+            </p>
+            <p>{result.explanation}</p>
+          </div>
+        )}
+      </div>
       {result && footer}
     </div>
   );

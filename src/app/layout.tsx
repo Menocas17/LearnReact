@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Nav, NavLinks } from "@/components/nav";
+import { ThemeToggle } from "@/components/theme-toggle";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -11,6 +12,14 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 export const metadata: Metadata = {
   title: "LearnReact",
   description: "De los fundamentos de JavaScript a React avanzado, sin vacíos.",
+  applicationName: "LearnReact",
+  openGraph: {
+    title: "LearnReact",
+    description: "De los fundamentos de JavaScript a React avanzado, sin vacíos.",
+    siteName: "LearnReact",
+    locale: "es_ES",
+    type: "website",
+  },
 };
 
 export const viewport: Viewport = {
@@ -23,10 +32,15 @@ export const viewport: Viewport = {
   ],
 };
 
+// Aplica el tema guardado antes del primer pintado (evita el parpadeo).
+const themeScript = `try{var t=localStorage.getItem("theme");var d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);var c=document.documentElement.classList;c.add(d?"dark":"light")}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es" data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="es" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body className="flex min-h-full flex-col font-sans">
         <a
           href="#contenido"
@@ -46,17 +60,34 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </span>
               LearnReact
             </Link>
-            <nav aria-label="Principal" className="hidden md:block">
-              <Suspense fallback={<NavLinks variant="top" pathname="" />}>
-                <Nav variant="top" />
-              </Suspense>
-            </nav>
+            <div className="flex items-center gap-2">
+              <nav aria-label="Principal" className="hidden md:block">
+                <Suspense fallback={<NavLinks variant="top" pathname="" />}>
+                  <Nav variant="top" />
+                </Suspense>
+              </nav>
+              <ThemeToggle />
+            </div>
           </div>
         </header>
 
         <main id="contenido" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 pb-28 sm:py-8 md:pb-10">
           {children}
         </main>
+
+        <footer className="mx-auto hidden w-full max-w-5xl px-4 pb-8 text-xs text-muted md:block">
+          <p>
+            Los videos de las lecciones son de terceros (YouTube).{" "}
+            <a
+              href="https://github.com/Menocas17/LearnReact"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Código en GitHub
+            </a>
+          </p>
+        </footer>
 
         {/* En móvil la navegación va abajo, al alcance del pulgar. */}
         <nav

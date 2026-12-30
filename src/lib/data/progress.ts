@@ -87,3 +87,13 @@ export async function getBookmark(userId: string): Promise<Bookmark | undefined>
   const [row] = await db.select().from(bookmark).where(eq(bookmark.userId, userId));
   return row;
 }
+
+/** Lecciones en las que ya has respondido alguna pregunta (en curso si no están completadas). */
+export async function getStartedLessons(userId: string): Promise<Set<string>> {
+  const db = await getDb();
+  const rows = await db
+    .selectDistinct({ lessonId: questionAttempt.lessonId })
+    .from(questionAttempt)
+    .where(and(eq(questionAttempt.userId, userId), isNotNull(questionAttempt.lessonId)));
+  return new Set(rows.flatMap((r) => (r.lessonId ? [r.lessonId] : [])));
+}

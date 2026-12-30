@@ -13,13 +13,13 @@ test("diagnóstico → mapa → recomendación", async ({ page }) => {
   // Primera pregunta: typeof null… La opción correcta es la tercera.
   await page.locator("fieldset label").nth(2).click();
   await page.getByRole("button", { name: "Responder: estoy seguro" }).click();
-  await expect(page.getByRole("status")).toContainText("Correcto");
+  await expect(page.getByRole("status").filter({ hasText: "Correcto" })).toBeVisible();
   await page.getByRole("button", { name: "Siguiente" }).click();
 
   // Segunda pregunta respondida mal y con dudas.
   await page.locator("fieldset label").nth(0).click();
   await page.getByRole("button", { name: "Responder: tengo dudas" }).click();
-  await expect(page.getByRole("status")).toContainText("No es correcto");
+  await expect(page.getByRole("status").filter({ hasText: "No es correcto" })).toBeVisible();
   await page.getByRole("button", { name: "Siguiente" }).click();
 
   // El progreso se guarda: al recargar continúa en la tercera pregunta.
@@ -53,7 +53,7 @@ test("lección: pregunta con feedback y completar", async ({ page }) => {
   const first = page.locator("fieldset").first();
   await first.locator("label").first().click();
   await page.getByRole("button", { name: "Responder: estoy seguro" }).first().click();
-  await expect(page.getByRole("status").first()).toContainText("Correcto");
+  await expect(page.getByRole("status").filter({ hasText: "Correcto" }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Marcar como completada" }).click();
   await expect(page.getByText("✓ Lección completada")).toBeVisible();
